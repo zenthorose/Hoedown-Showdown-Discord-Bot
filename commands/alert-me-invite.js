@@ -90,7 +90,7 @@ module.exports = {
 
       return interaction.editReply(
         `✅ Invite created for a request from <@${requestedBy.id}>: ${invite.inviteUrl}\n` +
-        `It expires in 24 hours, allows up to 3 uses as an attribution buffer, and will be removed after a join is logged. ` +
+        `It is intended for 1 join and expires in 24 hours; the bot removes it after the first matched join. ` +
         `The new member will receive <@&${invite.roleId}>, including existing server members.` +
         (auditLogged ? '' : '\n⚠️ The invite was created, but its database audit record could not be saved.')
       );

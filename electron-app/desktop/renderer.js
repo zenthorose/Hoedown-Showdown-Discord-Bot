@@ -3056,8 +3056,8 @@ document.getElementById('create-alert-me-invite').addEventListener('click', asyn
     closeButton.textContent = 'Close';
     document.getElementById('alert-me-invite-title').textContent = 'Alert Me! invite ready';
     message.textContent = result.auditLogged
-      ? `Invite for a request from ${selectedMemberName} is ready. It allows up to 3 uses as an attribution buffer; the bot removes it after announcing the first logged join. Anyone who redeems it receives Alert Me!, including existing server members.`
-      : `Invite for a request from ${selectedMemberName} is ready. Tracking is saved, but its admin audit record could not be saved. The bot removes it after announcing the first logged join.`;
+      ? `Invite for a request from ${selectedMemberName} is ready. It is intended for 1 join, and the bot removes it after the first matched join. Anyone who redeems it receives Alert Me!, including existing server members.`
+      : `Invite for a request from ${selectedMemberName} is ready. Tracking is saved, but its admin audit record could not be saved. It is intended for 1 join, and the bot removes it after the first matched join.`;
   } catch (error) {
     document.getElementById('alert-me-invite-title').textContent = 'Could not create invite';
     message.textContent = error.message || 'Could not create the Alert Me! invite.';

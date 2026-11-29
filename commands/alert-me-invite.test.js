@@ -106,6 +106,7 @@ test('/alert-me-invite creates a tracked invite and stores its audit event', asy
   assert.equal(inviteOptions[0].unique, true);
   assert.deepEqual(inviteOptions[0].roles.map(role => role.id), [config.ALERT_ME_ROLE_ID]);
   assert.match(replies[0], /https:\/\/discord\.gg\/example/);
+  assert.match(replies[0], /intended for 1 join/);
   assert.match(replies[0], /receive <@&1183686835130601487>/);
   assert.equal(auditEvents[0].action, 'create-alert-me-invite');
   assert.equal(auditEvents[0].details.source, 'discord-slash-command');
