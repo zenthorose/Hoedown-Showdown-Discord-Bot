@@ -19,6 +19,9 @@ let adminSessionExpiryTimer = null;
 let passkeyLoginUrl = '';
 let buildEtaTimer = null;
 let activeBuildEta = null;
+let downloadLinkStatusLoading = false;
+let downloadLinkCountdownTimer = null;
+let downloadLinkRefreshTimer = null;
 
 const BUILD_TASK_NAMES = {
   'desktop-portable': 'Desktop portable build',
@@ -861,6 +864,113 @@ async function loadReleaseInfo() {
   }
 }
 
+function updateDownloadLinkExpiryCountdowns() {
+  for (const cell of document.querySelectorAll('[data-download-link-expires]')) {
+    const expiresAt = Date.parse(cell.dataset.downloadLinkExpires);
+    const remainingSeconds = Math.ceil((expiresAt - Date.now()) / 1000);
+    if (!Number.isFinite(remainingSeconds) || remainingSeconds <= 0) {
+      cell.textContent = 'Expired';
+      const status = cell.parentElement.querySelector('[data-download-link-status]');
+      if (status && status.dataset.downloadLinkStatus === 'active') {
+        status.textContent = 'Expired';
+      }
+      continue;
+    }
+    const minutes = Math.floor(remainingSeconds / 60);
+    const seconds = remainingSeconds % 60;
+    cell.textContent = `${minutes}m ${String(seconds).padStart(2, '0')}s`;
+  }
+}
+
+function renderReleaseDownloadLinkStatuses(links) {
+  const rows = byId('release-download-link-rows');
+  rows.replaceChildren();
+  if (!links.length) {
+    const row = document.createElement('tr');
+    const cell = document.createElement('td');
+    cell.colSpan = 4;
+    cell.textContent = 'No generated links in the 30-day history.';
+    row.append(cell);
+    rows.append(row);
+    return;
+  }
+  for (const link of links) {
+    const row = document.createElement('tr');
+    const purpose = document.createElement('td');
+    const appName = link.application === 'desktop' ? 'Team App' : 'Admin App';
+    purpose.textContent = `${appName} · ${link.channel} · ${link.version}`;
+    const fileName = document.createElement('div');
+    fileName.className = 'muted';
+    fileName.textContent = link.fileName;
+    purpose.append(fileName);
+
+    const generated = document.createElement('td');
+    generated.textContent = displayDate(link.createdAt);
+
+    const expiry = document.createElement('td');
+    expiry.dataset.downloadLinkExpires = link.expiresAt;
+
+    const status = document.createElement('td');
+    status.dataset.downloadLinkStatus = link.status;
+    status.textContent = link.status === 'used'
+      ? `Used${link.usedAt ? ` · ${displayDate(link.usedAt)}` : ''}`
+      : link.status === 'expired' ? 'Expired' : 'Active';
+
+    row.append(purpose, generated, expiry, status);
+    rows.append(row);
+  }
+  updateDownloadLinkExpiryCountdowns();
+}
+
+async function loadReleaseDownloadLinkStatuses({ quiet = false } = {}) {
+  if (downloadLinkStatusLoading) return;
+  if (!currentSettings.hasAdminSession) {
+    clearReleaseDownloadLinkStatuses();
+    return;
+  }
+  const refreshButton = byId('refresh-release-download-links');
+  downloadLinkStatusLoading = true;
+  if (!quiet) {
+    refreshButton.disabled = true;
+    showStatus('release-download-links-status', 'Refreshing link statuses…');
+  }
+  try {
+    const result = await window.admin.listReleaseDownloadLinks();
+    if (!Array.isArray(result.links)) throw new Error('Render returned invalid app download link statuses.');
+    renderReleaseDownloadLinkStatuses(result.links);
+    showStatus(
+      'release-download-links-status',
+      `${result.links.length} link${result.links.length === 1 ? '' : 's'} in the 30-day history.`
+    );
+  } catch (error) {
+    showStatus('release-download-links-status', error.message || 'Could not load download link statuses.');
+  } finally {
+    downloadLinkStatusLoading = false;
+    refreshButton.disabled = !currentSettings.hasAdminSession;
+  }
+}
+
+function startReleaseDownloadLinkStatusUpdates() {
+  if (downloadLinkCountdownTimer) clearInterval(downloadLinkCountdownTimer);
+  if (downloadLinkRefreshTimer) clearInterval(downloadLinkRefreshTimer);
+  downloadLinkCountdownTimer = setInterval(updateDownloadLinkExpiryCountdowns, 1000);
+  downloadLinkRefreshTimer = setInterval(() => {
+    if (currentSettings.hasAdminSession) {
+      void loadReleaseDownloadLinkStatuses({ quiet: true });
+    }
+  }, 30 * 1000);
+}
+
+function clearReleaseDownloadLinkStatuses() {
+  if (downloadLinkRefreshTimer) clearInterval(downloadLinkRefreshTimer);
+  downloadLinkRefreshTimer = null;
+  if (downloadLinkCountdownTimer) clearInterval(downloadLinkCountdownTimer);
+  downloadLinkCountdownTimer = null;
+  byId('release-download-link-rows').replaceChildren();
+  byId('refresh-release-download-links').disabled = true;
+  showStatus('release-download-links-status', 'Sign in to view generated download links.');
+}
+
 function applyBotSettings(result) {
   for (const input of document.querySelectorAll('[data-bot-settings-group][data-bot-settings-field]')) {
     const value = result.settings[input.dataset.botSettingsGroup]?.[input.dataset.botSettingsField];
@@ -981,6 +1091,10 @@ byId('enroll-passkey').addEventListener('click', async () => {
     );
     await loadBotSettings();
     await loadUsers();
+    if (currentSettings.hasAdminSession) {
+      await loadReleaseDownloadLinkStatuses();
+      startReleaseDownloadLinkStatusUpdates();
+    }
   } catch (error) {
     showStatus('auth-status', error.message || 'Passkey enrollment failed.');
   }
@@ -1005,6 +1119,8 @@ byId('sign-in-passkey').addEventListener('click', async () => {
     showStatus('connection-status', `Passkey sign-in succeeded until ${displayDate(result.expiresAt)}.`);
     await loadBotSettings();
     await loadUsers();
+    await loadReleaseDownloadLinkStatuses();
+    startReleaseDownloadLinkStatusUpdates();
   } catch (error) {
     showStatus(
       'auth-status',
@@ -1065,9 +1181,11 @@ byId('sign-out-admin').addEventListener('click', async () => {
   try {
     await window.admin.signOutAdmin();
     await loadSettings();
+    clearReleaseDownloadLinkStatuses();
     showStatus('auth-status', 'This computer has been signed out.');
   } catch (error) {
     await loadSettings();
+    if (!currentSettings.hasAdminSession) clearReleaseDownloadLinkStatuses();
     showStatus(
       currentSettings.hasAdminSession ? 'connection-status' : 'auth-status',
       error.message || 'Could not sign out this computer.'
@@ -1453,6 +1571,7 @@ byId('release-download-actions').addEventListener('click', async (event) => {
     );
     urlInput.value = result.url;
     copyButton.disabled = false;
+    await loadReleaseDownloadLinkStatuses({ quiet: true });
     showStatus(
       'release-download-status',
       `${result.fileName} (${result.version}) is ready. Link expires ${displayDate(result.expiresAt)} and allows one download attempt.`
@@ -1467,6 +1586,10 @@ byId('release-download-actions').addEventListener('click', async (event) => {
   } finally {
     button.disabled = false;
   }
+});
+
+byId('refresh-release-download-links').addEventListener('click', () => {
+  void loadReleaseDownloadLinkStatuses();
 });
 
 byId('copy-release-download').addEventListener('click', async () => {
@@ -1496,7 +1619,14 @@ window.admin.onOutput((text) => {
 (async () => {
   await loadSettings();
   if (currentSettings.hasAdminSession) {
-    await Promise.all([loadReleaseInfo(), loadBotSettings()]);
+    await Promise.all([
+      loadReleaseInfo(),
+      loadBotSettings(),
+      loadReleaseDownloadLinkStatuses()
+    ]);
+    startReleaseDownloadLinkStatusUpdates();
+  } else {
+    clearReleaseDownloadLinkStatuses();
   }
 })().catch((error) => {
   showStatus(

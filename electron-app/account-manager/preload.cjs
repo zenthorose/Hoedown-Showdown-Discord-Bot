@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld('admin', {
   setChannel: (channel) => ipcRenderer.invoke('release:set-channel', channel),
   fetchPublishedVersions: () => ipcRenderer.invoke('release:fetch-versions'),
   updateVersions: (versions, selections) => ipcRenderer.invoke('release:update-versions', { versions, selections }),
+  listReleaseDownloadLinks: () => ipcRenderer.invoke('release:list-download-links'),
   createReleaseDownloadLink: (application, channel) =>
     ipcRenderer.invoke('release:create-download-link', { application, channel }),
   runReleaseTask: (task, channel, confirmationId) =>

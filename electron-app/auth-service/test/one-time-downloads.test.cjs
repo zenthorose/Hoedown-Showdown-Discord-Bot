@@ -15,21 +15,27 @@ class MemoryDownloadLinks {
     this.items.push(item);
   }
 
-  async findOneAndDelete(filter) {
-    const index = this.items.findIndex((item) =>
-      item.tokenHash === filter.tokenHash && item.expiresAt > filter.expiresAt.$gt
+  async findOneAndUpdate(filter, update) {
+    const item = this.items.find((entry) =>
+      entry.tokenHash === filter.tokenHash &&
+      entry.expiresAt > filter.expiresAt.$gt &&
+      entry.status !== 'used'
     );
-    return index < 0 ? null : this.items.splice(index, 1)[0];
+    if (!item) return null;
+    const before = { ...item };
+    Object.assign(item, update.$set);
+    return before;
   }
 
   async findOne(filter) {
     return this.items.find((item) =>
-      item.tokenHash === filter.tokenHash && item.expiresAt > filter.expiresAt.$gt
+      item.tokenHash === filter.tokenHash && item.expiresAt > filter.expiresAt.$gt &&
+      item.status !== 'used'
     ) || null;
   }
 }
 
-test('stores only a hash and expiry for a generated one-time download token', async () => {
+test('stores a token hash and retains link status metadata', async () => {
   const links = new MemoryDownloadLinks();
   const now = new Date('2026-11-28T12:00:00.000Z');
   const created = await createOneTimeDownloadLink(links, {
@@ -43,6 +49,8 @@ test('stores only a hash and expiry for a generated one-time download token', as
   assert.match(created.token, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(created.expiresInSeconds, 900);
   assert.equal(created.expiresAt.getTime(), now.getTime() + 900000);
+  assert.equal(links.items[0].status, 'active');
+  assert.equal(links.items[0].historyExpiresAt.getTime(), created.expiresAt.getTime() + 30 * 24 * 60 * 60 * 1000);
   assert.equal(links.items.length, 1);
   assert.equal(Object.hasOwn(links.items[0], 'token'), false);
   assert.notEqual(links.items[0].tokenHash, created.token);
@@ -66,6 +74,8 @@ test('atomically allows only one valid redemption and rejects expired or malform
     consumeOneTimeDownloadLink(links, created.token, now)
   ]);
   assert.equal(redemptions.filter(Boolean).length, 1);
+  assert.equal(links.items[0].status, 'used');
+  assert.ok(links.items[0].usedAt instanceof Date);
   assert.equal(await consumeOneTimeDownloadLink(links, created.token, now), null);
   assert.equal(await readOneTimeDownloadLink(links, created.token, now), null);
   assert.equal(await consumeOneTimeDownloadLink(links, 'invalid', now), null);

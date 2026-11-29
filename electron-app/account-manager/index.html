@@ -350,6 +350,18 @@
               <button id="cancel-release-passkey" class="secondary" type="button">Cancel passkey operation</button>
             </div>
           </section>
+          <div class="section-heading">
+            <h3>Download link status</h3>
+            <button id="refresh-release-download-links" class="secondary" type="button">Refresh statuses</button>
+          </div>
+          <p class="muted">Shows generated Team App and Admin App links, including whether each was used. Status history is kept for 30 days after a link expires.</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Purpose</th><th>Generated</th><th>Time until expiry</th><th>Status</th></tr></thead>
+              <tbody id="release-download-link-rows"></tbody>
+            </table>
+          </div>
+          <p id="release-download-links-status" class="status" role="status" aria-live="polite"></p>
         </section>
       </section>
       <p id="global-status" class="status" role="status" aria-live="polite"></p>

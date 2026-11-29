@@ -16,7 +16,10 @@ const {
 } = require('@simplewebauthn/server');
 const { generatePassword } = require('./password.cjs');
 const { createUpdateFeed } = require('./update-feed.cjs');
-const { readOneTimeDownloadLink } = require('./one-time-downloads.cjs');
+const {
+  DOWNLOAD_LINK_HISTORY_TTL_MS,
+  readOneTimeDownloadLink
+} = require('./one-time-downloads.cjs');
 const {
   DatabaseExportValidationError,
   restoreDatabaseExport
@@ -2333,6 +2336,38 @@ function createApp({
       return res.type('application/yaml').status(200).send(manifest);
     } catch (error) {
       return sendError(res, error, 'Admin app update manifest lookup failed:');
+    }
+  });
+
+  app.get('/api/admin/app-download-links', limited(30), async (req, res) => {
+    if (!authorizeAdmin(req, res)) return;
+    if (!appDownloadLinks) {
+      return res.status(503).json({ error: 'One-time download history is unavailable.' });
+    }
+    try {
+      const now = new Date();
+      const links = (await appDownloadLinks.find({
+        historyExpiresAt: { $gt: now }
+      }).toArray())
+        .sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt))
+        .map((link) => ({
+          application: link.application,
+          channel: link.channel,
+          version: link.version,
+          fileName: link.fileName,
+          createdAt: new Date(link.createdAt).toISOString(),
+          expiresAt: new Date(link.expiresAt).toISOString(),
+          usedAt: link.usedAt ? new Date(link.usedAt).toISOString() : null,
+          status: link.status === 'used' || link.usedAt
+            ? 'used'
+            : new Date(link.expiresAt).getTime() <= now.getTime()
+              ? 'expired'
+              : 'active'
+        }));
+      noStore(res);
+      return res.status(200).json({ links });
+    } catch (error) {
+      return sendError(res, error, 'App download history lookup failed:');
     }
   });
 
@@ -5239,7 +5274,21 @@ async function createRuntime({
     await adminSessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
     await adminSessions.createIndex({ deviceId: 1, createdAt: -1 });
     await appDownloadLinks.createIndex({ tokenHash: 1 }, { unique: true });
-    await appDownloadLinks.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+    const appDownloadLinkIndexes = await appDownloadLinks.indexes();
+    const legacyExpiryIndex = appDownloadLinkIndexes.find((index) =>
+      index.key?.expiresAt === 1 && typeof index.expireAfterSeconds === 'number'
+    );
+    if (legacyExpiryIndex) await appDownloadLinks.dropIndex(legacyExpiryIndex.name);
+    await appDownloadLinks.updateMany(
+      { historyExpiresAt: { $exists: false }, expiresAt: { $exists: true } },
+      [{
+        $set: {
+          status: { $ifNull: ['$status', 'active'] },
+          historyExpiresAt: { $add: ['$expiresAt', DOWNLOAD_LINK_HISTORY_TTL_MS] }
+        }
+      }]
+    );
+    await appDownloadLinks.createIndex({ historyExpiresAt: 1 }, { expireAfterSeconds: 0 });
     if (!await adminPasskeyState.findOne({ _id: 'owner' })) {
       await adminPasskeyState.insertOne({ _id: 'owner', bootstrapped: false });
     }

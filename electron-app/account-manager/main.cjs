@@ -1181,6 +1181,24 @@ app.whenReady().then(() => {
     );
   });
 
+  ipcMain.handle('release:list-download-links', async (event) => {
+    requireTrusted(event);
+    const data = await requestAdmin(await loadSettings(), '/api/admin/app-download-links');
+    if (!Array.isArray(data.links) || data.links.some((link) =>
+      !['desktop', 'account-manager'].includes(link.application) ||
+      !['beta', 'stable'].includes(link.channel) ||
+      typeof link.version !== 'string' ||
+      typeof link.fileName !== 'string' ||
+      typeof link.createdAt !== 'string' ||
+      typeof link.expiresAt !== 'string' ||
+      !['active', 'used', 'expired'].includes(link.status) ||
+      !(link.usedAt === null || typeof link.usedAt === 'string')
+    )) {
+      throw new Error('Render returned invalid app download link statuses.');
+    }
+    return data;
+  });
+
   ipcMain.handle('release:create-download-link', async (event, input) => {
     requireTrusted(event);
     const application = input && input.application;

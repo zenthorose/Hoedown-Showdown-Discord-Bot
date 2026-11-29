@@ -52,6 +52,14 @@ class MemoryCollection {
     return this.items.splice(index, 1)[0];
   }
 
+  async findOneAndUpdate(filter, update) {
+    const item = this.items.find((entry) => this.matches(entry, filter));
+    if (!item) return null;
+    const before = { ...item };
+    Object.assign(item, update.$set || {});
+    return before;
+  }
+
   async insertMany(items) {
     this.items.push(...items);
     return { insertedCount: items.length };
@@ -868,6 +876,9 @@ test('initial app download links require Admin authorization and support both ap
     }
   };
   await withServer(async ({ baseUrl, appDownloadLinks, adminPasskeyTickets, adminSessions }) => {
+    const unauthorizedHistory = await fetch(`${baseUrl}/api/admin/app-download-links`);
+    assert.equal(unauthorizedHistory.status, 401);
+
     const unauthorized = await fetch(`${baseUrl}/api/admin/app-download-links`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -895,6 +906,16 @@ test('initial app download links require Admin authorization and support both ap
     assert.equal(appDownloadLinks.items.length, 1);
     assert.equal(Object.hasOwn(appDownloadLinks.items[0], 'token'), false);
 
+    const activeHistoryResponse = await fetch(`${baseUrl}/api/admin/app-download-links`, { headers });
+    assert.equal(activeHistoryResponse.status, 200);
+    assert.match(activeHistoryResponse.headers.get('cache-control'), /no-store/);
+    const activeHistory = await activeHistoryResponse.json();
+    assert.equal(activeHistory.links.length, 1);
+    assert.equal(activeHistory.links[0].application, 'desktop');
+    assert.equal(activeHistory.links[0].status, 'active');
+    assert.equal(Object.hasOwn(activeHistory.links[0], 'tokenHash'), false);
+    assert.equal(Object.hasOwn(activeHistory.links[0], 'objectKey'), false);
+
     const desktopPath = new URL(desktopDownload.url).pathname;
     const landingPage = await fetch(`${baseUrl}${desktopPath}`);
     assert.equal(landingPage.status, 200);
@@ -905,6 +926,10 @@ test('initial app download links require Admin authorization and support both ap
     assert.equal(desktopTransfer.status, 200);
     assert.match(desktopTransfer.headers.get('content-disposition'), /attachment; filename="desktop\.exe"/);
     assert.equal(await desktopTransfer.text(), 'installer:desktop:beta');
+    const usedHistoryResponse = await fetch(`${baseUrl}/api/admin/app-download-links`, { headers });
+    const usedHistory = await usedHistoryResponse.json();
+    assert.equal(usedHistory.links[0].status, 'used');
+    assert.ok(Number.isFinite(Date.parse(usedHistory.links[0].usedAt)));
     const reusedDesktopLink = await fetch(`${baseUrl}${desktopPath}`, { method: 'POST' });
     assert.equal(reusedDesktopLink.status, 404);
 
@@ -994,7 +1019,36 @@ test('initial app download links require Admin authorization and support both ap
       ? firstAdminTransfer
       : secondAdminTransfer;
     assert.equal(await successfulAdminTransfer.text(), 'installer:account-manager:stable');
-
+    const finalHistoryResponse = await fetch(`${baseUrl}/api/admin/app-download-links`, { headers });
+    const finalHistory = await finalHistoryResponse.json();
+    assert.deepEqual(finalHistory.links.map((link) => link.status), ['used', 'used']);
+    const now = new Date();
+    await appDownloadLinks.insertOne({
+      tokenHash: crypto.randomBytes(32).toString('hex'),
+      application: 'desktop',
+      channel: 'stable',
+      version: '0.1.0',
+      fileName: 'expired.exe',
+      createdAt: new Date(now.getTime() - 16 * 60 * 1000),
+      expiresAt: new Date(now.getTime() - 60 * 1000),
+      historyExpiresAt: new Date(now.getTime() + 29 * 24 * 60 * 60 * 1000),
+      status: 'active'
+    });
+    await appDownloadLinks.insertOne({
+      tokenHash: crypto.randomBytes(32).toString('hex'),
+      application: 'account-manager',
+      channel: 'beta',
+      version: '0.1.0',
+      fileName: 'old.exe',
+      createdAt: new Date(now.getTime() - 31 * 24 * 60 * 60 * 1000),
+      expiresAt: new Date(now.getTime() - 31 * 24 * 60 * 60 * 1000),
+      historyExpiresAt: new Date(now.getTime() - 60 * 1000),
+      status: 'active'
+    });
+    const retainedHistoryResponse = await fetch(`${baseUrl}/api/admin/app-download-links`, { headers });
+    const retainedHistory = await retainedHistoryResponse.json();
+    assert.equal(retainedHistory.links.length, 3);
+    assert.equal(retainedHistory.links.find((link) => link.version === '0.1.0').status, 'expired');
     const invalid = await fetch(`${baseUrl}/api/admin/app-download-links`, {
       method: 'POST',
       headers,
