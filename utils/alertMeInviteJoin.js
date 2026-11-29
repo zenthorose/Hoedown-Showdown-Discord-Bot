@@ -11,10 +11,23 @@ async function deleteAndVerifyInvite(guild, invite, reason, logger) {
     `channel=${invite.channelId} inviteRef=${inviteCodeReference(invite.inviteCode)}`
   );
   await guild.invites.delete(invite.inviteCode, reason);
+  logger.info(
+    `[alert-me-invite] delete API returned guild=${invite.guildId || guild.id} ` +
+    `inviteRef=${inviteCodeReference(invite.inviteCode)}`
+  );
+  logger.info(
+    `[alert-me-invite] delete verification attempt guild=${invite.guildId || guild.id} ` +
+    `channel=${invite.channelId} inviteRef=${inviteCodeReference(invite.inviteCode)}`
+  );
   const remainingInvites = await guild.invites.fetch({
     channelId: invite.channelId,
     cache: false
   });
+  logger.info(
+    `[alert-me-invite] delete verification result guild=${invite.guildId || guild.id} ` +
+    `inviteRef=${inviteCodeReference(invite.inviteCode)} ` +
+    `stillListed=${remainingInvites.has(invite.inviteCode)}`
+  );
   if (remainingInvites.has(invite.inviteCode)) {
     throw new Error(`Discord still lists invite ${invite.inviteCode} after deletion.`);
   }
@@ -116,6 +129,11 @@ async function announceMatchedAlertMeInvite({
       logger
     );
   } catch (error) {
+    logger.error(
+      `[alert-me-invite] delete or verification failed guild=${invite.guildId || guild.id} ` +
+      `channel=${invite.channelId} inviteRef=${inviteCodeReference(invite.inviteCode)}:`,
+      error
+    );
     try {
       await updateAlertMeInvite(collection, invite._id, {
         status: 'announced-delete-failed',
