@@ -26,6 +26,8 @@ Use a dedicated MongoDB database user with `readWrite` access only to the config
 
 The API has no public registration. Create users through the separate account manager or, for initial recovery, run `npm run create-user -- some.username` after setting `MONGO_URI` and `MONGODB_ADMIN` locally. The command displays a random temporary password once; the user must change it at first sign-in.
 
+`POST /api/alert-me-invite` requires a signed-in Team App account linked to Discord and a selected `requestedByDiscordId` belonging to a current guild member. The bot verifies that the linked member has a role in `config.allowedRoles`, checks invite/role permissions and role hierarchy, then creates a 24-hour invite with up to three uses as an attribution buffer. Its code, selected member, creator, and source are stored in `MONGODB_HOEDOWNINFO.AlertMeInvites` without automatic expiration. When invite usage is matched to a join, the bot posts in `ALERT_ME_WHO_INVITED_CHANNEL_ID` and deletes the invite. The slash command uses the equivalent Discord member picker. The action also writes a source-tagged creation event to `MONGODB_ADMIN.adminAudit`; invite URLs are never stored. All admin audit events are retained permanently.
+
 Admin owner access uses WebAuthn passkeys. The `ADMIN_API_KEY` is accepted only by the one-time bootstrap endpoint and never authorizes regular `/api/admin/*` routes; remove it from Render after the first passkey is enrolled. Admin credentials, challenges, one-use handoff codes, and per-device sessions are stored in MongoDB. Ceremony challenges/tickets expire after five minutes, handoff codes after one minute, and admin sessions after 12 hours. Handoff codes are exchanged once for an opaque bearer session token; the token is returned only in the exchange response and should be kept by the desktop app in its protected credential store.
 
 ### Admin passkey API
@@ -53,7 +55,7 @@ The full database export is unencrypted and includes sensitive Admin/auth record
 
 The Account Manager can restore that file by uploading it to this service over HTTPS. The archive's database names must exactly match all currently configured database names. Restore stages the archive before changing existing collections, replaces all configured databases (including Admin/auth), and temporarily blocks Account Manager API traffic and bot event handlers. A successful restore can invalidate the Admin session; sign in using a passkey present in the restored data. Restore is destructive, so verify the archive and keep a separate recovery passkey before confirming.
 
-Run `npm ci` and `npm test` here. Admin and login endpoints are rate-limited; audit records expire after 90 days. A single active session per staff user is enforced through a versioned signed token; admin passkey sessions are separate and do not alter staff sessions.
+Run `npm ci` and `npm test` here. Admin and login endpoints are rate-limited; all admin audit events are retained permanently. A single active session per staff user is enforced through a versioned signed token; admin passkey sessions are separate and do not alter staff sessions.
 
 ## Private app updates
 

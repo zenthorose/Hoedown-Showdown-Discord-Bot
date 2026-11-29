@@ -1,0 +1,80 @@
+const { claimAlertMeInviteForJoin, updateAlertMeInvite } = require('../database/alertMeInvites');
+
+async function announceMatchedAlertMeInvite({
+  client,
+  guild,
+  collection,
+  record,
+  channelId,
+  logger = console
+}) {
+  const invite = await claimAlertMeInviteForJoin(collection, {
+    guildId: record.guildId,
+    inviteCode: record.inviteCode,
+    joinedMemberDiscordId: record.discordId,
+    joinedMemberUsername: record.username,
+    joinedAt: record.joinedAt
+  });
+  if (!invite) return null;
+
+  let announcement;
+  try {
+    const channel = await client.channels.fetch(channelId);
+    if (!channel || typeof channel.send !== 'function') {
+      throw new Error('The configured who-invited channel is not a sendable text channel.');
+    }
+    announcement = await channel.send({
+      content:
+        `<@${invite.requestedByDiscordId}> invited <@${record.discordId}> ` +
+        `with invite code \`${invite.inviteCode}\`, created by <@${invite.createdByDiscordId}>.`,
+      allowedMentions: {
+        parse: [],
+        users: [invite.requestedByDiscordId, record.discordId, invite.createdByDiscordId]
+      }
+    });
+    await updateAlertMeInvite(collection, invite._id, {
+      status: 'announced',
+      announcedAt: new Date(),
+      announcementChannelId: channel.id,
+      announcementMessageId: announcement.id
+    });
+  } catch (error) {
+    try {
+      await updateAlertMeInvite(collection, invite._id, {
+        status: 'announcement-failed',
+        announcementError: String(error.message || error).slice(0, 500)
+      });
+    } catch (updateError) {
+      logger.error('Failed to save the Alert Me! announcement error:', updateError);
+    }
+    throw error;
+  }
+
+  try {
+    await guild.invites.delete(invite.inviteCode, 'Alert Me! join attribution was announced');
+  } catch (error) {
+    try {
+      await updateAlertMeInvite(collection, invite._id, {
+        status: 'announced-delete-failed',
+        deleteError: String(error.message || error).slice(0, 500)
+      });
+    } catch (updateError) {
+      logger.error('Failed to save the Alert Me! invite deletion error:', updateError);
+    }
+    throw error;
+  }
+
+  try {
+    await updateAlertMeInvite(collection, invite._id, {
+      status: 'completed',
+      deletedAt: new Date()
+    });
+  } catch (error) {
+    logger.error('Alert Me! invite was deleted, but its final status could not be saved:', error);
+    throw error;
+  }
+
+  return { invite, announcement };
+}
+
+module.exports = { announceMatchedAlertMeInvite };

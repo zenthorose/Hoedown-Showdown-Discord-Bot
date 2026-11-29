@@ -4,6 +4,11 @@ const moment = require('moment-timezone');
 const fs = require('fs');
 const express = require('express');
 const { updateBotStatus } = require('./events/swampmail');
+const { connectHoedownInfoDatabase } = require('./database/hoedownInfo');
+const { recordMemberJoin } = require('./database/memberJoinHistory');
+const { createInviteUsageTracker } = require('./utils/inviteUsageTracker');
+const { announceMatchedAlertMeInvite } = require('./utils/alertMeInviteJoin');
+const config = require('./config.json');
 
 // --- Global error & health handlers ---
 function safeAppend(path, text) {
@@ -55,9 +60,47 @@ const client = new Client({
     GatewayIntentBits.DirectMessages,
     GatewayIntentBits.GuildMessageTyping,
     GatewayIntentBits.DirectMessageReactions,
-    GatewayIntentBits.GuildMembers
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildInvites
   ]
 });
+
+let memberJoinDatabasePromise;
+async function saveMemberJoin(record) {
+  if (!memberJoinDatabasePromise) {
+    memberJoinDatabasePromise = connectHoedownInfoDatabase()
+      .catch((error) => {
+        memberJoinDatabasePromise = undefined;
+        throw error;
+      });
+  }
+  return recordMemberJoin(await memberJoinDatabasePromise, record);
+}
+
+const inviteUsageTracker = createInviteUsageTracker({
+  fetchInvites: async (guild) => {
+    const channel = await guild.channels.fetch(config.ALERT_ME_INVITE_CHANNEL_ID);
+    if (!channel?.invites?.fetch) {
+      throw new Error('The configured Alert Me! invite channel cannot list its invites.');
+    }
+    return channel.invites.fetch();
+  },
+  persistJoin: saveMemberJoin,
+  onMatchedJoin: processMatchedAlertMeInvite,
+  logger: console
+});
+client.trackAlertMeInviteCreated = (invite) => inviteUsageTracker.handleInviteCreate(invite);
+
+async function processMatchedAlertMeInvite({ guild, record }) {
+  const database = await memberJoinDatabasePromise;
+  await announceMatchedAlertMeInvite({
+    client,
+    guild,
+    collection: database.collection('AlertMeInvites'),
+    record,
+    channelId: ALERT_ME_WHO_INVITED_CHANNEL_ID
+  });
+}
 
 let databaseRestoreInProgress = false;
 let activeBotOperations = 0;
@@ -109,7 +152,8 @@ const ReactionPostsManager = require('./reactionPosts');
 const reactionPostsManager = new ReactionPostsManager();
 
 // Config
-const { Hoedown_New_banner, STATUS_CHANNEL_ID } = require('./config.json');
+const { Hoedown_New_banner, STATUS_CHANNEL_ID } = config;
+const { ALERT_ME_WHO_INVITED_CHANNEL_ID } = config;
 
 // --- Load slash commands ---
 const commandFiles = fs.readdirSync('./commands/').filter(file => file.endsWith('.js'));
@@ -145,6 +189,8 @@ async function onClientReady() {
   console.log(`✅ Bot online as ${client.user.tag}`);
   try { safeAppend('./bot-starts.log', `[${new Date().toISOString()}] online as ${client.user?.tag || 'unknown'}\n`); } catch (e) {}
 
+  await inviteUsageTracker.initializeGuilds(client.guilds.cache.values());
+
   // Startup status
   try {
     const statusChannel = await client.channels.fetch(STATUS_CHANNEL_ID);
@@ -166,11 +212,34 @@ async function onClientReady() {
 // Prefer the new event name; avoid registering the deprecated 'ready' listener
 client.once('clientReady', onClientReady);
 
+client.on('guildCreate', (guild) => {
+  void inviteUsageTracker.initializeGuild(guild);
+});
+client.on('inviteCreate', (invite) => inviteUsageTracker.handleInviteCreate(invite));
+client.on('inviteDelete', (invite) => inviteUsageTracker.handleInviteDelete(invite));
+
 // --- Auto-run member-update ---
 client.on('guildMemberAdd', async (member) => {
   if (!beginBotOperation()) return;
   console.log(`🎉 New member joined: ${member.user.tag} (${member.id})`);
   try {
+    try {
+      const joinRecord = await inviteUsageTracker.recordMemberJoin(member);
+      if (joinRecord.attributionStatus === 'matched') {
+        console.log(
+          `🧾 Invite attribution: ${member.user.tag} joined via ${joinRecord.inviteCode}, ` +
+          `created by ${joinRecord.inviterUsername || joinRecord.inviterDiscordId || 'unknown'} ` +
+          `(uses: ${joinRecord.inviteUses}).`
+        );
+      } else {
+        console.warn(
+          `⚠️ Invite attribution for ${member.user.tag} is ${joinRecord.attributionStatus}.`
+        );
+      }
+    } catch (error) {
+      console.error(`❌ Failed to save join history for ${member.user.tag}:`, error);
+    }
+
     const commandName = 'member-update';
     const command = client.commands.get(commandName);
     if (!command) return console.error(`❌ Command "${commandName}" not found.`);

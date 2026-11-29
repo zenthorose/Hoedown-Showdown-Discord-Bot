@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const config = require('../config.json');
+const adminDatabase = require('../database/hoedownInfo');
 const command = require('./alert-me-invite');
 
 function createInteraction({
@@ -12,7 +13,7 @@ function createInteraction({
   const inviteOptions = [];
   const replies = [];
   let channelFetchCount = 0;
-  const role = { id: config.ALERT_ME_ROLE_ID };
+  const role = { id: config.ALERT_ME_ROLE_ID, managed: false };
   const channel = {
     id: config.ALERT_ME_INVITE_CHANNEL_ID,
     permissionsFor(subject) {
@@ -23,21 +24,28 @@ function createInteraction({
     },
     async createInvite(options) {
       inviteOptions.push(options);
-      return { url: 'https://discord.gg/example' };
+      return { url: 'https://discord.gg/example', code: 'exampleCode' };
     }
+  };
+  const requester = {
+    displayName: 'Requesting Member',
+    user: { username: 'requester', tag: 'requester#0001', bot: false }
   };
   const interaction = {
     user: { id: '123456789012345678', tag: 'Admin#0001' },
+    options: { getUser: () => ({ id: '234567890123456789', tag: 'requester#0001', username: 'requester' }) },
     client: {
+      isReady: () => true,
       user: { id: 'bot-user-id' },
       channels: { fetch: async () => ({ send: async () => {} }) }
     },
     guild: {
+      id: '345678901234567890',
       members: {
-        fetch: async () => ({
+        fetch: async (id) => id === '234567890123456789' ? requester : ({
           roles: {
             cache: {
-              map: callback => (userIsAdmin ? [{ id: config.allowedRoles[0] }] : []).map(callback)
+              some: callback => (userIsAdmin ? [{ id: config.allowedRoles[0] }] : []).some(callback)
             }
           }
         }),
@@ -56,7 +64,8 @@ function createInteraction({
           return channel;
         }
       },
-      roles: { fetch: async () => role }
+      roles: { fetch: async () => role },
+      invites: { delete: async () => {} }
     },
     async deferReply() {
       interaction.deferred = true;
@@ -69,18 +78,44 @@ function createInteraction({
   return { interaction, inviteOptions, replies, getChannelFetchCount: () => channelFetchCount };
 }
 
-test('/alert-me-invite creates a one-use invite that expires after 24 hours', async () => {
+test('/alert-me-invite creates a tracked invite and stores its audit event', async (t) => {
+  const auditEvents = [];
+  const inviteRecords = [];
+  t.mock.method(adminDatabase, 'connectHoedownInfoDatabase', async () => ({
+    collection: (name) => {
+      assert.equal(name, 'AlertMeInvites');
+      return {
+        createIndex: async () => {},
+        insertOne: async (record) => inviteRecords.push(record)
+      };
+    }
+  }));
+  t.mock.method(adminDatabase, 'connectAdminDatabase', async () => ({
+    collection: (name) => {
+      assert.equal(name, 'adminAudit');
+      return { insertOne: async (event) => auditEvents.push(event) };
+    }
+  }));
   const { interaction, inviteOptions, replies } = createInteraction();
 
   await command.execute(interaction);
 
   assert.equal(inviteOptions.length, 1);
   assert.equal(inviteOptions[0].maxAge, 86400);
-  assert.equal(inviteOptions[0].maxUses, 1);
+  assert.equal(inviteOptions[0].maxUses, 3);
   assert.equal(inviteOptions[0].unique, true);
   assert.deepEqual(inviteOptions[0].roles.map(role => role.id), [config.ALERT_ME_ROLE_ID]);
   assert.match(replies[0], /https:\/\/discord\.gg\/example/);
-  assert.match(replies[0], /receives <@&1183686835130601487>/);
+  assert.match(replies[0], /receive <@&1183686835130601487>/);
+  assert.equal(auditEvents[0].action, 'create-alert-me-invite');
+  assert.equal(auditEvents[0].details.source, 'discord-slash-command');
+  assert.equal(auditEvents[0].details.inviteCode, 'exampleCode');
+  assert.equal(auditEvents[0].details.requestedByDiscordId, '234567890123456789');
+  assert.equal(JSON.stringify(auditEvents[0]).includes('discord.gg/example'), false);
+  assert.equal(inviteRecords[0].inviteCode, 'exampleCode');
+  assert.equal(inviteRecords[0].requestedByDiscordId, '234567890123456789');
+  assert.equal(inviteRecords[0].createdByDiscordId, '123456789012345678');
+  assert.equal(inviteRecords[0].maxUses, 3);
 });
 
 test('/alert-me-invite checks admin permission before fetching the target channel', async () => {

@@ -2027,6 +2027,7 @@ async function loadMembers(options = {}) {
   if (membersLoading) return;
   membersLoading = true;
   document.getElementById('add-avoid-pairing').disabled = true;
+  document.getElementById('alert-me-invite-button').disabled = true;
   const refreshButton = document.getElementById('refresh-members');
   const state = document.getElementById('members-state');
   refreshButton.disabled = true;
@@ -2053,6 +2054,8 @@ async function loadMembers(options = {}) {
   } finally {
     membersLoading = false;
     refreshButton.disabled = false;
+    document.getElementById('alert-me-invite-button').disabled =
+      !membersLoaded || memberRecords.length === 0;
     document.getElementById('add-avoid-pairing').disabled =
       !membersLoaded || !memberRecords.some((member) => member.username);
     updateRoundDraftControls();
@@ -2976,6 +2979,117 @@ document.getElementById('member-region-filter').addEventListener('change', rende
 document.getElementById('refresh-members').addEventListener('click', () => {
   membersLoaded = false;
   void loadMembers({ preserveEdits: true });
+});
+document.getElementById('alert-me-invite-button').addEventListener('click', () => {
+  const dialog = document.getElementById('alert-me-invite-dialog');
+  const message = document.getElementById('alert-me-invite-message');
+  const field = document.getElementById('alert-me-invite-field');
+  const requesterField = document.getElementById('alert-me-requester-field');
+  const requesterSelect = document.getElementById('alert-me-requester');
+  const copyButton = document.getElementById('copy-alert-me-invite');
+  const createButton = document.getElementById('create-alert-me-invite');
+  const linkInput = document.getElementById('alert-me-invite-link');
+  requesterSelect.replaceChildren(new Option('Select a member', ''));
+  const requesterMembers = memberRecords.slice().sort((left, right) =>
+    (left.nickname || left.username || left.discordId || '')
+      .localeCompare(right.nickname || right.username || right.discordId || '', 'en', {
+        sensitivity: 'base',
+        numeric: true
+      }));
+  for (const member of requesterMembers) {
+    const option = new Option(
+      `${member.nickname || member.username || member.discordId} · ${member.username ? `@${member.username}` : member.discordId}`,
+      member.discordId
+    );
+    requesterSelect.add(option);
+  }
+  requesterSelect.disabled = requesterMembers.length === 0;
+  requesterField.hidden = false;
+  field.hidden = true;
+  copyButton.hidden = true;
+  createButton.hidden = false;
+  createButton.disabled = requesterMembers.length === 0;
+  document.getElementById('close-alert-me-invite').textContent = 'Cancel';
+  document.getElementById('alert-me-invite-title').textContent = 'Create Alert Me! invite';
+  message.textContent = requesterMembers.length
+    ? 'Select the existing member who requested or vouched for this newcomer.'
+    : 'No member records are available. Refresh the Members list and try again.';
+  linkInput.value = '';
+  if (!dialog.open) dialog.showModal();
+});
+
+document.getElementById('create-alert-me-invite').addEventListener('click', async (event) => {
+  const button = document.getElementById('alert-me-invite-button');
+  const createButton = event.currentTarget;
+  const dialog = document.getElementById('alert-me-invite-dialog');
+  const message = document.getElementById('alert-me-invite-message');
+  const requesterField = document.getElementById('alert-me-requester-field');
+  const requesterSelect = document.getElementById('alert-me-requester');
+  const field = document.getElementById('alert-me-invite-field');
+  const copyButton = document.getElementById('copy-alert-me-invite');
+  const closeButton = document.getElementById('close-alert-me-invite');
+  const linkInput = document.getElementById('alert-me-invite-link');
+  const selectedMemberId = requesterSelect.value;
+  if (!selectedMemberId) {
+    message.textContent = 'Select the member who requested or vouched for this invite.';
+    requesterSelect.focus();
+    return;
+  }
+  const selectedMember = memberRecords.find((member) => member.discordId === selectedMemberId);
+  const selectedMemberName = selectedMember?.nickname || selectedMember?.username || selectedMemberId;
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  requesterSelect.disabled = true;
+  createButton.disabled = true;
+  closeButton.disabled = true;
+  document.getElementById('alert-me-invite-title').textContent = 'Creating Alert Me! invite';
+  message.textContent = 'Please wait while the invite is created and tracking is saved…';
+
+  try {
+    const result = await window.hoedown.createAlertMeInvite(selectedMemberId);
+    if (!result.ok) throw new Error(result.error || 'Could not create the Alert Me! invite.');
+    linkInput.value = result.inviteUrl;
+    requesterField.hidden = true;
+    field.hidden = false;
+    copyButton.hidden = false;
+    createButton.hidden = true;
+    closeButton.textContent = 'Close';
+    document.getElementById('alert-me-invite-title').textContent = 'Alert Me! invite ready';
+    message.textContent = result.auditLogged
+      ? `Invite for a request from ${selectedMemberName} is ready. It allows up to 3 uses as an attribution buffer; the bot removes it after announcing the first logged join. Anyone who redeems it receives Alert Me!, including existing server members.`
+      : `Invite for a request from ${selectedMemberName} is ready. Tracking is saved, but its admin audit record could not be saved. The bot removes it after announcing the first logged join.`;
+  } catch (error) {
+    document.getElementById('alert-me-invite-title').textContent = 'Could not create invite';
+    message.textContent = error.message || 'Could not create the Alert Me! invite.';
+  } finally {
+    button.disabled = false;
+    button.removeAttribute('aria-busy');
+    createButton.disabled = requesterSelect.options.length <= 1;
+    requesterSelect.disabled = false;
+    closeButton.disabled = false;
+  }
+});
+document.getElementById('copy-alert-me-invite').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  const message = document.getElementById('alert-me-invite-message');
+  button.disabled = true;
+  try {
+    const result = await window.hoedown.copyAlertMeInviteLink(
+      document.getElementById('alert-me-invite-link').value
+    );
+    if (!result.ok) throw new Error(result.error || 'Could not copy the invite link.');
+    message.textContent = 'Invite link copied. It expires in 24 hours and the bot removes it after the first join is announced.';
+  } catch (error) {
+    message.textContent = error.message || 'Could not copy the invite link.';
+  } finally {
+    button.disabled = false;
+  }
+});
+document.getElementById('close-alert-me-invite').addEventListener('click', () => {
+  document.getElementById('alert-me-invite-dialog').close();
+});
+document.getElementById('alert-me-invite-dialog').addEventListener('cancel', (event) => {
+  if (document.getElementById('alert-me-invite-button').disabled) event.preventDefault();
 });
 document.getElementById('avoids-search').addEventListener('input', renderAvoids);
 document.getElementById('refresh-avoids').addEventListener('click', () => {

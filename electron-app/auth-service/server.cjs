@@ -17,6 +17,10 @@ const {
 const { generatePassword } = require('./password.cjs');
 const { createUpdateFeed } = require('./update-feed.cjs');
 const {
+  ensureAuditPermanence,
+  withPermanentAuditTimestamp
+} = require('../../database/auditRetention');
+const {
   DOWNLOAD_LINK_HISTORY_TTL_MS,
   readOneTimeDownloadLink
 } = require('./one-time-downloads.cjs');
@@ -25,6 +29,7 @@ const {
   restoreDatabaseExport
 } = require('./database-export-restore.cjs');
 const { parseMemberListCsv } = require('../../database/memberListImport');
+const { saveAlertMeInvite } = require('../../database/alertMeInvites');
 const {
   addAvoidRelationships,
   parseAvoidsCsv,
@@ -58,6 +63,8 @@ const {
   subscribeRoundApprovalUpdates
 } = require('../../utils/roundApproval');
 const { registerTeamCheckPreviewSync } = require('../../utils/teamCheckPreview');
+const { createAlertMeInvite } = require('../../utils/alertMeInvite');
+const { recordAlertMeInviteAudit } = require('../../utils/alertMeInviteAudit');
 const {
   BOT_SETTINGS_COLLECTION,
   BOT_SETTINGS_ID,
@@ -72,7 +79,6 @@ const ADMIN_CEREMONY_TTL_SECONDS = 5 * 60;
 const ADMIN_STEP_UP_CONFIRMATION_TTL_SECONDS = 2 * 60;
 const ADMIN_HANDOFF_TTL_SECONDS = 60;
 const RESET_TTL_SECONDS = 15 * 60;
-const AUDIT_RETENTION_SECONDS = 90 * 24 * 60 * 60;
 const MAX_REPLACEMENT_CSV_BYTES = 10 * 1024 * 1024;
 const BACKUP_HISTORY_COLLECTION = 'BackupHistory';
 const DEFAULT_BACKUP_DATABASE_NAME = 'Backups';
@@ -592,6 +598,9 @@ function createApp({
   syncRoundDraftPreview,
   grabRoundReactions,
   canGrabRoundReactions,
+  createAlertMeInvite: createAlertMeInviteAction,
+  deleteAlertMeInvite: deleteAlertMeInviteAction,
+  alertMeInvites,
   approveCurrentRound,
   onDatabaseRestoreChange = async () => {},
   removeAvoidRelationship = removeAvoidRelationshipFromDatabase
@@ -653,13 +662,13 @@ function createApp({
   };
   const recordAdminAction = async (action, username, details) => {
     try {
-      await audit.insertOne({
+      await audit.insertOne(withPermanentAuditTimestamp({
         actor: 'admin',
         action,
         username,
         at: new Date(),
         ...(details ? { details } : {})
-      });
+      }));
       return true;
     } catch (error) {
       console.error(`Admin audit write failed for ${action}:`, error);
@@ -2799,6 +2808,94 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       return res.status(200).json({ themeColors: null });
     } catch (error) {
       return sendError(res, error, 'App theme reset failed:');
+    }
+  });
+
+  app.post('/api/alert-me-invite', limited(10), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!MEMBER_ID_PATTERN.test(session.user.discordId || '')) {
+        return res.status(403).json({ error: 'Link your Discord account before creating an invite.' });
+      }
+      const requestedByDiscordId = typeof req.body?.requestedByDiscordId === 'string'
+        ? req.body.requestedByDiscordId
+        : '';
+      if (!MEMBER_ID_PATTERN.test(requestedByDiscordId)) {
+        return res.status(400).json({ error: 'Select the member who requested or vouched for this invite.' });
+      }
+      if (typeof createAlertMeInviteAction !== 'function') {
+        return res.status(503).json({ error: 'Alert Me! invites are not configured.' });
+      }
+      if (!alertMeInvites) {
+        return res.status(503).json({ error: 'Alert Me! invite tracking is not configured.' });
+      }
+
+      const invite = await createAlertMeInviteAction({
+        discordId: session.user.discordId,
+        username: session.user.username,
+        requestedByDiscordId
+      });
+      if (!invite || typeof invite.inviteUrl !== 'string' ||
+          !/^https:\/\/discord\.gg\/[A-Za-z0-9-]+$/.test(invite.inviteUrl) ||
+          typeof invite.inviteCode !== 'string' ||
+          !MEMBER_ID_PATTERN.test(String(invite.requestedByDiscordId || '')) ||
+          typeof invite.channelId !== 'string' || typeof invite.roleId !== 'string') {
+        console.error('Alert Me! invite creation returned invalid data.');
+        return res.status(502).json({ error: 'The invite service returned an invalid response.' });
+      }
+
+      try {
+        await saveAlertMeInvite(alertMeInvites, {
+          guildId: invite.guildId,
+          inviteCode: invite.inviteCode,
+          requestedByDiscordId: invite.requestedByDiscordId,
+          requestedByUsername: invite.requestedByName,
+          createdByDiscordId: session.user.discordId,
+          createdByUsername: session.user.username,
+          source: 'team-app-members-button',
+          channelId: invite.channelId,
+          roleId: invite.roleId
+        });
+      } catch (saveError) {
+        console.error('Team App Alert Me! invite attribution save failed:', saveError);
+        if (typeof deleteAlertMeInviteAction === 'function') {
+          try {
+            await deleteAlertMeInviteAction({
+              inviteCode: invite.inviteCode,
+              reason: 'Invite attribution could not be saved'
+            });
+          } catch (deleteError) {
+            console.error('Team App Alert Me! invite cleanup failed:', deleteError);
+          }
+        }
+        return res.status(503).json({ error: 'Invite tracking could not be saved, so no invite link was issued.' });
+      }
+
+      let auditLogged = true;
+      try {
+        await recordAlertMeInviteAudit(audit, {
+          actor: 'team-app',
+          username: session.user.username,
+          discordId: session.user.discordId,
+          source: 'team-app-members-button',
+          inviteCode: invite.inviteCode,
+          requestedByDiscordId: invite.requestedByDiscordId,
+          channelId: invite.channelId,
+          roleId: invite.roleId
+        });
+      } catch (auditError) {
+        auditLogged = false;
+        console.error('Team App Alert Me! invite audit write failed:', auditError);
+      }
+
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json({ ...invite, auditLogged });
+    } catch (error) {
+      if (Number.isInteger(error.statusCode) && error.statusCode >= 400 && error.statusCode < 600) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      return sendError(res, error, 'Team App Alert Me! invite creation failed:');
     }
   });
 
@@ -5262,7 +5359,7 @@ async function createRuntime({
     await users.createIndex({ discordId: 1 }, { unique: true, sparse: true });
     await devices.createIndex({ userId: 1, deviceId: 1 }, { unique: true });
     await devices.createIndex({ userId: 1, lastSeenAt: -1 });
-    await audit.createIndex({ at: 1 }, { expireAfterSeconds: AUDIT_RETENTION_SECONDS });
+    await ensureAuditPermanence(audit);
     await adminPasskeyCredentials.createIndex({ credentialId: 1 }, { unique: true });
     await adminPasskeyChallenges.createIndex({ challengeId: 1 }, { unique: true });
     await adminPasskeyChallenges.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
@@ -5302,6 +5399,36 @@ async function createRuntime({
       }
     }
     const dummyPasswordHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12);
+    const createAlertMeInviteAction = discordClient && discordGuildId
+      ? async ({ discordId, username, requestedByDiscordId }) => {
+        if (!discordClient.isReady()) {
+          const error = new Error('The Discord bot is not ready to create an invite.');
+          error.statusCode = 503;
+          throw error;
+        }
+        const guild = discordClient.guilds.cache.get(discordGuildId)
+          || await discordClient.guilds.fetch(discordGuildId);
+        return createAlertMeInvite({
+          discordClient,
+          guild,
+          actorDiscordId: discordId,
+          actorLabel: username,
+          requestedByDiscordId
+        });
+      }
+      : null;
+    const deleteAlertMeInviteAction = discordClient && discordGuildId
+      ? async ({ inviteCode, reason }) => {
+        if (!discordClient.isReady()) {
+          const error = new Error('The Discord bot is not ready to remove the invite.');
+          error.statusCode = 503;
+          throw error;
+        }
+        const guild = discordClient.guilds.cache.get(discordGuildId)
+          || await discordClient.guilds.fetch(discordGuildId);
+        return guild.invites.delete(inviteCode, reason);
+      }
+      : null;
     const approveCurrentRound = discordClient && discordGuildId &&
       roundCollections?.teamCheck && roundsDatabase && hoedownDatabase
       ? async ({ generationId, actor }) => {
@@ -5363,6 +5490,9 @@ async function createRuntime({
       closeTicket,
       grabRoundReactions,
       canGrabRoundReactions,
+      createAlertMeInvite: createAlertMeInviteAction,
+      deleteAlertMeInvite: deleteAlertMeInviteAction,
+      alertMeInvites: hoedownDatabase?.collection('AlertMeInvites'),
       approveCurrentRound,
       onDatabaseRestoreChange,
       jwtSecret: JWT_SECRET,

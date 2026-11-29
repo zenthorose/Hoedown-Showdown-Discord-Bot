@@ -2,7 +2,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, clipboard, ipcMain, safeStorage, shell } = require('electron');
 const { NsisUpdater } = require('electron-updater');
 const { createProfileStore } = require('./profile-store.cjs');
 
@@ -284,6 +284,9 @@ async function requestApi(route, { method = 'GET', token, body, headers = {}, ti
     } catch {
       if (route === '/api/members' && response.status === 404) {
         throw new Error('The Members API is not deployed on the sign-in service yet. Deploy the updated bot service and try again.');
+      }
+      if (route === '/api/alert-me-invite' && response.status === 404) {
+        throw new Error('The Alert Me! invite API is not deployed on the sign-in service yet. Deploy the updated bot service and try again.');
       }
       if (!response.ok) {
         throw new Error(`The sign-in service returned HTTP ${response.status} with a non-JSON response.`);
@@ -755,6 +758,66 @@ app.whenReady().then(async () => {
     }
     await shell.openExternal(url.href);
     return { ok: true };
+  });
+
+  ipcMain.handle('alert-me-invite:copy', async (event, value) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted Alert Me! invite copy request.');
+    }
+    if (typeof value !== 'string' || value.length > 256) {
+      throw new Error('The Alert Me! invite link is invalid.');
+    }
+    let url;
+    try {
+      url = new URL(value);
+    } catch {
+      throw new Error('The Alert Me! invite link is invalid.');
+    }
+    const isDiscordInvitePath =
+      (url.hostname === 'discord.gg' && /^\/[A-Za-z0-9-]+\/?$/.test(url.pathname)) ||
+      (url.hostname === 'discord.com' && /^\/invite\/[A-Za-z0-9-]+\/?$/.test(url.pathname));
+    if (url.protocol !== 'https:' || !isDiscordInvitePath || url.port ||
+        url.username || url.password || url.search || url.hash) {
+      throw new Error('Only valid Discord invite links can be copied.');
+    }
+    clipboard.writeText(url.href);
+    return { ok: true };
+  });
+
+  ipcMain.handle('members:create-alert-me-invite', async (event, requestedByDiscordId) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted Alert Me! invite request.');
+    }
+    if (typeof requestedByDiscordId !== 'string' || !/^\d{17,20}$/.test(requestedByDiscordId)) {
+      return { ok: false, error: 'Select the member who requested or vouched for this invite.' };
+    }
+    try {
+      if (!sessionToken) sessionToken = await readToken();
+      if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
+      const { response, data } = await requestApi('/api/alert-me-invite', {
+        method: 'POST',
+        token: sessionToken,
+        body: { requestedByDiscordId }
+      });
+      if (response.status === 401) {
+        await clearToken();
+        sendStatus({ signedIn: false, error: data.error || 'Your session expired. Sign in again.' });
+        return { ok: false, error: data.error || 'Your session expired. Sign in again.' };
+      }
+      if (!response.ok) return { ok: false, error: data.error || 'Could not create an Alert Me! invite.' };
+      if (typeof data.inviteUrl !== 'string' ||
+          !/^https:\/\/discord\.gg\/[A-Za-z0-9-]+$/.test(data.inviteUrl)) {
+        throw new Error('The service returned an invalid Alert Me! invite link.');
+      }
+      return {
+        ok: true,
+        inviteUrl: data.inviteUrl,
+        requestedByDiscordId: data.requestedByDiscordId,
+        auditLogged: data.auditLogged === true
+      };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not reach the invite service.' };
+    }
   });
 
   ipcMain.handle('members:list', async (event) => {

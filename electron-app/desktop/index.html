@@ -133,16 +133,37 @@
                       <option value="Both">Both</option>
                     </select>
                   </label>
+                  <button id="refresh-members" class="secondary refresh-button" type="button">↻ Refresh</button>
+                  <button id="alert-me-invite-button" class="secondary icon-button" type="button"
+                    aria-label="Create an Alert Me! invite" title="Create an Alert Me! invite">✉</button>
                   <label class="search-field">
                     <span class="visually-hidden">Search members</span>
                     <input id="member-search" type="search" placeholder="Search members…" autocomplete="off">
                   </label>
-                  <button id="refresh-members" class="secondary refresh-button" type="button">↻ Refresh</button>
                 </div>
               </header>
               <div id="members-list" class="members-list" role="list" aria-label="Member records"></div>
               <p id="members-state" class="members-state" role="status" aria-live="polite">Loading members…</p>
             </section>
+            <dialog id="alert-me-invite-dialog" class="ticket-dialog">
+              <h2 id="alert-me-invite-title">Alert Me! invite</h2>
+              <p id="alert-me-invite-message" role="status" aria-live="polite"></p>
+              <label id="alert-me-requester-field" class="invite-link-field" for="alert-me-requester">
+                Existing member who requested or vouched for this invite
+                <select id="alert-me-requester" required>
+                  <option value="">Select a member</option>
+                </select>
+              </label>
+              <label id="alert-me-invite-field" class="invite-link-field" for="alert-me-invite-link">
+                Temporary invite link
+                <input id="alert-me-invite-link" type="text" readonly>
+              </label>
+              <div class="ticket-dialog-actions">
+                <button id="create-alert-me-invite" type="button">Create invite</button>
+                <button id="copy-alert-me-invite" type="button">Copy invite</button>
+                <button id="close-alert-me-invite" class="secondary" type="button" autofocus>Close</button>
+              </div>
+            </dialog>
             <section id="avoids-view" class="members-view" aria-label="Avoid relationships" hidden>
               <header class="members-toolbar">
                 <div>
