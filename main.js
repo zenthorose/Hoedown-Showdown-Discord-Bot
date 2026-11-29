@@ -93,6 +93,7 @@ const inviteUsageTracker = createInviteUsageTracker({
   logger: console
 });
 client.trackAlertMeInviteCreated = (invite) => inviteUsageTracker.handleInviteCreate(invite);
+let inviteTrackingGuildId;
 
 async function processMatchedAlertMeInvite({ guild, record }) {
   const database = await memberJoinDatabasePromise;
@@ -192,7 +193,16 @@ async function onClientReady() {
   console.log(`✅ Bot online as ${client.user.tag}`);
   try { safeAppend('./bot-starts.log', `[${new Date().toISOString()}] online as ${client.user?.tag || 'unknown'}\n`); } catch (e) {}
 
-  await inviteUsageTracker.initializeGuilds(client.guilds.cache.values());
+  try {
+    const inviteChannel = await client.channels.fetch(config.ALERT_ME_INVITE_CHANNEL_ID);
+    if (!inviteChannel?.guild?.id) {
+      throw new Error('The configured Alert Me! invite channel is not attached to a server.');
+    }
+    inviteTrackingGuildId = String(inviteChannel.guild.id);
+    await inviteUsageTracker.initializeGuild(inviteChannel.guild);
+  } catch (error) {
+    console.error('Failed to locate the configured Alert Me! invite channel for tracking:', error);
+  }
 
   // Startup status
   try {
@@ -216,7 +226,9 @@ async function onClientReady() {
 client.once('clientReady', onClientReady);
 
 client.on('guildCreate', (guild) => {
-  void inviteUsageTracker.initializeGuild(guild);
+  if (inviteTrackingGuildId && String(guild.id) === inviteTrackingGuildId) {
+    void inviteUsageTracker.initializeGuild(guild);
+  }
 });
 client.on('inviteCreate', (invite) => inviteUsageTracker.handleInviteCreate(invite));
 client.on('inviteDelete', (invite) => inviteUsageTracker.handleInviteDelete(invite));
