@@ -80,10 +80,13 @@ async function saveMemberJoin(record) {
 const inviteUsageTracker = createInviteUsageTracker({
   fetchInvites: async (guild) => {
     const channel = await guild.channels.fetch(config.ALERT_ME_INVITE_CHANNEL_ID);
-    if (!channel?.invites?.fetch) {
-      throw new Error('The configured Alert Me! invite channel cannot list its invites.');
+    if (!channel) {
+      throw new Error('The configured Alert Me! invite channel was not found.');
     }
-    return channel.invites.fetch();
+    if (typeof guild.invites?.fetch !== 'function') {
+      throw new Error('The guild invite manager cannot list invites.');
+    }
+    return guild.invites.fetch({ channelId: channel.id });
   },
   persistJoin: saveMemberJoin,
   onMatchedJoin: processMatchedAlertMeInvite,

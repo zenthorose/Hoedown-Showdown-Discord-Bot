@@ -129,13 +129,22 @@ test('/alert-me-invite checks admin permission before fetching the target channe
   assert.match(replies[0], /do not have permission/);
 });
 
-test('/alert-me-invite does not create an invite if Alert Me! cannot view the channel', async () => {
+test('/alert-me-invite does not require the Alert Me! role to view the channel', async (t) => {
+  t.mock.method(adminDatabase, 'connectHoedownInfoDatabase', async () => ({
+    collection: () => ({
+      createIndex: async () => {},
+      insertOne: async () => {}
+    })
+  }));
+  t.mock.method(adminDatabase, 'connectAdminDatabase', async () => ({
+    collection: () => ({ insertOne: async () => {} })
+  }));
   const { interaction, inviteOptions, replies } = createInteraction({ roleCanView: false });
 
   await command.execute(interaction);
 
-  assert.equal(inviteOptions.length, 0);
-  assert.match(replies[0], /does not currently have permission to view/);
+  assert.equal(inviteOptions.length, 1);
+  assert.match(replies[0], /https:\/\/discord\.gg\/example/);
 });
 
 test('/alert-me-invite requires Manage Roles and role hierarchy access', async () => {
