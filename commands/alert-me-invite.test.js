@@ -1,0 +1,90 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const config = require('../config.json');
+const command = require('./alert-me-invite');
+
+function createInteraction({ roleCanView = true, userIsAdmin = true } = {}) {
+  const inviteOptions = [];
+  const replies = [];
+  let channelFetchCount = 0;
+  const role = { id: config.ALERT_ME_ROLE_ID };
+  const channel = {
+    id: config.ALERT_ME_INVITE_CHANNEL_ID,
+    permissionsFor(subject) {
+      if (subject === role) {
+        return { has: () => roleCanView };
+      }
+      return { has: () => true };
+    },
+    async createInvite(options) {
+      inviteOptions.push(options);
+      return { url: 'https://discord.gg/example' };
+    }
+  };
+  const interaction = {
+    user: { id: '123456789012345678', tag: 'Admin#0001' },
+    client: {
+      user: { id: 'bot-user-id' },
+      channels: { fetch: async () => ({ send: async () => {} }) }
+    },
+    guild: {
+      members: {
+        fetch: async () => ({
+          roles: {
+            cache: {
+              map: callback => (userIsAdmin ? [{ id: config.allowedRoles[0] }] : []).map(callback)
+            }
+          }
+        })
+      },
+      channels: {
+        fetch: async () => {
+          channelFetchCount += 1;
+          return channel;
+        }
+      },
+      roles: { fetch: async () => role }
+    },
+    async deferReply() {
+      interaction.deferred = true;
+    },
+    async editReply(content) {
+      replies.push(content);
+    }
+  };
+
+  return { interaction, inviteOptions, replies, getChannelFetchCount: () => channelFetchCount };
+}
+
+test('/alert-me-invite creates a one-use invite that expires after 24 hours', async () => {
+  const { interaction, inviteOptions, replies } = createInteraction();
+
+  await command.execute(interaction);
+
+  assert.equal(inviteOptions.length, 1);
+  assert.equal(inviteOptions[0].maxAge, 86400);
+  assert.equal(inviteOptions[0].maxUses, 1);
+  assert.equal(inviteOptions[0].unique, true);
+  assert.match(replies[0], /https:\/\/discord\.gg\/example/);
+  assert.match(replies[0], /does not assign or restrict access by role/);
+});
+
+test('/alert-me-invite checks admin permission before fetching the target channel', async () => {
+  const { interaction, inviteOptions, replies, getChannelFetchCount } =
+    createInteraction({ userIsAdmin: false });
+
+  await command.execute(interaction);
+
+  assert.equal(getChannelFetchCount(), 0);
+  assert.equal(inviteOptions.length, 0);
+  assert.match(replies[0], /do not have permission/);
+});
+
+test('/alert-me-invite does not create an invite if Alert Me! cannot view the channel', async () => {
+  const { interaction, inviteOptions, replies } = createInteraction({ roleCanView: false });
+
+  await command.execute(interaction);
+
+  assert.equal(inviteOptions.length, 0);
+  assert.match(replies[0], /does not currently have permission to view/);
+});

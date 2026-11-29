@@ -83,6 +83,7 @@ module.exports = {
         { name: '/replace', description: 'You must enter the Round #, the person to remove from the list and then person to add that isn’t on the list.' },
         { name: '/swap', description: 'Swap’s the postion of 2-10 people on the list.' },
         { name: '/approve-round', description: 'Publishes the final Team List to the correct round channel and @’s everyone for that round.' },
+        { name: '/alert-me-invite', description: 'Creates a one-use invite to the Alert Me! channel that expires after 24 hours.' },
         { name: '/temp-vc', description: 'Grant up to 3 users access to a configured voice channel temporarily.' },
         { name: '/hoedown-reset', description: 'Resets all hoedown essential channels to a fresh state.' },
         { name: '/avoid', description: 'Let’s you add up to 5 people to the avoid list.' },
