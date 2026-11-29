@@ -71,8 +71,13 @@ function isInviteDeleteRequest(method, route) {
 
 client.rest.on('response', (request, response) => {
   if (!isInviteDeleteRequest(request.method, request.route)) return;
+  const retryAfter = response.headers.get('retry-after');
+  const rateLimitScope = response.headers.get('x-ratelimit-scope');
+  const globalRateLimit = response.headers.get('x-ratelimit-global');
   console.info(
-    `[alert-me-invite] REST delete response status=${response.status} retries=${request.retries}`
+    `[alert-me-invite] REST delete response status=${response.status} retries=${request.retries} ` +
+    `retryAfter=${retryAfter || 'none'}s scope=${rateLimitScope || 'unknown'} ` +
+    `global=${globalRateLimit || 'false'}`
   );
 });
 
