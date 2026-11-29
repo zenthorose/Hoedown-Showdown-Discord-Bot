@@ -3,7 +3,12 @@ const test = require('node:test');
 const config = require('../config.json');
 const command = require('./alert-me-invite');
 
-function createInteraction({ roleCanView = true, userIsAdmin = true } = {}) {
+function createInteraction({
+  roleCanView = true,
+  userIsAdmin = true,
+  botCanManageRoles = true,
+  botIsAboveAlertRole = true
+} = {}) {
   const inviteOptions = [];
   const replies = [];
   let channelFetchCount = 0;
@@ -33,6 +38,14 @@ function createInteraction({ roleCanView = true, userIsAdmin = true } = {}) {
           roles: {
             cache: {
               map: callback => (userIsAdmin ? [{ id: config.allowedRoles[0] }] : []).map(callback)
+            }
+          }
+        }),
+        fetchMe: async () => ({
+          permissions: { has: () => botCanManageRoles },
+          roles: {
+            highest: {
+              comparePositionTo: () => botIsAboveAlertRole ? 1 : 0
             }
           }
         })
@@ -65,8 +78,9 @@ test('/alert-me-invite creates a one-use invite that expires after 24 hours', as
   assert.equal(inviteOptions[0].maxAge, 86400);
   assert.equal(inviteOptions[0].maxUses, 1);
   assert.equal(inviteOptions[0].unique, true);
+  assert.deepEqual(inviteOptions[0].roles.map(role => role.id), [config.ALERT_ME_ROLE_ID]);
   assert.match(replies[0], /https:\/\/discord\.gg\/example/);
-  assert.match(replies[0], /does not assign or restrict access by role/);
+  assert.match(replies[0], /receives <@&1183686835130601487>/);
 });
 
 test('/alert-me-invite checks admin permission before fetching the target channel', async () => {
@@ -87,4 +101,16 @@ test('/alert-me-invite does not create an invite if Alert Me! cannot view the ch
 
   assert.equal(inviteOptions.length, 0);
   assert.match(replies[0], /does not currently have permission to view/);
+});
+
+test('/alert-me-invite requires Manage Roles and role hierarchy access', async () => {
+  const missingPermission = createInteraction({ botCanManageRoles: false });
+  await command.execute(missingPermission.interaction);
+  assert.equal(missingPermission.inviteOptions.length, 0);
+  assert.match(missingPermission.replies[0], /Manage Roles permission/);
+
+  const roleTooHigh = createInteraction({ botIsAboveAlertRole: false });
+  await command.execute(roleTooHigh.interaction);
+  assert.equal(roleTooHigh.inviteOptions.length, 0);
+  assert.match(roleTooHigh.replies[0], /below my highest role/);
 });

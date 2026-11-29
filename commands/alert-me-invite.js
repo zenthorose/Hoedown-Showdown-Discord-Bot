@@ -35,6 +35,15 @@ module.exports = {
         return interaction.editReply('❌ The configured Alert Me! role was not found.');
       }
 
+      const botMember = await guild.members.fetchMe();
+      if (!botMember.permissions.has(PermissionsBitField.Flags.ManageRoles)) {
+        return interaction.editReply('❌ I need the Manage Roles permission to assign Alert Me! through the invite.');
+      }
+
+      if (role.managed || botMember.roles.highest.comparePositionTo(role) <= 0) {
+        return interaction.editReply('❌ The Alert Me! role must be unmanaged and below my highest role.');
+      }
+
       if (typeof channel.createInvite !== 'function') {
         return interaction.editReply('❌ The configured Alert Me! channel cannot create invites.');
       }
@@ -44,7 +53,7 @@ module.exports = {
         return interaction.editReply('❌ The Alert Me! role does not currently have permission to view the invite channel. No permissions were changed.');
       }
 
-      const botPermissions = channel.permissionsFor(interaction.client.user);
+      const botPermissions = channel.permissionsFor(botMember);
       if (!botPermissions?.has(PermissionsBitField.Flags.CreateInstantInvite)) {
         return interaction.editReply('❌ I need the Create Instant Invite permission in the configured channel.');
       }
@@ -53,6 +62,7 @@ module.exports = {
         maxAge: 24 * 60 * 60,
         maxUses: 1,
         unique: true,
+        roles: [role],
         reason: `Created by /alert-me-invite by ${interaction.user.tag} (${interaction.user.id})`
       });
 
@@ -68,7 +78,7 @@ module.exports = {
       }
 
       return interaction.editReply(
-        `✅ Invite created for <#${channel.id}>: ${invite.url}\nExpires in 24 hours or after one use. The invite does not assign or restrict access by role.`
+        `✅ Invite created for <#${channel.id}>: ${invite.url}\nExpires in 24 hours or after one use. Anyone who redeems it receives <@&${role.id}>, including existing server members.`
       );
     } catch (error) {
       console.error('❌ Error executing /alert-me-invite:', error);
