@@ -40,11 +40,10 @@ function createDiscordFixture({
   const channel = {
     id: config.ALERT_ME_INVITE_CHANNEL_ID,
     permissionsFor(subject) {
+      if (subject === alertRole) return { has: () => false };
       return {
-        has: (permission) => subject === alertRole
-          ? permission === PermissionsBitField.Flags.ViewChannel
-          : permission === PermissionsBitField.Flags.CreateInstantInvite ||
-            (permission === PermissionsBitField.Flags.ManageChannels && canDeleteInvites)
+        has: (permission) => permission === PermissionsBitField.Flags.CreateInstantInvite ||
+          (permission === PermissionsBitField.Flags.ManageChannels && canDeleteInvites)
       };
     },
     async createInvite(options) {

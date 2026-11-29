@@ -66,13 +66,6 @@ async function createAlertMeInvite({
     throw new AlertMeInviteError('The Alert Me! role must be unmanaged and below my highest role.');
   }
 
-  const rolePermissions = channel.permissionsFor(role);
-  if (!rolePermissions?.has(PermissionsBitField.Flags.ViewChannel)) {
-    throw new AlertMeInviteError(
-      'The Alert Me! role does not currently have permission to view the invite channel.'
-    );
-  }
-
   const botPermissions = channel.permissionsFor(botMember);
   if (!botPermissions?.has(PermissionsBitField.Flags.CreateInstantInvite)) {
     throw new AlertMeInviteError('I need the Create Instant Invite permission in the configured channel.');
