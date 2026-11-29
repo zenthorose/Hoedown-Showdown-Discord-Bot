@@ -65,6 +65,25 @@ const client = new Client({
   ]
 });
 
+function isInviteDeleteRequest(method, route) {
+  return String(method).toUpperCase() === 'DELETE' && String(route).includes('/invites');
+}
+
+client.rest.on('response', (request, response) => {
+  if (!isInviteDeleteRequest(request.method, request.route)) return;
+  console.info(
+    `[alert-me-invite] REST delete response status=${response.status} retries=${request.retries}`
+  );
+});
+
+client.rest.on('rateLimited', (rateLimit) => {
+  if (!isInviteDeleteRequest(rateLimit.method, rateLimit.route)) return;
+  console.warn(
+    `[alert-me-invite] REST delete rate limited retryAfterMs=${rateLimit.retryAfter} ` +
+    `global=${rateLimit.global}`
+  );
+});
+
 let memberJoinDatabasePromise;
 async function saveMemberJoin(record) {
   if (!memberJoinDatabasePromise) {

@@ -10,7 +10,17 @@ async function deleteAndVerifyInvite(guild, invite, reason, logger) {
     `[alert-me-invite] delete attempt guild=${invite.guildId || guild.id} ` +
     `channel=${invite.channelId} inviteRef=${inviteCodeReference(invite.inviteCode)}`
   );
-  await guild.invites.delete(invite.inviteCode, reason);
+  const pendingLogTimer = setTimeout(() => {
+    logger.warn(
+      `[alert-me-invite] delete request still pending guild=${invite.guildId || guild.id} ` +
+      `inviteRef=${inviteCodeReference(invite.inviteCode)}`
+    );
+  }, 20000);
+  try {
+    await guild.invites.delete(invite.inviteCode, reason);
+  } finally {
+    clearTimeout(pendingLogTimer);
+  }
   logger.info(
     `[alert-me-invite] delete API returned guild=${invite.guildId || guild.id} ` +
     `inviteRef=${inviteCodeReference(invite.inviteCode)}`
