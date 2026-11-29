@@ -115,6 +115,22 @@ function confirmPublishRelease(confirmation) {
   });
 }
 
+function confirmAdminDownloadLink(channel) {
+  const dialog = byId('admin-download-confirm-dialog');
+  byId('admin-download-confirm-channel').textContent = channel;
+  dialog.returnValue = '';
+  return new Promise((resolve, reject) => {
+    const onClose = () => resolve(dialog.returnValue === 'confirm');
+    dialog.addEventListener('close', onClose, { once: true });
+    try {
+      dialog.showModal();
+    } catch (error) {
+      dialog.removeEventListener('close', onClose);
+      reject(error);
+    }
+  });
+}
+
 function displayDate(value) {
   if (!value) return '—';
   const date = new Date(value);
@@ -672,6 +688,9 @@ window.admin.onPasskeyLoginLink((url) => {
   byId('passkey-browser-help').hidden = !passkeyLoginUrl;
   byId('copy-passkey-link').disabled = !passkeyLoginUrl;
   byId('cancel-passkey-sign-in').disabled = !passkeyLoginUrl;
+  byId('release-passkey-browser-help').hidden = !passkeyLoginUrl;
+  byId('copy-release-passkey-link').disabled = !passkeyLoginUrl;
+  byId('cancel-release-passkey').disabled = !passkeyLoginUrl;
 });
 
 byId('download-full-export').addEventListener('click', async () => {
@@ -1002,20 +1021,42 @@ byId('copy-passkey-link').addEventListener('click', async () => {
   if (!passkeyLoginUrl) return;
   try {
     await window.admin.copyText(passkeyLoginUrl);
-    showStatus('auth-status', 'Temporary sign-in link copied. Paste it into the browser that has your passkey.');
+    showStatus('auth-status', 'Temporary passkey link copied. Paste it into the browser that has your passkey.');
   } catch (error) {
     showStatus('auth-status', error.message || 'Could not copy the sign-in link.');
+  }
+});
+
+byId('copy-release-passkey-link').addEventListener('click', async () => {
+  if (!passkeyLoginUrl) return;
+  try {
+    await window.admin.copyText(passkeyLoginUrl);
+    showStatus('release-download-status', 'Temporary passkey link copied. Paste it into the browser that has your passkey.');
+  } catch (error) {
+    showStatus('release-download-status', error.message || 'Could not copy the passkey link.');
   }
 });
 
 byId('cancel-passkey-sign-in').addEventListener('click', async () => {
   const button = byId('cancel-passkey-sign-in');
   button.disabled = true;
-  showStatus('auth-status', 'Canceling passkey sign-in…');
+  showStatus('auth-status', 'Canceling the pending passkey operation…');
   try {
     await window.admin.cancelPasskeyFlow();
   } catch (error) {
-    showStatus('auth-status', error.message || 'Could not cancel passkey sign-in.');
+    showStatus('auth-status', error.message || 'Could not cancel the passkey operation.');
+    button.disabled = false;
+  }
+});
+
+byId('cancel-release-passkey').addEventListener('click', async () => {
+  const button = byId('cancel-release-passkey');
+  button.disabled = true;
+  showStatus('release-download-status', 'Canceling the pending passkey operation…');
+  try {
+    await window.admin.cancelPasskeyFlow();
+  } catch (error) {
+    showStatus('release-download-status', error.message || 'Could not cancel the passkey operation.');
     button.disabled = false;
   }
 });
@@ -1385,16 +1426,30 @@ byId('releases').addEventListener('click', async (event) => {
 byId('release-download-actions').addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-download-app]');
   if (!button) return;
+  const application = button.dataset.downloadApp;
+  const channel = byId('release-channel').value;
   const urlInput = byId('release-download-url');
   const copyButton = byId('copy-release-download');
-  urlInput.value = '';
-  copyButton.disabled = true;
   button.disabled = true;
-  showStatus('release-download-status', 'Generating a passkey-protected download link…');
   try {
+    if (application === 'account-manager') {
+      const confirmed = await confirmAdminDownloadLink(channel);
+      if (!confirmed) {
+        showStatus('release-download-status', 'Admin App link generation canceled.');
+        return;
+      }
+    }
+    urlInput.value = '';
+    copyButton.disabled = true;
+    showStatus(
+      'release-download-status',
+      application === 'account-manager'
+        ? 'Waiting for fresh passkey confirmation in your browser…'
+        : 'Generating a passkey-protected download link…'
+    );
     const result = await window.admin.createReleaseDownloadLink(
-      button.dataset.downloadApp,
-      byId('release-channel').value
+      application,
+      channel
     );
     urlInput.value = result.url;
     copyButton.disabled = false;
@@ -1403,7 +1458,12 @@ byId('release-download-actions').addEventListener('click', async (event) => {
       `${result.fileName} (${result.version}) is ready. Link expires ${displayDate(result.expiresAt)} and allows one download attempt.`
     );
   } catch (error) {
-    showStatus('release-download-status', error.message || 'Could not generate the app download link.');
+    showStatus(
+      'release-download-status',
+      error.message === 'Admin App link confirmation canceled.'
+        ? 'Admin App link generation canceled.'
+        : error.message || 'Could not generate the app download link.'
+    );
   } finally {
     button.disabled = false;
   }

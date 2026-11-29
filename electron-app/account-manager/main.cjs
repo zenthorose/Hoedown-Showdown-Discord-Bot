@@ -246,7 +246,7 @@ async function saveAdminSession(token, expiresAt, { clearBootstrapKey = false, d
   await fs.writeFile(settingsPath(), JSON.stringify(saved), 'utf8');
 }
 
-function openPasskeyCallback(state) {
+function openPasskeyCallback(state, operation = 'Passkey sign-in') {
   let resolveCallback;
   let rejectCallback;
   const result = new Promise((resolve, reject) => {
@@ -273,7 +273,7 @@ function openPasskeyCallback(state) {
       () => resolveCallback(code)
     );
   });
-  const timeout = setTimeout(() => rejectCallback(new Error('Passkey sign-in timed out. Try again.')), 5 * 60 * 1000);
+  const timeout = setTimeout(() => rejectCallback(new Error(`${operation} timed out. Try again.`)), 5 * 60 * 1000);
   server.once('close', () => clearTimeout(timeout));
   const ready = new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -286,7 +286,7 @@ function openPasskeyCallback(state) {
   return {
     ready,
     result,
-    cancel: () => rejectCallback(new Error('Passkey sign-in canceled.')),
+    cancel: () => rejectCallback(new Error(`${operation} canceled.`)),
     close: () => {
       if (closePromise) return closePromise;
       if (!server.listening) return Promise.resolve();
@@ -375,6 +375,53 @@ async function runPasskeyFlow(settings, mode) {
     return { signedIn: true, expiresAt: data.expiresAt, enrolled: mode === 'enroll' };
   } finally {
     if (mode === 'login' && pendingPasskeyFlow === callback) {
+      pendingPasskeyFlow = null;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('admin:passkey-login-link', null);
+      }
+    }
+    await callback.close();
+  }
+}
+
+async function runAdminAppDownloadPasskey(settings, channel) {
+  if (!settings) throw new Error('Save the Render service URL first.');
+  if (pendingPasskeyFlow) throw new Error('Another passkey operation is already in progress.');
+  const state = crypto.randomBytes(32).toString('base64url');
+  const callback = openPasskeyCallback(state, 'Admin App link confirmation');
+  pendingPasskeyFlow = callback;
+  try {
+    const callbackUrl = await callback.ready;
+    const context = {
+      redirectUri: callbackUrl,
+      state,
+      deviceId: settings.deviceId,
+      deviceName: os.hostname(),
+      platform: process.platform,
+      application: 'account-manager',
+      channel
+    };
+    const ticketResponse = await requestAdmin(settings, '/api/admin/app-download-links/passkey-ticket', {
+      method: 'POST',
+      body: context
+    });
+    if (typeof ticketResponse.ticket !== 'string' || !ticketResponse.ticket) {
+      throw new Error('Render returned an invalid Admin App passkey ticket.');
+    }
+    const fragment = new URLSearchParams({
+      action: 'confirm-download',
+      ticket: ticketResponse.ticket,
+      redirectUri: callbackUrl,
+      state
+    });
+    const passkeyUrl = `${settings.serviceUrl}/admin/passkeys#${fragment.toString()}`;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('admin:passkey-login-link', passkeyUrl);
+    }
+    await shell.openExternal(passkeyUrl);
+    return await callback.result;
+  } finally {
+    if (pendingPasskeyFlow === callback) {
       pendingPasskeyFlow = null;
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('admin:passkey-login-link', null);
@@ -1142,9 +1189,13 @@ app.whenReady().then(() => {
         !['beta', 'stable'].includes(channel)) {
       throw new TypeError('Choose an app and a beta or stable channel.');
     }
-    const data = await requestAdmin(await loadSettings(), '/api/admin/app-download-links', {
+    const settings = await loadSettings();
+    const reauthCode = application === 'account-manager'
+      ? await runAdminAppDownloadPasskey(settings, channel)
+      : undefined;
+    const data = await requestAdmin(settings, '/api/admin/app-download-links', {
       method: 'POST',
-      body: { application, channel }
+      body: { application, channel, ...(reauthCode ? { reauthCode } : {}) }
     });
     if (typeof data.url !== 'string' || typeof data.fileName !== 'string' ||
         typeof data.version !== 'string' || typeof data.expiresAt !== 'string') {

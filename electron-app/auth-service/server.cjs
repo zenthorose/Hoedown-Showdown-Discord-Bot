@@ -66,6 +66,7 @@ const {
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 const ADMIN_SESSION_TTL_SECONDS = 12 * 60 * 60;
 const ADMIN_CEREMONY_TTL_SECONDS = 5 * 60;
+const ADMIN_STEP_UP_CONFIRMATION_TTL_SECONDS = 2 * 60;
 const ADMIN_HANDOFF_TTL_SECONDS = 60;
 const RESET_TTL_SECONDS = 15 * 60;
 const AUDIT_RETENTION_SECONDS = 90 * 24 * 60 * 60;
@@ -680,6 +681,8 @@ function createApp({
     'POST /api/admin/passkeys/bootstrap/verify',
     'POST /api/admin/passkeys/login/options',
     'POST /api/admin/passkeys/login/verify',
+    'POST /api/admin/passkeys/reauth/options',
+    'POST /api/admin/passkeys/reauth/verify',
     'POST /api/admin/passkeys/exchange'
   ]);
   app.use(async (req, res, next) => {
@@ -917,7 +920,7 @@ function createApp({
     }
     return true;
   };
-  const createAdminTicket = async (flow, context = null) => {
+  const createAdminTicket = async (flow, context = null, ttlSeconds = ADMIN_CEREMONY_TTL_SECONDS) => {
     const ticket = crypto.randomBytes(32).toString('base64url');
     const now = new Date();
     await passkeyTickets.insertOne({
@@ -925,7 +928,7 @@ function createApp({
       flow,
       ...(context ? { context } : {}),
       createdAt: now,
-      expiresAt: new Date(now.getTime() + ADMIN_CEREMONY_TTL_SECONDS * 1000)
+      expiresAt: new Date(now.getTime() + ttlSeconds * 1000)
     });
     return ticket;
   };
@@ -1240,6 +1243,141 @@ function createApp({
       return res.status(200).json({ code });
     } catch (error) {
       return sendError(res, error, 'Admin passkey sign-in failed:');
+    }
+  });
+  app.post('/api/admin/app-download-links/passkey-ticket', limited(10), async (req, res) => {
+    if (!authorizeAdmin(req, res)) return;
+    if (req.body?.application !== 'account-manager' ||
+        !['beta', 'stable'].includes(req.body?.channel)) {
+      return res.status(400).json({ error: 'Admin App confirmation must identify the beta or stable channel.' });
+    }
+    let context;
+    try {
+      context = normalizeAdminCeremonyContext(req.body);
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+    try {
+      const ticket = await createAdminTicket('admin-app-download', {
+        ...context,
+        channel: req.body.channel,
+        sessionId: req.adminSession._id
+      });
+      noStore(res);
+      return res.status(200).json({ ticket });
+    } catch (error) {
+      return sendError(res, error, 'Admin App download confirmation ticket failed:');
+    }
+  });
+  app.post('/api/admin/passkeys/reauth/options', limited(10), async (req, res) => {
+    if (!passkeysConfigured) {
+      return res.status(503).json({ error: 'Admin passkey authentication is not configured.' });
+    }
+    try {
+      const ticketEntry = await readAdminTicket(req.body?.ticket, 'admin-app-download');
+      if (!ticketEntry) {
+        return res.status(400).json({ error: 'The Admin App confirmation ticket is invalid or expired.' });
+      }
+      const credentials = await passkeyCredentials.find({ owner: 'owner' }).toArray();
+      if (!credentials.length) {
+        return res.status(409).json({ error: 'Owner passkey setup is not complete.' });
+      }
+      const options = await generateAuthenticationOptions({
+        rpID: webAuthnConfig.rpId,
+        allowCredentials: credentials.map((credential) => ({
+          id: credential.credentialId,
+          transports: credential.transports || []
+        })),
+        userVerification: 'required'
+      });
+      const challengeId = crypto.randomBytes(24).toString('base64url');
+      const now = new Date();
+      await passkeyChallenges.insertOne({
+        challengeId,
+        flow: 'admin-app-download',
+        ticketHash: ticketEntry.ticketHash,
+        challenge: options.challenge,
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + ADMIN_CEREMONY_TTL_SECONDS * 1000)
+      });
+      noStore(res);
+      return res.status(200).json({ options, challengeId });
+    } catch (error) {
+      return sendError(res, error, 'Admin App passkey confirmation options failed:');
+    }
+  });
+  app.post('/api/admin/passkeys/reauth/verify', limited(10), async (req, res) => {
+    if (!passkeysConfigured) {
+      return res.status(503).json({ error: 'Admin passkey authentication is not configured.' });
+    }
+    try {
+      const ticketEntry = await readAdminTicket(req.body?.ticket, 'admin-app-download');
+      if (!ticketEntry) {
+        return res.status(400).json({ error: 'The Admin App confirmation ticket is invalid or expired.' });
+      }
+      const challenge = await passkeyChallenges.findOneAndDelete({
+        challengeId: req.body?.challengeId,
+        flow: 'admin-app-download',
+        ticketHash: ticketEntry.ticketHash,
+        expiresAt: { $gt: new Date() }
+      });
+      if (!challenge) return res.status(400).json({ error: 'The Admin App passkey challenge is invalid or expired.' });
+      const credentialId = req.body?.response?.id || req.body?.response?.rawId;
+      const credential = await passkeyCredentials.findOne({ owner: 'owner', credentialId });
+      if (!credential) return res.status(401).json({ error: 'Admin App passkey confirmation failed.' });
+      let verification;
+      try {
+        verification = await verifyAuthenticationResponse({
+          response: req.body.response,
+          expectedChallenge: challenge.challenge,
+          expectedOrigin: webAuthnConfig.origin,
+          expectedRPID: webAuthnConfig.rpId,
+          credential: {
+            id: credential.credentialId,
+            publicKey: Buffer.from(credential.publicKey, 'base64url'),
+            counter: credential.counter,
+            transports: credential.transports || []
+          },
+          requireUserVerification: true
+        });
+      } catch (error) {
+        console.warn('Admin App passkey confirmation failed:', error.message);
+        return res.status(401).json({ error: 'Admin App passkey confirmation failed.' });
+      }
+      if (!verification.verified) {
+        return res.status(401).json({ error: 'Admin App passkey confirmation failed.' });
+      }
+      const consumedTicket = await passkeyTickets.findOneAndDelete({
+        ticketHash: ticketEntry.ticketHash,
+        flow: 'admin-app-download',
+        expiresAt: { $gt: new Date() }
+      });
+      if (!consumedTicket) {
+        return res.status(409).json({ error: 'The Admin App confirmation ticket has already been used.' });
+      }
+      await passkeyCredentials.updateOne(
+        { owner: 'owner', credentialId },
+        { $set: { counter: verification.authenticationInfo.newCounter, lastUsedAt: new Date() } }
+      );
+      const confirmationCode = crypto.randomBytes(32).toString('base64url');
+      const now = new Date();
+      await passkeyTickets.insertOne({
+        ticketHash: hashOpaqueToken(confirmationCode),
+        flow: 'admin-app-download-confirmation',
+        purpose: 'admin-app-download-link',
+        channel: ticketEntry.context.channel,
+        sessionId: ticketEntry.context.sessionId,
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + ADMIN_STEP_UP_CONFIRMATION_TTL_SECONDS * 1000)
+      });
+      noStore(res);
+      return res.status(200).json({
+        code: confirmationCode,
+        redirectUri: ticketEntry.context.redirectUri,
+        state: ticketEntry.context.state
+      });
+    } catch (error) {
+      return sendError(res, error, 'Admin App passkey confirmation failed:');
     }
   });
   app.post('/api/admin/passkeys/exchange', limited(10), async (req, res) => {
@@ -2221,6 +2359,23 @@ function createApp({
       });
     }
     try {
+      if (application === 'account-manager') {
+        const confirmationCode = req.body?.reauthCode;
+        if (typeof confirmationCode !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(confirmationCode)) {
+          return res.status(403).json({ error: 'Fresh passkey confirmation is required to generate an Admin App link.' });
+        }
+        const confirmation = await passkeyTickets.findOneAndDelete({
+          ticketHash: hashOpaqueToken(confirmationCode),
+          flow: 'admin-app-download-confirmation',
+          purpose: 'admin-app-download-link',
+          channel,
+          sessionId: req.adminSession._id,
+          expiresAt: { $gt: new Date() }
+        });
+        if (!confirmation) {
+          return res.status(403).json({ error: 'Fresh passkey confirmation is invalid, expired, or already used. Verify your passkey again.' });
+        }
+      }
       const download = await updateFeed.installerDownloadLink(application, channel, appDownloadLinks);
       noStore(res);
       return res.status(200).json({

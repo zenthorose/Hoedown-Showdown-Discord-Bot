@@ -26,10 +26,10 @@
         </form>
         <p id="auth-status" class="status" role="status" aria-live="polite"></p>
         <section id="passkey-browser-help" class="passkey-browser-help" hidden>
-          <p class="muted">If this opened in the wrong browser, copy the temporary sign-in link and paste it into the browser that has your passkey. Cancel to unlock sign-in.</p>
+          <p class="muted">If this opened in the wrong browser, copy the temporary passkey link and paste it into the browser that has your passkey. Cancel to stop the pending passkey operation.</p>
           <div class="actions">
-            <button id="copy-passkey-link" class="secondary" type="button">Copy sign-in link</button>
-            <button id="cancel-passkey-sign-in" class="secondary" type="button">Cancel sign-in</button>
+            <button id="copy-passkey-link" class="secondary" type="button">Copy passkey link</button>
+            <button id="cancel-passkey-sign-in" class="secondary" type="button">Cancel passkey operation</button>
           </div>
         </section>
         <p class="muted">For first-time setup, expand the setup section, enter the one-time Render ADMIN_API_KEY, save the connection, then enroll the owner's first passkey. On other computers, use a synced passkey or separate security key.</p>
@@ -343,6 +343,13 @@
             <button id="copy-release-download" class="secondary" type="button" disabled>Copy download link</button>
           </div>
           <p id="release-download-status" class="status" role="status" aria-live="polite"></p>
+          <section id="release-passkey-browser-help" class="passkey-browser-help" hidden>
+            <p class="muted">If the passkey page opened in the wrong browser, copy this temporary link into the browser that has your passkey.</p>
+            <div class="actions">
+              <button id="copy-release-passkey-link" class="secondary" type="button">Copy passkey link</button>
+              <button id="cancel-release-passkey" class="secondary" type="button">Cancel passkey operation</button>
+            </div>
+          </section>
         </section>
       </section>
       <p id="global-status" class="status" role="status" aria-live="polite"></p>
@@ -387,6 +394,21 @@
         <div class="actions">
           <button type="submit" value="cancel" class="secondary">Cancel</button>
           <button id="publish-confirm-accept" type="submit" value="confirm" class="danger">Publish update</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="admin-download-confirm-dialog" class="collection-confirm-dialog publish-confirm-dialog">
+      <form method="dialog">
+        <p class="eyebrow">ADMIN APP DOWNLOAD</p>
+        <h2>Generate an Admin App link?</h2>
+        <dl class="publish-confirm-details">
+          <div><dt>App</dt><dd>Admin App</dd></div>
+          <div><dt>Channel</dt><dd id="admin-download-confirm-channel"></dd></div>
+        </dl>
+        <p class="publish-confirm-warning">The next step opens your browser for a fresh passkey check. The generated link expires after 15 minutes and permits one download attempt.</p>
+        <div class="actions">
+          <button type="submit" value="cancel" class="secondary">Cancel</button>
+          <button id="admin-download-confirm-accept" type="submit" value="confirm">Continue to passkey</button>
         </div>
       </form>
     </dialog>

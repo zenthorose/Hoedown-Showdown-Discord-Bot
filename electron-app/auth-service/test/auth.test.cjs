@@ -325,6 +325,7 @@ async function withServer(run, options = {}) {
       users,
       devices,
       adminSessions,
+      adminPasskeyTickets,
       appDownloadLinks,
       audit,
       botSettings,
@@ -715,6 +716,68 @@ test('authenticated owners can issue backup-credential tickets and passkey sign-
   }, { passkeyCredentials: credentials });
 });
 
+test('Admin App download confirmation tickets bind the session and require verified passkey options', async () => {
+  const credentials = [{
+    owner: 'owner',
+    credentialId: Buffer.from('registered-credential').toString('base64url'),
+    publicKey: Buffer.from('not-used-by-options').toString('base64url'),
+    counter: 0,
+    transports: ['internal']
+  }];
+  await withServer(async ({ baseUrl, adminPasskeyTickets, adminSessions }) => {
+    const body = {
+      redirectUri: 'http://127.0.0.1:43125/admin-passkey-callback',
+      state: '0123456789abcdef0123456789abcdef',
+      deviceId: '01234567-89ab-42cd-8abc-0123456789ab',
+      deviceName: 'Owner workstation',
+      platform: 'win32',
+      application: 'account-manager',
+      channel: 'beta'
+    };
+    const unauthorized = await fetch(`${baseUrl}/api/admin/app-download-links/passkey-ticket`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const headers = {
+      authorization: 'Bearer test-admin-session-token-with-sufficient-randomness',
+      'content-type': 'application/json'
+    };
+    const ticketResponse = await fetch(`${baseUrl}/api/admin/app-download-links/passkey-ticket`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body)
+    });
+    assert.equal(ticketResponse.status, 200);
+    const { ticket } = await ticketResponse.json();
+    const storedTicket = adminPasskeyTickets.items.find((entry) => entry.flow === 'admin-app-download');
+    assert.equal(storedTicket.context.sessionId, adminSessions.items[0]._id);
+    assert.equal(storedTicket.context.channel, 'beta');
+    assert.equal(Object.hasOwn(storedTicket, 'ticket'), false);
+
+    const optionsResponse = await fetch(`${baseUrl}/api/admin/passkeys/reauth/options`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ticket })
+    });
+    assert.equal(optionsResponse.status, 200);
+    const options = await optionsResponse.json();
+    assert.equal(typeof options.challengeId, 'string');
+    assert.equal(options.options.rpId, 'admin.example.test');
+    assert.equal(options.options.userVerification, 'required');
+    assert.equal(options.options.allowCredentials[0].id, credentials[0].credentialId);
+
+    const invalidTicket = await fetch(`${baseUrl}/api/admin/passkeys/reauth/options`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ticket: 'invalid' })
+    });
+    assert.equal(invalidTicket.status, 400);
+  }, { passkeyCredentials: credentials });
+});
+
 test('admin session revocation and expiry stop authorizing requests', async () => {
   await withServer(async ({ baseUrl, adminSessions }) => {
     const headers = {
@@ -804,7 +867,7 @@ test('initial app download links require Admin authorization and support both ap
       };
     }
   };
-  await withServer(async ({ baseUrl, appDownloadLinks }) => {
+  await withServer(async ({ baseUrl, appDownloadLinks, adminPasskeyTickets, adminSessions }) => {
     const unauthorized = await fetch(`${baseUrl}/api/admin/app-download-links`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -845,14 +908,79 @@ test('initial app download links require Admin authorization and support both ap
     const reusedDesktopLink = await fetch(`${baseUrl}${desktopPath}`, { method: 'POST' });
     assert.equal(reusedDesktopLink.status, 404);
 
-    const adminApp = await fetch(`${baseUrl}/api/admin/app-download-links`, {
+    const missingConfirmation = await fetch(`${baseUrl}/api/admin/app-download-links`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ application: 'account-manager', channel: 'stable' })
     });
+    assert.equal(missingConfirmation.status, 403);
+
+    const expiredCode = crypto.randomBytes(32).toString('base64url');
+    await adminPasskeyTickets.insertOne({
+      ticketHash: crypto.createHash('sha256').update(expiredCode).digest('hex'),
+      flow: 'admin-app-download-confirmation',
+      purpose: 'admin-app-download-link',
+      channel: 'stable',
+      sessionId: adminSessions.items[0]._id,
+      createdAt: new Date(Date.now() - 3 * 60 * 1000),
+      expiresAt: new Date(Date.now() - 60 * 1000)
+    });
+    const expiredConfirmation = await fetch(`${baseUrl}/api/admin/app-download-links`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ application: 'account-manager', channel: 'stable', reauthCode: expiredCode })
+    });
+    assert.equal(expiredConfirmation.status, 403);
+
+    const validCode = crypto.randomBytes(32).toString('base64url');
+    await adminPasskeyTickets.insertOne({
+      ticketHash: crypto.createHash('sha256').update(validCode).digest('hex'),
+      flow: 'admin-app-download-confirmation',
+      purpose: 'admin-app-download-link',
+      channel: 'stable',
+      sessionId: adminSessions.items[0]._id,
+      createdAt: new Date(),
+      expiresAt: new Date(Date.now() + 2 * 60 * 1000)
+    });
+    const wrongChannelConfirmation = await fetch(`${baseUrl}/api/admin/app-download-links`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ application: 'account-manager', channel: 'beta', reauthCode: validCode })
+    });
+    assert.equal(wrongChannelConfirmation.status, 403);
+    const secondaryAdminToken = 'secondary-admin-session-token-with-sufficient-randomness';
+    await adminSessions.insertOne({
+      tokenHash: crypto.createHash('sha256').update(secondaryAdminToken).digest('hex'),
+      deviceId: '11234567-89ab-42cd-8abc-0123456789ab',
+      deviceName: 'Secondary Admin Device',
+      platform: 'win32',
+      createdAt: new Date(),
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000)
+    });
+    const wrongSessionConfirmation = await fetch(`${baseUrl}/api/admin/app-download-links`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${secondaryAdminToken}`,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ application: 'account-manager', channel: 'stable', reauthCode: validCode })
+    });
+    assert.equal(wrongSessionConfirmation.status, 403);
+    const adminApp = await fetch(`${baseUrl}/api/admin/app-download-links`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ application: 'account-manager', channel: 'stable', reauthCode: validCode })
+    });
     assert.equal(adminApp.status, 200);
     const adminDownload = await adminApp.json();
     assert.equal(adminDownload.version, '0.1.1');
+    assert.equal(adminPasskeyTickets.items.some((ticket) => ticket.ticketHash === crypto.createHash('sha256').update(validCode).digest('hex')), false);
+    const replayedConfirmation = await fetch(`${baseUrl}/api/admin/app-download-links`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ application: 'account-manager', channel: 'stable', reauthCode: validCode })
+    });
+    assert.equal(replayedConfirmation.status, 403);
     const adminPath = new URL(adminDownload.url).pathname;
     const [firstAdminTransfer, secondAdminTransfer] = await Promise.all([
       fetch(`${baseUrl}${adminPath}`, { method: 'POST' }),

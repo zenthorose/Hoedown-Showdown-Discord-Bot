@@ -114,6 +114,31 @@
       state: context.state
     });
   };
+  const runDownloadConfirmation = async () => {
+    if (!context.ticket || !context.redirectUri || !context.state) {
+      throw new Error('Open this confirmation from Account Manager.');
+    }
+    status.textContent = 'Confirm Admin App link generation with your passkey…';
+    const { options, challengeId } = await request(
+      '/api/admin/passkeys/reauth/options', { ticket: context.ticket }
+    );
+    options.challenge = fromBase64Url(options.challenge);
+    for (const credential of options.allowCredentials || []) {
+      credential.id = fromBase64Url(credential.id);
+    }
+    const credential = await navigator.credentials.get({ publicKey: options });
+    if (!credential) throw new Error('Passkey confirmation was cancelled.');
+    const result = await request('/api/admin/passkeys/reauth/verify', {
+      ticket: context.ticket,
+      challengeId,
+      response: serializeCredential(credential, false)
+    });
+    redirectWithCode({
+      code: result.code,
+      redirectUri: result.redirectUri,
+      state: result.state
+    });
+  };
   const run = async () => {
     retry.hidden = true;
     try {
@@ -124,6 +149,8 @@
         await runRegistration('bootstrap');
       } else if (action === 'register' && context.ticket) {
         await runRegistration('credentials');
+      } else if (action === 'confirm-download' && context.ticket) {
+        await runDownloadConfirmation();
       } else if (action === 'login' && !context.ticket) {
         await runSignIn();
       } else {
