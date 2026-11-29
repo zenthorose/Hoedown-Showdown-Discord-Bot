@@ -1,6 +1,15 @@
 const { claimAlertMeInviteForJoin, updateAlertMeInvite } = require('../database/alertMeInvites');
 
+function inviteCodeReference(code) {
+  const value = String(code || '');
+  return value.length > 4 ? `***${value.slice(-4)}` : '***';
+}
+
 async function deleteAndVerifyInvite(guild, invite, reason, logger) {
+  logger.info(
+    `[alert-me-invite] delete attempt guild=${invite.guildId || guild.id} ` +
+    `channel=${invite.channelId} inviteRef=${inviteCodeReference(invite.inviteCode)}`
+  );
   await guild.invites.delete(invite.inviteCode, reason);
   const remainingInvites = await guild.invites.fetch({
     channelId: invite.channelId,
@@ -9,7 +18,10 @@ async function deleteAndVerifyInvite(guild, invite, reason, logger) {
   if (remainingInvites.has(invite.inviteCode)) {
     throw new Error(`Discord still lists invite ${invite.inviteCode} after deletion.`);
   }
-  logger.info(`Deleted Alert Me! invite ${invite.inviteCode} after its first matched join.`);
+  logger.info(
+    `[alert-me-invite] deleted guild=${invite.guildId || guild.id} ` +
+    `channel=${invite.channelId} inviteRef=${inviteCodeReference(invite.inviteCode)}`
+  );
 }
 
 async function announceMatchedAlertMeInvite({
@@ -27,10 +39,20 @@ async function announceMatchedAlertMeInvite({
     joinedMemberUsername: record.username,
     joinedAt: record.joinedAt
   });
-  if (!invite) return null;
+  if (!invite) {
+    logger.warn(
+      `[alert-me-invite] no pending attribution record guild=${record.guildId} ` +
+      `inviteRef=${inviteCodeReference(record.inviteCode)} member=${record.discordId}`
+    );
+    return null;
+  }
 
   let announcement;
   try {
+    logger.info(
+      `[alert-me-invite] announcement attempt guild=${record.guildId} ` +
+      `inviteRef=${inviteCodeReference(invite.inviteCode)} member=${record.discordId} channel=${channelId}`
+    );
     const channel = await client.channels.fetch(channelId);
     if (!channel || typeof channel.send !== 'function') {
       throw new Error('The configured who-invited channel is not a sendable text channel.');
@@ -48,6 +70,10 @@ async function announceMatchedAlertMeInvite({
         ])]
       }
     });
+    logger.info(
+      `[alert-me-invite] announcement posted guild=${record.guildId} ` +
+      `inviteRef=${inviteCodeReference(invite.inviteCode)} message=${announcement.id}`
+    );
     await updateAlertMeInvite(collection, invite._id, {
       status: 'announced',
       announcedAt: new Date(),

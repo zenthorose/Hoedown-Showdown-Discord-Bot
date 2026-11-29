@@ -242,7 +242,7 @@ client.on('guildMemberAdd', async (member) => {
       const joinRecord = await inviteUsageTracker.recordMemberJoin(member);
       if (joinRecord.attributionStatus === 'matched') {
         console.log(
-          `🧾 Invite attribution: ${member.user.tag} joined via ${joinRecord.inviteCode}, ` +
+          `🧾 Invite attribution: ${member.user.tag} joined via ***${joinRecord.inviteCode.slice(-4)}, ` +
           `created by ${joinRecord.inviterUsername || joinRecord.inviterDiscordId || 'unknown'} ` +
           `(uses: ${joinRecord.inviteUses}).`
         );

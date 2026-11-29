@@ -82,6 +82,10 @@ async function createAlertMeInvite({
   const requestedByName = typeof requestedByLabel === 'string' && requestedByLabel.trim()
     ? requestedByLabel.trim().slice(0, 100)
     : requestedBy.displayName || requestedBy.user?.username || requestedByDiscordId;
+  console.info(
+    `[alert-me-invite] create attempt guild=${guild.id} channel=${channel.id} ` +
+    `actor=${actorDiscordId} requestedBy=${requestedByDiscordId}`
+  );
   const invite = await channel.createInvite({
     maxAge: 24 * 60 * 60,
     maxUses: 3,
@@ -89,6 +93,10 @@ async function createAlertMeInvite({
     roles: [role],
     reason: `Created by ${actor} (${actorDiscordId}) for a request from ${requestedByName} (${requestedByDiscordId})`
   });
+  console.info(
+    `[alert-me-invite] created guild=${guild.id} channel=${channel.id} ` +
+    `actor=${actorDiscordId} requestedBy=${requestedByDiscordId}`
+  );
   if (typeof discordClient.trackAlertMeInviteCreated === 'function') {
     discordClient.trackAlertMeInviteCreated({
       ...invite,

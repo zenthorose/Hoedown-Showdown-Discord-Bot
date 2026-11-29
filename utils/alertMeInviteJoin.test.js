@@ -9,6 +9,7 @@ function createFixture({
 } = {}) {
   const invite = {
     _id: 'stored-invite-id',
+    guildId: '345678901234567890',
     inviteCode: 'exampleCode',
     channelId: '567890123456789012',
     requestedByDiscordId: '123456789012345678',
