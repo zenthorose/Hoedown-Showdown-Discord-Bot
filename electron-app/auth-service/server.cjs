@@ -2205,9 +2205,20 @@ function createApp({
         !['beta', 'stable'].includes(channel)) {
       return res.status(400).json({ error: 'Choose a supported app and release channel.' });
     }
-    if (!updateFeed || typeof updateFeed.installerDownloadLink !== 'function' ||
-        !appDownloadLinks) {
-      return res.status(503).json({ error: 'App downloads are not configured.' });
+    if (!updateFeed) {
+      return res.status(503).json({
+        error: 'App downloads are unavailable. Configure R2_ACCOUNT_ID, R2_BUCKET_NAME, R2_READ_ACCESS_KEY_ID, and R2_READ_SECRET_ACCESS_KEY on Render, then restart the service.'
+      });
+    }
+    if (typeof updateFeed.installerDownloadLink !== 'function') {
+      return res.status(503).json({
+        error: 'The Render service has an incompatible app-download implementation. Deploy the latest auth-service release.'
+      });
+    }
+    if (!appDownloadLinks) {
+      return res.status(503).json({
+        error: 'One-time download storage is unavailable. Deploy the latest auth-service release.'
+      });
     }
     try {
       const download = await updateFeed.installerDownloadLink(application, channel, appDownloadLinks);

@@ -880,6 +880,22 @@ test('initial app download links require Admin authorization and support both ap
   ]);
 });
 
+test('initial app download links explain missing Render R2 read configuration', async () => {
+  await withServer(async ({ baseUrl }) => {
+    const response = await fetch(`${baseUrl}/api/admin/app-download-links`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer test-admin-session-token-with-sufficient-randomness',
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ application: 'desktop', channel: 'beta' })
+    });
+
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error, /R2_ACCOUNT_ID.*R2_BUCKET_NAME.*R2_READ_ACCESS_KEY_ID.*R2_READ_SECRET_ACCESS_KEY/);
+  });
+});
+
 test('staff sessions and the admin API key cannot substitute for each other', async () => {
   await withServer(async ({ baseUrl, password }) => {
     const login = await fetch(`${baseUrl}/api/auth/login`, {
