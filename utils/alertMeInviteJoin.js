@@ -1,5 +1,17 @@
 const { claimAlertMeInviteForJoin, updateAlertMeInvite } = require('../database/alertMeInvites');
 
+async function deleteAndVerifyInvite(guild, invite, reason, logger) {
+  await guild.invites.delete(invite.inviteCode, reason);
+  const remainingInvites = await guild.invites.fetch({
+    channelId: invite.channelId,
+    cache: false
+  });
+  if (remainingInvites.has(invite.inviteCode)) {
+    throw new Error(`Discord still lists invite ${invite.inviteCode} after deletion.`);
+  }
+  logger.info(`Deleted Alert Me! invite ${invite.inviteCode} after its first matched join.`);
+}
+
 async function announceMatchedAlertMeInvite({
   client,
   guild,
@@ -45,7 +57,12 @@ async function announceMatchedAlertMeInvite({
   } catch (error) {
     let deleteError;
     try {
-      await guild.invites.delete(invite.inviteCode, 'Alert Me! invite was used and its join was recorded');
+      await deleteAndVerifyInvite(
+        guild,
+        invite,
+        'Alert Me! invite was used and its join was recorded',
+        logger
+      );
     } catch (inviteDeleteError) {
       deleteError = inviteDeleteError;
       logger.error('Failed to delete the used Alert Me! invite after announcement failure:', inviteDeleteError);
@@ -66,7 +83,12 @@ async function announceMatchedAlertMeInvite({
   }
 
   try {
-    await guild.invites.delete(invite.inviteCode, 'Alert Me! join attribution was announced');
+    await deleteAndVerifyInvite(
+      guild,
+      invite,
+      'Alert Me! join attribution was announced',
+      logger
+    );
   } catch (error) {
     try {
       await updateAlertMeInvite(collection, invite._id, {
