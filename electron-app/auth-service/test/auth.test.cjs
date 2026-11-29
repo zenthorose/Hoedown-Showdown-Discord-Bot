@@ -4,6 +4,7 @@ const { EventEmitter } = require('node:events');
 const { BSON, ObjectId } = require('mongodb');
 const bcrypt = require('bcryptjs');
 const test = require('node:test');
+const { Readable } = require('node:stream');
 const { gunzipSync, gzipSync } = require('node:zlib');
 const {
   createApp,
@@ -13,6 +14,10 @@ const {
   resolveBackupDatabaseName,
   validPassword
 } = require('../server.cjs');
+const {
+  consumeOneTimeDownloadLink,
+  createOneTimeDownloadLink
+} = require('../one-time-downloads.cjs');
 const { DEFAULT_BOT_SETTINGS } = require('../../../database/botSettings');
 
 class MemoryCollection {
@@ -242,6 +247,7 @@ async function withServer(run, options = {}) {
     expiresAt: new Date(Date.now() + 60 * 60 * 1000)
   }]);
   const adminPasskeyState = new MemoryCollection([{ _id: 'owner', bootstrapped: false }]);
+  const appDownloadLinks = new MemoryCollection();
   const botSettings = new MemoryCollection(options.botSettingsDocuments || []);
   const members = new MemoryCollection(options.memberRecords || [{
     _id: '123456789012345678',
@@ -293,6 +299,7 @@ async function withServer(run, options = {}) {
     adminHandoffCodes,
     adminSessions,
     adminPasskeyState,
+    appDownloadLinks,
     dummyPasswordHash: await bcrypt.hash('not-a-real-password', 4),
     updateFeed: options.updateFeed,
     appUpdateChannel: options.appUpdateChannel === undefined ? 'beta' : options.appUpdateChannel,
@@ -318,6 +325,7 @@ async function withServer(run, options = {}) {
       users,
       devices,
       adminSessions,
+      appDownloadLinks,
       audit,
       botSettings,
       members,
@@ -767,17 +775,36 @@ test('Admin app update feed requires an Admin session and serves only the config
 test('initial app download links require Admin authorization and support both apps and channels', async () => {
   const requestedDownloads = [];
   const updateFeed = {
-    installerDownload: async (application, channel) => {
+    installerDownloadLink: async (application, channel, links) => {
       requestedDownloads.push({ application, channel });
-      return {
-        url: `https://downloads.example.test/${encodeURIComponent(application)}.exe?signature=test`,
-        fileName: `${application}.exe`,
+      const fileName = `${application}.exe`;
+      const created = await createOneTimeDownloadLink(links, {
+        application,
+        channel,
         version: channel === 'beta' ? '0.1.1-beta.1' : '0.1.1',
-        expiresInSeconds: 900
+        fileName,
+        objectKey: `${application}/${channel}/${fileName}`
+      });
+      return {
+        token: created.token,
+        fileName,
+        version: channel === 'beta' ? '0.1.1-beta.1' : '0.1.1',
+        expiresAt: created.expiresAt,
+        expiresInSeconds: created.expiresInSeconds
+      };
+    },
+    consumeInstallerDownloadLink: async (token, links) => {
+      const stored = await consumeOneTimeDownloadLink(links, token);
+      if (!stored) return null;
+      const contents = `installer:${stored.application}:${stored.channel}`;
+      return {
+        fileName: stored.fileName,
+        body: Readable.from([contents]),
+        contentLength: Buffer.byteLength(contents)
       };
     }
   };
-  await withServer(async ({ baseUrl }) => {
+  await withServer(async ({ baseUrl, appDownloadLinks }) => {
     const unauthorized = await fetch(`${baseUrl}/api/admin/app-download-links`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -797,11 +824,26 @@ test('initial app download links require Admin authorization and support both ap
     assert.equal(desktop.status, 200);
     assert.match(desktop.headers.get('cache-control'), /no-store/);
     const desktopDownload = await desktop.json();
-    assert.equal(desktopDownload.url, 'https://downloads.example.test/desktop.exe?signature=test');
+    assert.match(desktopDownload.url, /^https:\/\/admin\.example\.test\/api\/app-downloads\/[A-Za-z0-9_-]{43}$/);
     assert.equal(desktopDownload.fileName, 'desktop.exe');
     assert.equal(desktopDownload.version, '0.1.1-beta.1');
     assert.equal(desktopDownload.expiresInSeconds, 900);
     assert.ok(Number.isFinite(Date.parse(desktopDownload.expiresAt)));
+    assert.equal(appDownloadLinks.items.length, 1);
+    assert.equal(Object.hasOwn(appDownloadLinks.items[0], 'token'), false);
+
+    const desktopPath = new URL(desktopDownload.url).pathname;
+    const landingPage = await fetch(`${baseUrl}${desktopPath}`);
+    assert.equal(landingPage.status, 200);
+    assert.match(landingPage.headers.get('content-security-policy'), /form-action 'self'/);
+    assert.match(await landingPage.text(), /This one-time download link expires/);
+    assert.equal(appDownloadLinks.items.length, 1);
+    const desktopTransfer = await fetch(`${baseUrl}${desktopPath}`, { method: 'POST' });
+    assert.equal(desktopTransfer.status, 200);
+    assert.match(desktopTransfer.headers.get('content-disposition'), /attachment; filename="desktop\.exe"/);
+    assert.equal(await desktopTransfer.text(), 'installer:desktop:beta');
+    const reusedDesktopLink = await fetch(`${baseUrl}${desktopPath}`, { method: 'POST' });
+    assert.equal(reusedDesktopLink.status, 404);
 
     const adminApp = await fetch(`${baseUrl}/api/admin/app-download-links`, {
       method: 'POST',
@@ -809,7 +851,21 @@ test('initial app download links require Admin authorization and support both ap
       body: JSON.stringify({ application: 'account-manager', channel: 'stable' })
     });
     assert.equal(adminApp.status, 200);
-    assert.equal((await adminApp.json()).version, '0.1.1');
+    const adminDownload = await adminApp.json();
+    assert.equal(adminDownload.version, '0.1.1');
+    const adminPath = new URL(adminDownload.url).pathname;
+    const [firstAdminTransfer, secondAdminTransfer] = await Promise.all([
+      fetch(`${baseUrl}${adminPath}`, { method: 'POST' }),
+      fetch(`${baseUrl}${adminPath}`, { method: 'POST' })
+    ]);
+    assert.deepEqual(
+      [firstAdminTransfer.status, secondAdminTransfer.status].sort(),
+      [200, 404]
+    );
+    const successfulAdminTransfer = firstAdminTransfer.status === 200
+      ? firstAdminTransfer
+      : secondAdminTransfer;
+    assert.equal(await successfulAdminTransfer.text(), 'installer:account-manager:stable');
 
     const invalid = await fetch(`${baseUrl}/api/admin/app-download-links`, {
       method: 'POST',

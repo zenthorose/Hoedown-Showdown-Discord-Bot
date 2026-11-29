@@ -1400,7 +1400,7 @@ byId('release-download-actions').addEventListener('click', async (event) => {
     copyButton.disabled = false;
     showStatus(
       'release-download-status',
-      `${result.fileName} (${result.version}) is ready. Link expires ${displayDate(result.expiresAt)}. Anyone with it can download until it expires.`
+      `${result.fileName} (${result.version}) is ready. Link expires ${displayDate(result.expiresAt)} and allows one download attempt.`
     );
   } catch (error) {
     showStatus('release-download-status', error.message || 'Could not generate the app download link.');
@@ -1414,7 +1414,7 @@ byId('copy-release-download').addEventListener('click', async () => {
   if (!url) return;
   try {
     await window.admin.copyText(url);
-    showStatus('release-download-status', 'Temporary download link copied. Share it before it expires.');
+    showStatus('release-download-status', 'One-time download link copied. The recipient must press Download on the page; the first attempt consumes the link.');
   } catch (error) {
     showStatus('release-download-status', error.message || 'Could not copy the download link.');
   }

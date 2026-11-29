@@ -16,6 +16,7 @@ const {
 } = require('@simplewebauthn/server');
 const { generatePassword } = require('./password.cjs');
 const { createUpdateFeed } = require('./update-feed.cjs');
+const { readOneTimeDownloadLink } = require('./one-time-downloads.cjs');
 const {
   DatabaseExportValidationError,
   restoreDatabaseExport
@@ -569,6 +570,7 @@ function createApp({
   adminHandoffCodes,
   adminSessions,
   adminPasskeyState,
+  appDownloadLinks,
   dummyPasswordHash,
   updateFeed,
   appUpdateChannel = process.env.APP_UPDATE_CHANNEL,
@@ -2203,18 +2205,130 @@ function createApp({
         !['beta', 'stable'].includes(channel)) {
       return res.status(400).json({ error: 'Choose a supported app and release channel.' });
     }
-    if (!updateFeed || typeof updateFeed.installerDownload !== 'function') {
+    if (!updateFeed || typeof updateFeed.installerDownloadLink !== 'function' ||
+        !appDownloadLinks) {
       return res.status(503).json({ error: 'App downloads are not configured.' });
     }
     try {
-      const download = await updateFeed.installerDownload(application, channel);
+      const download = await updateFeed.installerDownloadLink(application, channel, appDownloadLinks);
       noStore(res);
       return res.status(200).json({
-        ...download,
-        expiresAt: new Date(Date.now() + download.expiresInSeconds * 1000).toISOString()
+        url: new URL(`/api/app-downloads/${encodeURIComponent(download.token)}`, webAuthnConfig.origin).href,
+        fileName: download.fileName,
+        version: download.version,
+        expiresAt: download.expiresAt.toISOString(),
+        expiresInSeconds: download.expiresInSeconds
       });
     } catch (error) {
       return sendError(res, error, 'App download link generation failed:');
+    }
+  });
+
+  app.get('/api/app-downloads/:token', limited(60), async (req, res) => {
+    if (!updateFeed || !appDownloadLinks) {
+      return res.status(503).type('text').send('App downloads are not configured.');
+    }
+    try {
+      const link = await readOneTimeDownloadLink(appDownloadLinks, req.params.token);
+      if (!link) {
+        return res.status(404).set({
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff'
+        }).type('text').send('This download link is invalid, expired, or has already been used.');
+      }
+      const appName = link.application === 'desktop'
+        ? 'Hoedown Showdown Team App'
+        : link.application === 'account-manager'
+          ? 'Hoedown Showdown Admin App'
+          : null;
+      if (!appName || typeof link.fileName !== 'string' ||
+          !/^[A-Za-z0-9][A-Za-z0-9 .()_-]{0,180}\.exe$/i.test(link.fileName)) {
+        throw new Error('The stored download link is invalid.');
+      }
+      const escapeHtml = (value) => value.replace(/[&<>"']/g, (character) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+      })[character]);
+      const downloadPath = `/api/app-downloads/${encodeURIComponent(req.params.token)}`;
+      const page = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>${escapeHtml(appName)} download</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box;background:#111512;color:#eef1eb;font-family:"Segoe UI",sans-serif}
+main{width:min(100%,520px);padding:24px;border:1px solid #384239;border-radius:9px;background:#1a211c}
+.eyebrow{color:#d3b86e;font-size:11px;letter-spacing:.16em}
+h1{font-size:22px}p{color:#a4afa5;line-height:1.5}.file{overflow-wrap:anywhere;color:#eef1eb}
+button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:white;font-weight:650;cursor:pointer}
+.warning{padding:10px 12px;border-left:3px solid #c57d55;background:#2a211c;color:#f0c4a4;font-size:13px}
+</style>
+</head>
+<body><main>
+<p class="eyebrow">HOEDOWN SHOWDOWN</p>
+<h1>${escapeHtml(appName)}</h1>
+<p class="file">${escapeHtml(link.fileName)}</p>
+<p>This one-time download link expires ${escapeHtml(link.expiresAt.toISOString())}.</p>
+<p class="warning">Pressing Download uses this link immediately. If the download is interrupted, the same link cannot be used again.</p>
+<form method="post" action="${downloadPath}"><button type="submit">Download installer</button></form>
+</main></body>
+</html>`;
+      return res.status(200).set({
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff'
+      }).type('html').send(page);
+    } catch (error) {
+      return sendError(res, error, 'One-time app download page failed:');
+    }
+  });
+
+  app.post('/api/app-downloads/:token', limited(30), async (req, res) => {
+    if (!updateFeed || typeof updateFeed.consumeInstallerDownloadLink !== 'function' ||
+        !appDownloadLinks) {
+      return res.status(503).type('text').send('App downloads are not configured.');
+    }
+    try {
+      const download = await updateFeed.consumeInstallerDownloadLink(req.params.token, appDownloadLinks);
+      if (!download) {
+        return res.status(404).set({
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff'
+        }).type('text').send('This download link is invalid, expired, or has already been used.');
+      }
+      if (typeof download.fileName !== 'string' ||
+          !/^[A-Za-z0-9][A-Za-z0-9 .()_-]{0,180}\.exe$/i.test(download.fileName)) {
+        throw new Error('The stored download filename is invalid.');
+      }
+      res.status(200).set({
+        'Cache-Control': 'no-store',
+        'Content-Disposition': `attachment; filename="${download.fileName}"`,
+        'Content-Type': 'application/octet-stream',
+        'X-Content-Type-Options': 'nosniff'
+      });
+      if (Number.isSafeInteger(download.contentLength) && download.contentLength >= 0) {
+        res.set('Content-Length', String(download.contentLength));
+      }
+      try {
+        await pipeline(download.body, res);
+      } catch (error) {
+        console.error('One-time app download stream failed after its link was consumed:', error);
+        if (!res.headersSent) {
+          res.removeHeader('Content-Disposition');
+          res.removeHeader('Content-Length');
+          res.removeHeader('Content-Type');
+          return sendError(res, error, 'One-time app download failed:');
+        }
+        if (!res.destroyed) res.destroy(error);
+      }
+    } catch (error) {
+      return sendError(res, error, 'One-time app download failed:');
     }
   });
 
@@ -4286,6 +4400,7 @@ async function createRuntime({
     const adminHandoffCodes = database.collection('adminHandoffCodes');
     const adminSessions = database.collection('adminSessions');
     const adminPasskeyState = database.collection('adminPasskeyState');
+    const appDownloadLinks = database.collection('appDownloadLinks');
     const botSettingsCollection = database.collection(BOT_SETTINGS_COLLECTION);
     const hoedownDatabaseName = typeof MONGODB_HOEDOWNINFO === 'string'
       ? MONGODB_HOEDOWNINFO.trim()
@@ -4957,6 +5072,8 @@ async function createRuntime({
     await adminSessions.createIndex({ tokenHash: 1 }, { unique: true });
     await adminSessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
     await adminSessions.createIndex({ deviceId: 1, createdAt: -1 });
+    await appDownloadLinks.createIndex({ tokenHash: 1 }, { unique: true });
+    await appDownloadLinks.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
     if (!await adminPasskeyState.findOne({ _id: 'owner' })) {
       await adminPasskeyState.insertOne({ _id: 'owner', bootstrapped: false });
     }
@@ -5014,6 +5131,7 @@ async function createRuntime({
       adminHandoffCodes,
       adminSessions,
       adminPasskeyState,
+      appDownloadLinks,
       saveAvoidRelationships: hoedownDatabase
         ? (users) => addAvoidRelationships(hoedownDatabase, users)
         : null,
