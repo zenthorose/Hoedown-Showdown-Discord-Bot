@@ -26,13 +26,13 @@ async function announceMatchedAlertMeInvite({
     announcement = await channel.send({
       content:
         `<@${invite.requestedByDiscordId}> invited <@${record.discordId}> ` +
-        `with invite code \`${invite.inviteCode}\`, created by <@${invite.createdByDiscordId}>.`,
+        `with invite code \`${invite.inviteCode}\`, created by ` +
+        `${invite.createdByUsername || invite.createdByDiscordId || 'unknown'}.`,
       allowedMentions: {
         parse: [],
         users: [...new Set([
           invite.requestedByDiscordId,
-          record.discordId,
-          invite.createdByDiscordId
+          record.discordId
         ])]
       }
     });
@@ -43,13 +43,24 @@ async function announceMatchedAlertMeInvite({
       announcementMessageId: announcement.id
     });
   } catch (error) {
+    let deleteError;
+    try {
+      await guild.invites.delete(invite.inviteCode, 'Alert Me! invite was used and its join was recorded');
+    } catch (inviteDeleteError) {
+      deleteError = inviteDeleteError;
+      logger.error('Failed to delete the used Alert Me! invite after announcement failure:', inviteDeleteError);
+    }
+
     try {
       await updateAlertMeInvite(collection, invite._id, {
-        status: 'announcement-failed',
-        announcementError: String(error.message || error).slice(0, 500)
+        status: deleteError ? 'announcement-failed-delete-failed' : 'announcement-failed',
+        announcementError: String(error.message || error).slice(0, 500),
+        ...(deleteError
+          ? { deleteError: String(deleteError.message || deleteError).slice(0, 500) }
+          : { deletedAt: new Date() })
       });
     } catch (updateError) {
-      logger.error('Failed to save the Alert Me! announcement error:', updateError);
+      logger.error('Failed to save the Alert Me! announcement failure state:', updateError);
     }
     throw error;
   }

@@ -15,6 +15,7 @@ function createDiscordFixture({
   const actorDiscordId = '123456789012345678';
   const requestedByDiscordId = '234567890123456789';
   const actor = {
+    user: { username: 'staff-username' },
     roles: {
       cache: {
         some: (callback) => (allowed ? [{ id: config.allowedRoles[0] }] : []).some(callback)
@@ -81,6 +82,7 @@ test('Alert Me invite records the selected requester and creates a three-use att
     guildId: fixture.guild.id,
     requestedByDiscordId: fixture.requestedByDiscordId,
     requestedByName: 'Requesting Member',
+    createdByUsername: 'staff-username',
     channelId: config.ALERT_ME_INVITE_CHANNEL_ID,
     roleId: config.ALERT_ME_ROLE_ID
   });

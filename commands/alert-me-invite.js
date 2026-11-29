@@ -37,7 +37,7 @@ module.exports = {
           requestedByDiscordId: requestedBy.id,
           requestedByUsername: requestedBy.tag || requestedBy.username,
           createdByDiscordId: interaction.user.id,
-          createdByUsername: interaction.user.tag || interaction.user.username,
+          createdByUsername: invite.createdByUsername,
           source: 'discord-slash-command',
           channelId: invite.channelId,
           roleId: invite.roleId

@@ -2852,7 +2852,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           requestedByDiscordId: invite.requestedByDiscordId,
           requestedByUsername: invite.requestedByName,
           createdByDiscordId: session.user.discordId,
-          createdByUsername: session.user.username,
+          createdByUsername: invite.createdByUsername || session.user.discordUsername || session.user.username,
           source: 'team-app-members-button',
           channelId: invite.channelId,
           roleId: invite.roleId

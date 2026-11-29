@@ -104,6 +104,7 @@ async function createAlertMeInvite({
     guildId: guild.id,
     requestedByDiscordId,
     requestedByName,
+    createdByUsername: member.user?.username || actorLabel || actorDiscordId,
     channelId: channel.id,
     roleId: role.id
   };

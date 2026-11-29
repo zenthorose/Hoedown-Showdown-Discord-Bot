@@ -7,7 +7,8 @@ function createFixture({ channelSend = async () => ({ id: 'announcement-id' }), 
     _id: 'stored-invite-id',
     inviteCode: 'exampleCode',
     requestedByDiscordId: '123456789012345678',
-    createdByDiscordId: '234567890123456789'
+    createdByDiscordId: '234567890123456789',
+    createdByUsername: 'creator-name'
   };
   const updates = [];
   const deletes = [];
@@ -62,10 +63,10 @@ test('announces the selected member, joiner, invite code and command creator, th
   });
 
   assert.deepEqual(fixture.sentMessages[0], {
-    content: '<@123456789012345678> invited <@456789012345678901> with invite code `exampleCode`, created by <@234567890123456789>.',
+    content: '<@123456789012345678> invited <@456789012345678901> with invite code `exampleCode`, created by creator-name.',
     allowedMentions: {
       parse: [],
-      users: ['123456789012345678', '456789012345678901', '234567890123456789']
+      users: ['123456789012345678', '456789012345678901']
     }
   });
   assert.deepEqual(fixture.deletes, [[
@@ -78,9 +79,9 @@ test('announces the selected member, joiner, invite code and command creator, th
   );
 });
 
-test('deduplicates allowed mentions when the requester and invite creator are the same member', async () => {
+test('does not duplicate allowed mentions when requester and joiner IDs overlap', async () => {
   const fixture = createFixture();
-  fixture.invite.createdByDiscordId = fixture.invite.requestedByDiscordId;
+  fixture.record.discordId = fixture.invite.requestedByDiscordId;
 
   await announceMatchedAlertMeInvite({
     ...fixture,
@@ -88,13 +89,12 @@ test('deduplicates allowed mentions when the requester and invite creator are th
   });
 
   assert.deepEqual(fixture.sentMessages[0].allowedMentions.users, [
-    '123456789012345678',
-    '456789012345678901'
+    '123456789012345678'
   ]);
   assert.equal(fixture.deletes.length, 1);
 });
 
-test('does not delete an invite if the announcement cannot be posted', async () => {
+test('deletes the invite after a matched join even if the announcement cannot be posted', async () => {
   const fixture = createFixture({
     channelSend: async () => { throw new Error('Channel unavailable'); }
   });
@@ -107,6 +107,10 @@ test('does not delete an invite if the announcement cannot be posted', async () 
     /Channel unavailable/
   );
 
-  assert.equal(fixture.deletes.length, 0);
+  assert.deepEqual(fixture.deletes, [[
+    'exampleCode',
+    'Alert Me! invite was used and its join was recorded'
+  ]]);
   assert.equal(fixture.updates[0].update.$set.status, 'announcement-failed');
+  assert.ok(fixture.updates[0].update.$set.deletedAt instanceof Date);
 });
