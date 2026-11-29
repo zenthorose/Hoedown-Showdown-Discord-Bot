@@ -78,6 +78,22 @@ test('announces the selected member, joiner, invite code and command creator, th
   );
 });
 
+test('deduplicates allowed mentions when the requester and invite creator are the same member', async () => {
+  const fixture = createFixture();
+  fixture.invite.createdByDiscordId = fixture.invite.requestedByDiscordId;
+
+  await announceMatchedAlertMeInvite({
+    ...fixture,
+    channelId: '567890123456789012'
+  });
+
+  assert.deepEqual(fixture.sentMessages[0].allowedMentions.users, [
+    '123456789012345678',
+    '456789012345678901'
+  ]);
+  assert.equal(fixture.deletes.length, 1);
+});
+
 test('does not delete an invite if the announcement cannot be posted', async () => {
   const fixture = createFixture({
     channelSend: async () => { throw new Error('Channel unavailable'); }

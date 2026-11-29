@@ -29,7 +29,11 @@ async function announceMatchedAlertMeInvite({
         `with invite code \`${invite.inviteCode}\`, created by <@${invite.createdByDiscordId}>.`,
       allowedMentions: {
         parse: [],
-        users: [invite.requestedByDiscordId, record.discordId, invite.createdByDiscordId]
+        users: [...new Set([
+          invite.requestedByDiscordId,
+          record.discordId,
+          invite.createdByDiscordId
+        ])]
       }
     });
     await updateAlertMeInvite(collection, invite._id, {
