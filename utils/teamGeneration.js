@@ -67,6 +67,7 @@ async function generateTeamDraftFromMessage({
   config,
   collections,
   roundsDatabase,
+  actor,
   targetRound
 }) {
   if (generationRunning) {
@@ -103,6 +104,7 @@ async function generateTeamDraftFromMessage({
         teamCheckCollection: collections.teamCheck,
         roundsDatabase,
         previewChannelId: teamCheckChannelId,
+        generationActor: actor,
         targetRound
       });
     } catch (error) {

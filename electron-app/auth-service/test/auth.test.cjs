@@ -2731,6 +2731,7 @@ test('round generation is locked across clients and reports the last clicker', a
   const generationStarted = new Promise((resolve) => { markGenerationStarted = resolve; });
   const generationResult = new Promise((resolve) => { releaseGeneration = resolve; });
   let generationCount = 0;
+  let generationActor;
 
   await withServer(async ({ baseUrl, password, user }) => {
     user.discordUsername = 'discord.cowboy';
@@ -2795,17 +2796,71 @@ test('round generation is locked across clients and reports the last clicker', a
       assert.equal(completedStatus.running, false);
       assert.equal(completedStatus.lastOutcome, 'success');
       assert.equal(completedStatus.lastClickedBy.discordUsername, 'discord.cowboy');
+      assert.deepEqual(generationActor, {
+        discordId: '123456789012345678',
+        username: 'cowboy',
+        discordUsername: 'discord.cowboy',
+        avatarUrl: 'https://cdn.discordapp.com/avatars/123456789012345678/avatar.png'
+      });
     } finally {
       releaseGeneration(outcome);
     }
   }, {
     discordId: '123456789012345678',
     canGrabRoundReactions: async () => true,
-    grabRoundReactions: async () => {
+    grabRoundReactions: async (actor) => {
+      generationActor = actor;
       generationCount += 1;
       markGenerationStarted();
       return generationResult;
     }
+  });
+});
+
+test('round action status restores its last clicker from the saved Team Check draft', async () => {
+  const generatedAt = new Date('2026-11-30T12:00:00.000Z');
+  await withServer(async ({ baseUrl, password }) => {
+    const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo(
+          '21234567-89ab-42cd-8abc-0123456789ab',
+          '31234567-89ab-42cd-8abc-0123456789ab'
+        )
+      })
+    });
+    const { token } = await loginResponse.json();
+    const response = await fetch(`${baseUrl}/api/rounds/grab-reactions/status`, {
+      headers: { authorization: `Bearer ${token}` }
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      running: false,
+      lastClickedBy: {
+        username: 'saved.admin',
+        discordUsername: 'saved.discord',
+        avatarUrl: 'https://cdn.discordapp.com/avatars/123456789012345678/avatar.png'
+      },
+      lastClickedAt: generatedAt.toISOString(),
+      lastOutcome: 'success'
+    });
+  }, {
+    roundDraftCollection: new MemoryCollection([{
+      _id: 'current',
+      status: 'pending',
+      generationActivity: {
+        actor: {
+          discordId: '123456789012345678',
+          username: 'saved.admin',
+          discordUsername: 'saved.discord',
+          avatarUrl: 'https://cdn.discordapp.com/avatars/123456789012345678/avatar.png'
+        },
+        startedAt: generatedAt
+      }
+    }])
   });
 });
 

@@ -3964,7 +3964,34 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const session = await readSession(req, res);
       if (!session) return;
       res.set('Cache-Control', 'private, no-store');
-      return res.status(200).json(roundsActionState);
+      if (roundsActionState.lastClickedBy || !roundDraftCollection) {
+        return res.status(200).json(roundsActionState);
+      }
+
+      const currentDraft = await roundDraftCollection.findOne({ _id: 'current' });
+      const generationActivity = currentDraft?.generationActivity;
+      const actor = generationActivity?.actor;
+      if (!actor || typeof actor !== 'object') {
+        return res.status(200).json(roundsActionState);
+      }
+
+      const startedAt = generationActivity.startedAt instanceof Date
+        ? generationActivity.startedAt.toISOString()
+        : typeof generationActivity.startedAt === 'string'
+          ? generationActivity.startedAt
+          : null;
+      return res.status(200).json({
+        running: false,
+        lastClickedBy: {
+          username: String(actor.username || 'Unknown account').slice(0, 64),
+          discordUsername: String(actor.discordUsername || actor.discordId || '').slice(0, 64),
+          avatarUrl: validDiscordAvatarUrl(actor.avatarUrl) ? actor.avatarUrl : ''
+        },
+        lastClickedAt: startedAt,
+        lastOutcome: ['pending', 'approving', 'approved'].includes(currentDraft.status)
+          ? 'success'
+          : 'failed'
+      });
     } catch (error) {
       return sendError(res, error, 'Round action status lookup failed:');
     }
@@ -4404,21 +4431,27 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         });
       }
 
+      const actor = {
+        discordId: session.user.discordId,
+        username: session.user.username,
+        discordUsername: session.user.discordUsername || session.user.discordId,
+        avatarUrl: validDiscordAvatarUrl(session.user.discordAvatarUrl)
+          ? session.user.discordAvatarUrl
+          : ''
+      };
       roundsActionState = {
         running: true,
         lastClickedBy: {
-          username: session.user.username,
-          discordUsername: session.user.discordUsername || session.user.discordId,
-          avatarUrl: validDiscordAvatarUrl(session.user.discordAvatarUrl)
-            ? session.user.discordAvatarUrl
-            : ''
+          username: actor.username,
+          discordUsername: actor.discordUsername,
+          avatarUrl: actor.avatarUrl
         },
         lastClickedAt: new Date().toISOString(),
         lastOutcome: 'running'
       };
       actionLockAcquired = true;
       broadcastMemberEvent('rounds-action-status', roundsActionState);
-      const { draft, postingStatus } = await grabRoundReactions();
+      const { draft, postingStatus } = await grabRoundReactions(actor);
       const finalChecks = draft.checks?.final;
       if (!finalChecks ||
           !Array.isArray(finalChecks.previousConflicts) ||
@@ -5469,7 +5502,7 @@ async function createRuntime({
         return member.roles.cache.some((role) => allowedRoles.includes(role.id));
       }
       : null;
-    const grabRoundReactions = async () => {
+    const grabRoundReactions = async (actor) => {
       if (!discordClient || !discordClient.isReady() || !roundsDatabase ||
           !roundCollections || !members || !avoids || !hoedownDatabase) {
         throw new TeamGenerationError('Round generation is not available right now.');
@@ -5516,6 +5549,7 @@ async function createRuntime({
           ...roundCollections
         },
         roundsDatabase,
+        actor,
         targetRound: round
       });
     };

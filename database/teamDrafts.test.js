@@ -129,7 +129,7 @@ function createCollections() {
   };
 }
 
-async function createDraft(collections, sourceMessageId = 'message-1', targetRound) {
+async function createDraft(collections, sourceMessageId = 'message-1', targetRound, generationActor) {
   return createCurrentTeamDraft({
     reactedPlayers: [
       { id: '10000000000000001', name: 'one' },
@@ -144,6 +144,7 @@ async function createDraft(collections, sourceMessageId = 'message-1', targetRou
     teamCheckCollection: collections.teamCheck,
     roundsDatabase: collections.roundsDatabase,
     targetRound,
+    generationActor,
     random: () => 0
   });
 }

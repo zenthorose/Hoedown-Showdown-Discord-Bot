@@ -100,3 +100,4 @@ For a one-click Windows build of all three artifacts, run `build-all.bat`. App b
 - The account manager is a trusted admin tool and must not be distributed to regular users.
 
 Review and configure the service before inviting users. This is a new foundation, not a migration of existing Discord bot accounts or data.
+The Rounds tab stores the Grab Reactions actor and timestamp in the current `MONGODB_ROUNDS.TeamCheck` draft and restores the last-clicker display from that record after a service restart. Creating a new draft replaces the current snapshot.

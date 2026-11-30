@@ -190,10 +190,18 @@ test('posts the best available draft with Avoid warnings when no Avoid-free assi
     },
     config: {},
     collections,
-    roundsDatabase: { collection: () => emptyCollection }
+    roundsDatabase: { collection: () => emptyCollection },
+    actor: {
+      discordId: '123456789012345678',
+      username: 'test.admin',
+      discordUsername: 'test.discord',
+      avatarUrl: 'https://cdn.discordapp.com/avatars/123456789012345678/avatar.png'
+    }
   });
 
   assert.equal(result.draft.status, 'pending');
+  assert.equal(currentDraft.generationActivity.actor.username, 'test.admin');
+  assert.equal(currentDraft.generationActivity.actor.discordUsername, 'test.discord');
   assert.equal(result.draft.checks.unresolvedAvoids, 3);
   assert.equal(result.postingStatus, 'posted');
   assert.equal(currentDraft.previewStatus, 'posted');

@@ -596,6 +596,7 @@ async function createCurrentTeamDraft({
   teamCheckCollection,
   roundsDatabase,
   previewChannelId = '',
+  generationActor,
   targetRound,
   random = Math.random,
   now = () => new Date()
@@ -658,11 +659,26 @@ async function createCurrentTeamDraft({
   });
   const timestamp = now();
   const generationId = randomUUID();
+  const savedGenerationActor = generationActor && typeof generationActor === 'object'
+    ? {
+      discordId: String(generationActor.discordId || '').slice(0, 20),
+      username: String(generationActor.username || generationActor.discordUsername || 'Unknown account').slice(0, 64),
+      discordUsername: String(generationActor.discordUsername || '').slice(0, 64),
+      avatarUrl: typeof generationActor.avatarUrl === 'string' &&
+        generationActor.avatarUrl.length <= 512 &&
+        /^https:\/\/cdn\.discordapp\.com\//.test(generationActor.avatarUrl)
+        ? generationActor.avatarUrl
+        : ''
+    }
+    : null;
   const draft = {
     _id: CURRENT_SNAPSHOT_ID,
     generationId,
     round,
     status: 'generating',
+    generationActivity: savedGenerationActor
+      ? { actor: savedGenerationActor, startedAt: timestamp }
+      : null,
     sourceMessageId: String(sourceMessageId || ''),
     generatedAt: timestamp,
     updatedAt: timestamp,
