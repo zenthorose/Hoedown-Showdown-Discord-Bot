@@ -16,6 +16,8 @@ const {
 } = require('@simplewebauthn/server');
 const { generatePassword } = require('./password.cjs');
 const { createUpdateFeed } = require('./update-feed.cjs');
+const { normalizeNotificationSettings } = require('./notification-settings.cjs');
+const { classifyTicketChange } = require('./ticket-notifications.cjs');
 const {
   ensureAuditPermanence,
   withPermanentAuditTimestamp
@@ -1996,6 +1998,7 @@ function createApp({
   let ticketChangeStream;
   let ticketChangeStreamRetry;
   let ticketChangeStreamRetryDelay = 1000;
+  const recentTicketCreations = new Map();
 
   const writeMemberEvent = (response, eventName, data) => {
     if (!response.writableEnded && !response.destroyed) {
@@ -2192,22 +2195,42 @@ function createApp({
     try {
       const stream = ticketDatabase.watch([
         { $match: { 'ns.coll': { $regex: '^.*_Tickets$' } } }
-      ]);
+      ], { fullDocument: 'updateLookup' });
       ticketChangeStream = stream;
       stream.on('change', (change) => {
         ticketChangeStreamRetryDelay = 1000;
-        const updatedFields = Object.keys(change.updateDescription?.updatedFields || {});
-        const messageOnlyUpdate = change.operationType === 'update' &&
-          updatedFields.length > 0 &&
-          updatedFields.every((field) =>
-            field === 'messages' || field.startsWith('messages.') ||
-            field === 'staffIDs' || field.startsWith('staffIDs.')
-          );
-        if (messageOnlyUpdate) {
-          broadcastMemberEvent('ticket-message', { collectionName: change.ns.coll });
-        } else {
+        const event = classifyTicketChange(change);
+        if (event.type === 'ignore') return;
+        if (event.type === 'ticket-created') {
+          if (event.ticketKey) {
+            const previousTimer = recentTicketCreations.get(event.ticketKey);
+            if (previousTimer) clearTimeout(previousTimer);
+            const timer = setTimeout(() => {
+              recentTicketCreations.delete(event.ticketKey);
+            }, 30000);
+            timer.unref?.();
+            recentTicketCreations.set(event.ticketKey, timer);
+          }
+          broadcastMemberEvent('ticket-created', { collectionName: event.collectionName });
           broadcastTicketsResync();
+          return;
         }
+        if (event.type === 'ticket-message') {
+          broadcastMemberEvent('ticket-message', { collectionName: event.collectionName });
+          if (event.customerReply) {
+            const recentCreation = recentTicketCreations.get(event.ticketKey);
+            if (recentCreation) {
+              clearTimeout(recentCreation);
+              recentTicketCreations.delete(event.ticketKey);
+            } else {
+              broadcastMemberEvent('ticket-customer-reply', {
+                collectionName: event.collectionName
+              });
+            }
+          }
+          return;
+        }
+        broadcastTicketsResync();
       });
       stream.on('error', (error) => {
         if (ticketChangeStream !== stream || memberChangeStreamStopped) return;
@@ -2233,6 +2256,8 @@ function createApp({
     teamCheckChangeStreamRetry = null;
     if (ticketChangeStreamRetry) clearTimeout(ticketChangeStreamRetry);
     ticketChangeStreamRetry = null;
+    for (const timer of recentTicketCreations.values()) clearTimeout(timer);
+    recentTicketCreations.clear();
     for (const stream of memberStreams) {
       clearInterval(stream.heartbeat);
       clearInterval(stream.sessionCheck);
@@ -2775,7 +2800,8 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       if (!session) return;
       res.set('Cache-Control', 'private, no-store');
       return res.status(200).json({
-        themeColors: readStoredThemeColors(session.user.settings?.themeColors)
+        themeColors: readStoredThemeColors(session.user.settings?.themeColors),
+        notifications: normalizeNotificationSettings(session.user.settings?.notifications)
       });
     } catch (error) {
       return sendError(res, error, 'App settings lookup failed:');
@@ -2821,6 +2847,30 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       return res.status(200).json({ themeColors: null });
     } catch (error) {
       return sendError(res, error, 'App theme reset failed:');
+    }
+  });
+
+  app.put('/api/settings/notifications', limited(30), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      let notifications;
+      try {
+        notifications = normalizeNotificationSettings(req.body?.notifications);
+      } catch (error) {
+        return res.status(400).json({ error: error.message });
+      }
+      const result = await users.updateOne(
+        { _id: session.user._id, tokenVersion: session.payload.ver, active: { $ne: false } },
+        { $set: { 'settings.notifications': notifications } }
+      );
+      if (!result.matchedCount) {
+        return res.status(401).json({ error: 'Session expired. Please sign in again.' });
+      }
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json({ notifications });
+    } catch (error) {
+      return sendError(res, error, 'App notification settings save failed:');
     }
   });
 

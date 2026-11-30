@@ -816,6 +816,22 @@ footer { margin-top: 20px; font-size: 12px; }
   color: var(--theme-muted);
   font: inherit;
 }
+.notification-sound-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.notification-sound-controls > button { min-height: 36px; }
+.notification-upload-control { display: grid; gap: 6px; color: var(--theme-muted); font-size: 12px; }
+.notification-upload-control input { max-width: 280px; color: var(--theme-muted); font: inherit; }
+.notification-event-list { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 0; padding: 12px; border: 1px solid var(--theme-border); border-radius: 7px; }
+.notification-event-list legend { padding: 0 5px; color: var(--theme-muted); font-size: 12px; }
+.notification-event-list label { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+.notification-alarm-section { display: grid; gap: 10px; }
+.notification-alarm-section h3 { margin: 0; font-size: 14px; }
+.notification-alarm-section > p { margin: 0; font-size: 12px; }
+.notification-alarm-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.notification-alarm-form label { display: grid; gap: 5px; color: var(--theme-muted); font-size: 12px; }
+.notification-alarm-form input { padding: 8px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-background); color: var(--theme-text); font: inherit; }
+.notification-alarm-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.notification-alarm-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-background); font-size: 12px; }
+.notification-alarm-row button { padding: 5px 8px; font-size: 11px; }
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -873,6 +889,8 @@ footer { margin-top: 20px; font-size: 12px; }
   .settings-actions { align-items: stretch; flex-direction: column; }
   .settings-actions > div { justify-content: stretch; }
   .settings-actions button { flex: 1; }
+  .notification-sound-controls > * { flex: 1 1 100%; }
+  .notification-alarm-form > * { flex: 1 1 100%; }
   .members-list { max-height: calc(100vh - 300px); }
   .avoids-list { max-height: calc(100vh - 300px); }
   .avoid-row { gap: 10px; padding: 12px; }

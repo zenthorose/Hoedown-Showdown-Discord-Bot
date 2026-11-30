@@ -1623,6 +1623,66 @@ test('theme colors are authenticated account settings and can be reset', async (
   });
 });
 
+test('notification event toggles and timezone-aware alarms are authenticated account settings', async () => {
+  await withServer(async ({ baseUrl, password, user }) => {
+    const unauthorized = await fetch(`${baseUrl}/api/settings/notifications`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ notifications: {} })
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab')
+      })
+    });
+    const { token } = await login.json();
+    const headers = { authorization: `Bearer ${token}` };
+
+    const defaultsResponse = await fetch(`${baseUrl}/api/settings`, { headers });
+    const defaults = await defaultsResponse.json();
+    assert.deepEqual(defaults.notifications, {
+      events: { alarm: true, newTicket: true, customerReply: true },
+      alarms: []
+    });
+
+    const notifications = {
+      events: { alarm: true, newTicket: false, customerReply: true },
+      alarms: [{
+        id: '01234567-89ab-42cd-8abc-0123456789ab',
+        at: '2026-12-01T18:30:00.000Z',
+        timeZone: 'America/Los_Angeles'
+      }]
+    };
+    const saved = await fetch(`${baseUrl}/api/settings/notifications`, {
+      method: 'PUT',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ notifications })
+    });
+    assert.equal(saved.status, 200);
+    assert.deepEqual((await saved.json()).notifications, notifications);
+    assert.deepEqual(user.settings.notifications, notifications);
+
+    const invalid = await fetch(`${baseUrl}/api/settings/notifications`, {
+      method: 'PUT',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        notifications: {
+          ...notifications,
+          alarms: [{ ...notifications.alarms[0], timeZone: 'not/a-timezone' }]
+        }
+      })
+    });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(user.settings.notifications, notifications);
+  });
+});
+
 test('Team App invite saves requester attribution and writes a source-tagged audit event', async () => {
   const inviteCalls = [];
   await withServer(async ({ baseUrl, password, audit, invites }) => {
@@ -3497,19 +3557,63 @@ test('authenticated event stream publishes member, Team Check, Avoids and Ticket
 
     ticketChangeStream.emit('change', {
       operationType: 'insert',
-      ns: { coll: 'player_Tickets' }
+      ns: { coll: 'player_Tickets' },
+      documentKey: { _id: 'new-ticket' },
+      fullDocument: { _id: 'new-ticket', userID: 'customer-1' }
     });
     const ticketUpdate = await readUntil(/event: tickets-resync/);
+    assert.match(ticketUpdate, /event: ticket-created/);
     assert.match(ticketUpdate, /event: tickets-resync/);
 
     ticketChangeStream.emit('change', {
       operationType: 'update',
       ns: { coll: 'player_Tickets' },
-      updateDescription: { updatedFields: { 'messages.0.content': 'A reply.' } }
+      documentKey: { _id: 'new-ticket' },
+      updateDescription: {
+        updatedFields: {
+          'messages.0': { authorID: 'customer-1', content: 'New ticket message.' }
+        }
+      },
+      fullDocument: { userID: 'customer-1' }
     });
     const messageUpdate = await readUntil(/event: ticket-message/);
     assert.match(messageUpdate, /event: ticket-message/);
     assert.match(messageUpdate, /"collectionName":"player_Tickets"/);
+    assert.doesNotMatch(messageUpdate, /event: ticket-customer-reply/);
+
+    ticketChangeStream.emit('change', {
+      operationType: 'update',
+      ns: { coll: 'player_Tickets' },
+      documentKey: { _id: 'new-ticket' },
+      updateDescription: {
+        updatedFields: {
+          'messages.1': { authorID: 'customer-1', content: 'A later reply.' }
+        }
+      },
+      fullDocument: { userID: 'customer-1' }
+    });
+    const customerReply = await readUntil(/event: ticket-customer-reply/);
+    assert.match(customerReply, /event: ticket-message/);
+    assert.match(customerReply, /event: ticket-customer-reply/);
+
+    ticketChangeStream.emit('change', {
+      operationType: 'update',
+      ns: { coll: 'player_Tickets' },
+      documentKey: { _id: 'new-ticket' },
+      updateDescription: {
+        updatedFields: {
+          'messages.2': {
+            authorID: 'staff-1',
+            messageType: 'staff-chat',
+            content: 'Internal staff response.'
+          },
+          'staffIDs.0': 'staff-1'
+        }
+      },
+      fullDocument: { userID: 'customer-1' }
+    });
+    const staffMessage = await readUntil(/event: ticket-message/);
+    assert.doesNotMatch(staffMessage, /event: ticket-customer-reply/);
 
     ticketChangeStream.emit('close');
     await new Promise((resolve) => setTimeout(resolve, 1500));

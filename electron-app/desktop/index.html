@@ -461,14 +461,55 @@
                 <header class="settings-section-header">
                   <div>
                     <h2 id="notification-settings-title">Notifications</h2>
-                    <p class="muted">Notification sound choices are planned for a future update.</p>
+                    <p class="muted">Select a sound and choose which app events should play it. Uploaded sounds stay in this profile.</p>
                   </div>
                 </header>
-                <label class="settings-select-control">Notification sound
-                  <select disabled aria-label="Notification sound selection coming soon">
-                    <option>Sound selection coming soon</option>
-                  </select>
-                </label>
+                <div class="notification-sound-controls">
+                  <label class="settings-select-control" for="notification-sound">Sound
+                    <select id="notification-sound" data-notification-control>
+                      <option value="builtin:classic-chime">Classic chime</option>
+                      <option value="builtin:soft-bell">Soft bell</option>
+                      <option value="builtin:double-alert">Double alert</option>
+                    </select>
+                  </label>
+                  <button id="preview-notification-sound" class="secondary" type="button" data-notification-control>
+                    Preview sound
+                  </button>
+                  <label class="notification-upload-control">Upload MP3, OGG, or WAV (up to 5 MB)
+                    <input id="notification-sound-upload" type="file" accept=".mp3,.ogg,.wav,audio/mpeg,audio/ogg,audio/wav" data-notification-control>
+                  </label>
+                  <button id="delete-notification-sound" class="secondary" type="button" data-notification-control data-requires-custom-sound="true" disabled>
+                    Delete selected custom sound
+                  </button>
+                </div>
+                <fieldset class="notification-event-list">
+                  <legend>Play sound for</legend>
+                  <label><input type="checkbox" data-notification-event="alarm" data-notification-control> Time alarms</label>
+                  <label><input type="checkbox" data-notification-event="newTicket" data-notification-control> New tickets</label>
+                  <label><input type="checkbox" data-notification-event="customerReply" data-notification-control> Customer ticket replies</label>
+                </fieldset>
+                <section class="notification-alarm-section" aria-labelledby="notification-alarms-title">
+                  <h3 id="notification-alarms-title">Time alarms</h3>
+                  <p id="notification-timezone" class="muted"></p>
+                  <div class="notification-alarm-form">
+                    <label for="notification-alarm-date">Day
+                      <input id="notification-alarm-date" type="date" data-notification-control>
+                    </label>
+                    <label for="notification-alarm-time">Time
+                      <input id="notification-alarm-time" type="time" data-notification-control>
+                    </label>
+                    <button id="add-notification-alarm" class="secondary" type="button" data-notification-control>
+                      Add alarm
+                    </button>
+                  </div>
+                  <ul id="notification-alarms" class="notification-alarm-list"></ul>
+                </section>
+                <div class="settings-actions">
+                  <p id="notification-settings-feedback" class="settings-feedback" role="status" aria-live="polite"></p>
+                  <button id="save-notification-settings" type="button" data-notification-control>
+                    Save notification settings
+                  </button>
+                </div>
               </section>
             </section>
             <form id="self-password-form" class="password-card" hidden>

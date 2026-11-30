@@ -5,6 +5,8 @@ const path = require('node:path');
 const { app, BrowserWindow, clipboard, ipcMain, safeStorage, shell } = require('electron');
 const { NsisUpdater } = require('electron-updater');
 const { createProfileStore } = require('./profile-store.cjs');
+const { createNotificationSoundStore } = require('./notification-sound-store.cjs');
+const { createAlarmScheduler } = require('./alarm-scheduler.cjs');
 
 let mainWindow;
 let sessionToken = null;
@@ -19,6 +21,13 @@ let memberLiveController;
 let memberLiveGeneration = 0;
 let updateProvider;
 let updateDownloaded = false;
+const notificationAlarmScheduler = createAlarmScheduler({
+  onAlarm: (alarmId) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('notifications:alarm', { alarmId });
+    }
+  }
+});
 const THEME_COLOR_FIELDS = [
   'background',
   'surface',
@@ -113,6 +122,7 @@ async function saveToken(token) {
 
 async function clearToken() {
   stopMembersLiveUpdates();
+  notificationAlarmScheduler.clear();
   try {
     await fs.unlink(tokenFile());
   } catch (error) {
@@ -120,6 +130,21 @@ async function clearToken() {
   }
   sessionToken = null;
   username = '';
+}
+
+function getNotificationSoundStore(event) {
+  if (!mainWindow || event.sender !== mainWindow.webContents) {
+    throw new Error('Untrusted notification sound request.');
+  }
+  if (!sessionToken || !activeProfileId) {
+    throw new Error('Sign in before managing notification sounds.');
+  }
+  return createNotificationSoundStore(path.join(
+    app.getPath('userData'),
+    'profiles',
+    activeProfileId,
+    'notification-sounds'
+  ));
 }
 
 function sendMembersLiveStatus(state) {
@@ -177,13 +202,19 @@ function startMembersLiveUpdates() {
       eventName === 'resync' ||
       eventName === 'avoids-resync' ||
       eventName === 'tickets-resync' ||
-      eventName === 'ticket-message'
+      eventName === 'ticket-message' ||
+      eventName === 'ticket-created' ||
+      eventName === 'ticket-customer-reply'
     ) {
       if (mainWindow && !mainWindow.isDestroyed()) {
         if (eventName === 'member') mainWindow.webContents.send('members:changed', data);
         else if (eventName === 'avoids-resync') mainWindow.webContents.send('avoids:resync', data);
         else if (eventName === 'tickets-resync') mainWindow.webContents.send('tickets:resync', data);
         else if (eventName === 'ticket-message') mainWindow.webContents.send('tickets:message', data);
+        else if (eventName === 'ticket-created') mainWindow.webContents.send('notifications:ticket-created', data);
+        else if (eventName === 'ticket-customer-reply') {
+          mainWindow.webContents.send('notifications:ticket-customer-reply', data);
+        }
         else mainWindow.webContents.send('members:resync', data);
       }
     }
@@ -390,10 +421,11 @@ async function requestSettingsApi(event, route, options = {}) {
       return { ok: false, error: data.error || 'Your session expired. Sign in again.' };
     }
     if (!response.ok) return { ok: false, error: data.error || 'Could not save app settings.' };
-    if (data.themeColors !== null && !isThemeColorSet(data.themeColors)) {
+    if (Object.hasOwn(data, 'themeColors') &&
+        data.themeColors !== null && !isThemeColorSet(data.themeColors)) {
       throw new Error('The service returned invalid app color settings.');
     }
-    return { ok: true, themeColors: data.themeColors };
+    return { ok: true, ...data };
   } catch (error) {
     return { ok: false, error: error.message || 'Could not reach the settings service.' };
   }
@@ -569,6 +601,7 @@ app.whenReady().then(async () => {
       };
     }
     stopMembersLiveUpdates();
+    notificationAlarmScheduler.clear();
     activeProfileId = profile.id;
     activeProfile = profile;
     sessionToken = null;
@@ -603,6 +636,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('auth:back-to-profiles', async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Untrusted profile navigation request.');
     stopMembersLiveUpdates();
+    notificationAlarmScheduler.clear();
     activeProfileId = null;
     activeProfile = null;
     sessionToken = null;
@@ -726,8 +760,85 @@ app.whenReady().then(async () => {
     return { ...(await getCurrentAuthStatus()), warning };
   });
 
-  ipcMain.handle('settings:get', (event) =>
-    requestSettingsApi(event, '/api/settings'));
+  ipcMain.handle('settings:get', async (event) => {
+    const result = await requestSettingsApi(event, '/api/settings');
+    if (!result.ok) return result;
+    try {
+      const soundStore = getNotificationSoundStore(event);
+      return {
+        ...result,
+        selectedSoundId: await soundStore.getSelectedId(),
+        customSounds: await soundStore.list()
+      };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not load notification sounds.' };
+    }
+  });
+  ipcMain.handle('settings:save-notifications', (event, notifications) =>
+    requestSettingsApi(event, '/api/settings/notifications', {
+      method: 'PUT',
+      body: { notifications }
+    }));
+  ipcMain.handle('settings:select-notification-sound', async (event, soundId) => {
+    try {
+      const selectedSoundId = await getNotificationSoundStore(event).setSelectedId(soundId);
+      return { ok: true, selectedSoundId };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not select the notification sound.' };
+    }
+  });
+  ipcMain.handle('settings:upload-notification-sound', async (event, input) => {
+    try {
+      if (!input || typeof input.name !== 'string' ||
+          !(input.bytes instanceof Uint8Array)) {
+        return { ok: false, error: 'Choose a supported audio file to upload.' };
+      }
+      const soundStore = getNotificationSoundStore(event);
+      const sound = await soundStore.save(input.name, input.bytes);
+      return {
+        ok: true,
+        sound,
+        customSounds: await soundStore.list()
+      };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not upload the notification sound.' };
+    }
+  });
+  ipcMain.handle('settings:read-notification-sound', async (event, soundId) => {
+    try {
+      const sound = await getNotificationSoundStore(event).read(soundId);
+      return sound
+        ? { ok: true, sound }
+        : { ok: false, error: 'The selected custom sound could not be found.' };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not read the custom sound.' };
+    }
+  });
+  ipcMain.handle('settings:delete-notification-sound', async (event, soundId) => {
+    try {
+      const soundStore = getNotificationSoundStore(event);
+      const deleted = await soundStore.remove(soundId);
+      return {
+        ok: true,
+        deleted,
+        selectedSoundId: await soundStore.getSelectedId(),
+        customSounds: await soundStore.list()
+      };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not remove the custom sound.' };
+    }
+  });
+  ipcMain.handle('notifications:schedule-alarms', (event, alarms) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || !sessionToken) {
+      throw new Error('Untrusted notification alarm schedule request.');
+    }
+    try {
+      notificationAlarmScheduler.schedule(alarms);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not schedule alarms.' };
+    }
+  });
   ipcMain.handle('settings:save-theme-colors', (event, colors) => {
     if (!isThemeColorSet(colors)) {
       return { ok: false, error: 'Enter valid app colors before saving.' };
@@ -1483,4 +1594,7 @@ app.whenReady().then(async () => {
   app.quit();
 });
 
-app.on('before-quit', () => clearInterval(statusTimer));
+app.on('before-quit', () => {
+  clearInterval(statusTimer);
+  notificationAlarmScheduler.clear();
+});

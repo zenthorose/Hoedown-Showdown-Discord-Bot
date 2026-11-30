@@ -12,6 +12,18 @@ contextBridge.exposeInMainWorld('hoedown', {
   updatePassword: (currentPassword, password) =>
     ipcRenderer.invoke('auth:update-password', { currentPassword, password }),
   getSettings: () => ipcRenderer.invoke('settings:get'),
+  saveNotificationSettings: (notifications) =>
+    ipcRenderer.invoke('settings:save-notifications', notifications),
+  selectNotificationSound: (soundId) =>
+    ipcRenderer.invoke('settings:select-notification-sound', soundId),
+  uploadNotificationSound: (input) =>
+    ipcRenderer.invoke('settings:upload-notification-sound', input),
+  readNotificationSound: (soundId) =>
+    ipcRenderer.invoke('settings:read-notification-sound', soundId),
+  deleteNotificationSound: (soundId) =>
+    ipcRenderer.invoke('settings:delete-notification-sound', soundId),
+  scheduleNotificationAlarms: (alarms) =>
+    ipcRenderer.invoke('notifications:schedule-alarms', alarms),
   saveThemeColors: (colors) => ipcRenderer.invoke('settings:save-theme-colors', colors),
   resetThemeColors: () => ipcRenderer.invoke('settings:reset-theme-colors'),
   openExternalUrl: (url) => ipcRenderer.invoke('app:open-external-url', url),
@@ -84,6 +96,24 @@ contextBridge.exposeInMainWorld('hoedown', {
     const listener = (_event, update) => callback(update);
     ipcRenderer.on('tickets:message', listener);
     return () => ipcRenderer.removeListener('tickets:message', listener);
+  },
+  onTicketCreated: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('Ticket created callback must be a function.');
+    const listener = (_event, update) => callback(update);
+    ipcRenderer.on('notifications:ticket-created', listener);
+    return () => ipcRenderer.removeListener('notifications:ticket-created', listener);
+  },
+  onTicketCustomerReply: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('Ticket customer reply callback must be a function.');
+    const listener = (_event, update) => callback(update);
+    ipcRenderer.on('notifications:ticket-customer-reply', listener);
+    return () => ipcRenderer.removeListener('notifications:ticket-customer-reply', listener);
+  },
+  onNotificationAlarm: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('Notification alarm callback must be a function.');
+    const listener = (_event, alarm) => callback(alarm);
+    ipcRenderer.on('notifications:alarm', listener);
+    return () => ipcRenderer.removeListener('notifications:alarm', listener);
   },
   onMembersLiveStatus: (callback) => {
     if (typeof callback !== 'function') throw new TypeError('Members live-status callback must be a function.');

@@ -65,6 +65,15 @@ let settingsLoaded = false;
 let settingsLoading = false;
 let settingsBusy = false;
 let settingsGeneration = 0;
+let notificationSettings = {
+  events: { alarm: true, newTicket: true, customerReply: true },
+  alarms: []
+};
+let selectedNotificationSoundId = 'builtin:classic-chime';
+let customNotificationSounds = [];
+let notificationAudioContext = null;
+let activeNotificationAudio = null;
+let notificationSaveQueue = Promise.resolve();
 let ticketCloseConfirmationResolver = null;
 let memberReplyConfirmationResolver = null;
 let memberReplyConfirmationPromise = null;
@@ -79,6 +88,11 @@ const DEFAULT_THEME_COLORS = {
   muted: '#a5aea6',
   border: '#536044'
 };
+const BUILT_IN_NOTIFICATION_SOUNDS = [
+  { id: 'builtin:classic-chime', name: 'Classic chime' },
+  { id: 'builtin:soft-bell', name: 'Soft bell' },
+  { id: 'builtin:double-alert', name: 'Double alert' }
+];
 const THEME_COLOR_VARIABLES = {
   background: '--theme-background',
   surface: '--theme-surface',
@@ -185,10 +199,108 @@ function setSettingsFeedback(message, isError = false) {
   feedback.dataset.error = String(isError);
 }
 
+function setNotificationFeedback(message, isError = false) {
+  const feedback = document.getElementById('notification-settings-feedback');
+  feedback.textContent = message || '';
+  feedback.dataset.error = String(isError);
+}
+
 function setSettingsControlsDisabled(disabled) {
   document.querySelectorAll('[data-theme-color]').forEach((input) => { input.disabled = disabled; });
+  document.querySelectorAll('[data-notification-control]').forEach((input) => {
+    const needsCustomSound = input.dataset.requiresCustomSound === 'true' &&
+      !customNotificationSounds.some((sound) => sound.id === selectedNotificationSoundId);
+    input.disabled = disabled || needsCustomSound;
+  });
   document.getElementById('save-theme-colors').disabled = disabled;
   document.getElementById('reset-theme-colors').disabled = disabled;
+}
+
+function normalizeClientNotificationSettings(value) {
+  if (!value || typeof value !== 'object' ||
+      !value.events || typeof value.events !== 'object' ||
+      !Array.isArray(value.alarms)) {
+    throw new Error('The service returned invalid notification settings.');
+  }
+  const eventKeys = ['alarm', 'newTicket', 'customerReply'];
+  if (eventKeys.some((key) => typeof value.events[key] !== 'boolean')) {
+    throw new Error('The service returned invalid notification event settings.');
+  }
+  const seen = new Set();
+  const alarms = value.alarms.map((alarm) => {
+    if (!alarm || typeof alarm.id !== 'string' ||
+        typeof alarm.at !== 'string' || Number.isNaN(Date.parse(alarm.at)) ||
+        typeof alarm.timeZone !== 'string') {
+      throw new Error('The service returned an invalid alarm.');
+    }
+    if (seen.has(alarm.id)) throw new Error('The service returned duplicate alarms.');
+    seen.add(alarm.id);
+    return { id: alarm.id, at: alarm.at, timeZone: alarm.timeZone };
+  });
+  return {
+    events: Object.fromEntries(eventKeys.map((key) => [key, value.events[key]])),
+    alarms
+  };
+}
+
+function renderNotificationSettings() {
+  const soundSelect = document.getElementById('notification-sound');
+  const sounds = [...BUILT_IN_NOTIFICATION_SOUNDS, ...customNotificationSounds];
+  soundSelect.replaceChildren(...sounds.map((sound) => {
+    const option = document.createElement('option');
+    option.value = sound.id;
+    option.textContent = sound.name;
+    return option;
+  }));
+  if (!sounds.some((sound) => sound.id === selectedNotificationSoundId)) {
+    selectedNotificationSoundId = 'builtin:classic-chime';
+  }
+  soundSelect.value = selectedNotificationSoundId;
+  document.getElementById('delete-notification-sound').disabled =
+    !customNotificationSounds.some((sound) => sound.id === selectedNotificationSoundId);
+  document.querySelectorAll('[data-notification-event]').forEach((input) => {
+    input.checked = notificationSettings.events[input.dataset.notificationEvent] === true;
+  });
+
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  document.getElementById('notification-timezone').textContent =
+    `Alarm times use this device’s local timezone (${timezone}).`;
+  const today = new Date();
+  document.getElementById('notification-alarm-date').min = [
+    today.getFullYear(),
+    String(today.getMonth() + 1).padStart(2, '0'),
+    String(today.getDate()).padStart(2, '0')
+  ].join('-');
+  const list = document.getElementById('notification-alarms');
+  list.replaceChildren();
+  const alarms = [...notificationSettings.alarms].sort((left, right) =>
+    Date.parse(left.at) - Date.parse(right.at)
+  );
+  if (!alarms.length) {
+    const empty = document.createElement('li');
+    empty.className = 'muted';
+    empty.textContent = 'No alarms scheduled.';
+    list.append(empty);
+    return;
+  }
+  for (const alarm of alarms) {
+    const item = document.createElement('li');
+    item.className = 'notification-alarm-row';
+    const time = document.createElement('span');
+    time.textContent = new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: alarm.timeZone
+    }).format(new Date(alarm.at));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'secondary';
+    remove.dataset.removeAlarm = alarm.id;
+    remove.dataset.notificationControl = '';
+    remove.textContent = 'Remove';
+    item.append(time, remove);
+    list.append(item);
+  }
 }
 
 async function loadSettings() {
@@ -202,8 +314,24 @@ async function loadSettings() {
     if (generation !== settingsGeneration || signedInPanel.hidden) return;
     if (!result.ok) throw new Error(result.error || 'Could not load your settings.');
     applyThemeColors(result.themeColors);
+    notificationSettings = normalizeClientNotificationSettings(result.notifications);
+    const now = Date.now();
+    const oldAlarmCount = notificationSettings.alarms.length;
+    notificationSettings.alarms = notificationSettings.alarms.filter((alarm) =>
+      Date.parse(alarm.at) > now
+    );
+    customNotificationSounds = Array.isArray(result.customSounds) ? result.customSounds : [];
+    selectedNotificationSoundId = typeof result.selectedSoundId === 'string'
+      ? result.selectedSoundId
+      : 'builtin:classic-chime';
+    renderNotificationSettings();
+    const scheduled = await window.hoedown.scheduleNotificationAlarms(notificationSettings.alarms);
+    if (!scheduled.ok) throw new Error(scheduled.error || 'Could not schedule your alarms.');
     settingsLoaded = true;
     setSettingsFeedback('');
+    if (notificationSettings.alarms.length !== oldAlarmCount) {
+      void persistNotificationSettings({ feedback: false });
+    }
   } catch (error) {
     if (generation === settingsGeneration) {
       setSettingsFeedback(error.message || 'Could not load your settings.', true);
@@ -267,6 +395,198 @@ async function resetThemeColors() {
   }
 }
 
+function scheduleNotificationAlarms() {
+  return window.hoedown.scheduleNotificationAlarms(notificationSettings.alarms);
+}
+
+function persistNotificationSettings({ feedback = true } = {}) {
+  const generation = settingsGeneration;
+  const snapshot = JSON.parse(JSON.stringify(notificationSettings));
+  const save = async () => {
+    const result = await window.hoedown.saveNotificationSettings(snapshot);
+    if (generation !== settingsGeneration || signedInPanel.hidden) return;
+    if (!result.ok) throw new Error(result.error || 'Could not save notification settings.');
+    notificationSettings = normalizeClientNotificationSettings(result.notifications);
+    const scheduled = await scheduleNotificationAlarms();
+    if (!scheduled.ok) throw new Error(scheduled.error || 'Could not schedule your alarms.');
+    renderNotificationSettings();
+    if (feedback) setNotificationFeedback('Notification settings saved to your account.');
+  };
+  const task = notificationSaveQueue.then(save, save);
+  notificationSaveQueue = task.catch(() => {});
+  return task.catch((error) => {
+    if (generation === settingsGeneration && feedback) {
+      setNotificationFeedback(error.message || 'Could not save notification settings.', true);
+    }
+    if (generation === settingsGeneration && !feedback) {
+      console.error('Could not save notification settings after an alarm:', error);
+    }
+  });
+}
+
+function addNotificationAlarm() {
+  const dateValue = document.getElementById('notification-alarm-date').value;
+  const timeValue = document.getElementById('notification-alarm-time').value;
+  const dateParts = dateValue.split('-').map(Number);
+  const timeParts = timeValue.split(':').map(Number);
+  if (dateParts.length !== 3 || timeParts.length !== 2 ||
+      dateParts.some((value) => !Number.isInteger(value)) ||
+      timeParts.some((value) => !Number.isInteger(value))) {
+    setNotificationFeedback('Choose a valid alarm day and time.', true);
+    return;
+  }
+  const [year, month, day] = dateParts;
+  const [hour, minute] = timeParts;
+  const localDate = new Date(year, month - 1, day, hour, minute, 0, 0);
+  if (localDate.getFullYear() !== year || localDate.getMonth() !== month - 1 ||
+      localDate.getDate() !== day || localDate.getHours() !== hour ||
+      localDate.getMinutes() !== minute) {
+    setNotificationFeedback('That local time does not exist on this date because of a timezone change.', true);
+    return;
+  }
+  if (localDate.getTime() <= Date.now()) {
+    setNotificationFeedback('Choose a future alarm time.', true);
+    return;
+  }
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  notificationSettings.alarms.push({
+    id: crypto.randomUUID(),
+    at: localDate.toISOString(),
+    timeZone
+  });
+  renderNotificationSettings();
+  setNotificationFeedback('Alarm added. Save notification settings to keep it.');
+}
+
+function getNotificationAudioContext() {
+  if (!notificationAudioContext) {
+    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextConstructor) throw new Error('Audio playback is not supported on this device.');
+    notificationAudioContext = new AudioContextConstructor();
+  }
+  return notificationAudioContext;
+}
+
+async function playNotificationSound(soundId = selectedNotificationSoundId) {
+  const patterns = {
+    'builtin:classic-chime': { type: 'sine', notes: [659.25, 830.61, 987.77] },
+    'builtin:soft-bell': { type: 'sine', notes: [523.25, 659.25, 783.99] },
+    'builtin:double-alert': { type: 'triangle', notes: [880, 660] }
+  };
+  const pattern = patterns[soundId];
+  if (pattern) {
+    const context = getNotificationAudioContext();
+    if (context.state === 'suspended') await context.resume();
+    const start = context.currentTime + 0.02;
+    pattern.notes.forEach((frequency, index) => {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const noteStart = start + index * 0.17;
+      const noteEnd = noteStart + 0.26;
+      oscillator.type = pattern.type;
+      oscillator.frequency.setValueAtTime(frequency, noteStart);
+      gain.gain.setValueAtTime(0.001, noteStart);
+      gain.gain.exponentialRampToValueAtTime(0.16, noteStart + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, noteEnd);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start(noteStart);
+      oscillator.stop(noteEnd);
+    });
+    return;
+  }
+
+  const result = await window.hoedown.readNotificationSound(soundId);
+  if (!result.ok) throw new Error(result.error || 'Could not load the selected custom sound.');
+  if (activeNotificationAudio) activeNotificationAudio.pause();
+  const audio = new Audio(result.sound.dataUrl);
+  audio.loop = false;
+  audio.volume = 0.8;
+  activeNotificationAudio = audio;
+  audio.addEventListener('ended', () => {
+    if (activeNotificationAudio === audio) activeNotificationAudio = null;
+  }, { once: true });
+  await audio.play();
+}
+
+function reportNotificationPlaybackError(error) {
+  console.error('Could not play the notification sound:', error);
+  if (!document.getElementById('settings-view').hidden) {
+    setNotificationFeedback(error.message || 'Could not play the selected sound.', true);
+  }
+}
+
+function playNotificationEvent(eventName) {
+  if (!settingsLoaded || notificationSettings.events[eventName] !== true) return;
+  void playNotificationSound().catch(reportNotificationPlaybackError);
+}
+
+function handleNotificationAlarm({ alarmId } = {}) {
+  const alarmIndex = notificationSettings.alarms.findIndex((alarm) => alarm.id === alarmId);
+  if (alarmIndex < 0) return;
+  notificationSettings.alarms.splice(alarmIndex, 1);
+  renderNotificationSettings();
+  void persistNotificationSettings({ feedback: false });
+  playNotificationEvent('alarm');
+}
+
+async function selectNotificationSound(soundId) {
+  const previous = selectedNotificationSoundId;
+  selectedNotificationSoundId = soundId;
+  renderNotificationSettings();
+  try {
+    const result = await window.hoedown.selectNotificationSound(soundId);
+    if (!result.ok) throw new Error(result.error || 'Could not select the notification sound.');
+    setNotificationFeedback('Sound choice saved to this app profile.');
+  } catch (error) {
+    selectedNotificationSoundId = previous;
+    renderNotificationSettings();
+    setNotificationFeedback(error.message || 'Could not select the notification sound.', true);
+  }
+}
+
+async function uploadNotificationSound(file) {
+  if (!file) return;
+  const previousSelection = selectedNotificationSoundId;
+  if (file.size > 5 * 1024 * 1024) {
+    setNotificationFeedback('Choose an audio file up to 5 MB.', true);
+    return;
+  }
+  try {
+    const result = await window.hoedown.uploadNotificationSound({
+      name: file.name,
+      bytes: new Uint8Array(await file.arrayBuffer())
+    });
+    if (!result.ok) throw new Error(result.error || 'Could not upload the custom sound.');
+    customNotificationSounds = result.customSounds;
+    renderNotificationSettings();
+    selectedNotificationSoundId = result.sound.id;
+    const selected = await window.hoedown.selectNotificationSound(result.sound.id);
+    if (!selected.ok) throw new Error(selected.error || 'Could not select the uploaded sound.');
+    renderNotificationSettings();
+    setNotificationFeedback('Custom sound uploaded and selected for this app profile.');
+  } catch (error) {
+    selectedNotificationSoundId = previousSelection;
+    renderNotificationSettings();
+    setNotificationFeedback(error.message || 'Could not upload the custom sound.', true);
+  } finally {
+    document.getElementById('notification-sound-upload').value = '';
+  }
+}
+
+async function deleteSelectedNotificationSound() {
+  try {
+    const result = await window.hoedown.deleteNotificationSound(selectedNotificationSoundId);
+    if (!result.ok) throw new Error(result.error || 'Could not delete the custom sound.');
+    customNotificationSounds = result.customSounds;
+    selectedNotificationSoundId = result.selectedSoundId;
+    renderNotificationSettings();
+    setNotificationFeedback(result.deleted ? 'Custom sound deleted.' : 'The custom sound was already removed.');
+  } catch (error) {
+    setNotificationFeedback(error.message || 'Could not delete the custom sound.', true);
+  }
+}
+
 function showSignedOut(profileSelected = true) {
   closeRoundDraftPreview();
   profilePicker.hidden = profileSelected;
@@ -325,8 +645,19 @@ function showSignedOut(profileSelected = true) {
   settingsLoaded = false;
   settingsLoading = false;
   settingsBusy = false;
+  notificationSettings = {
+    events: { alarm: true, newTicket: true, customerReply: true },
+    alarms: []
+  };
+  customNotificationSounds = [];
+  selectedNotificationSoundId = 'builtin:classic-chime';
+  notificationSaveQueue = Promise.resolve();
+  if (activeNotificationAudio) activeNotificationAudio.pause();
+  activeNotificationAudio = null;
+  renderNotificationSettings();
   applyThemeColors(DEFAULT_THEME_COLORS);
   setSettingsFeedback('');
+  setNotificationFeedback('');
   setSettingsControlsDisabled(false);
   if (ticketResyncTimer) clearTimeout(ticketResyncTimer);
   ticketResyncTimer = null;
@@ -1656,6 +1987,37 @@ document.getElementById('save-theme-colors').addEventListener('click', () => {
 });
 document.getElementById('reset-theme-colors').addEventListener('click', () => {
   void resetThemeColors();
+});
+document.getElementById('notification-sound').addEventListener('change', (event) => {
+  void selectNotificationSound(event.currentTarget.value);
+});
+document.getElementById('preview-notification-sound').addEventListener('click', () => {
+  void playNotificationSound().catch(reportNotificationPlaybackError);
+});
+document.getElementById('notification-sound-upload').addEventListener('change', (event) => {
+  void uploadNotificationSound(event.currentTarget.files?.[0]);
+});
+document.getElementById('delete-notification-sound').addEventListener('click', () => {
+  void deleteSelectedNotificationSound();
+});
+document.querySelectorAll('[data-notification-event]').forEach((input) => {
+  input.addEventListener('change', () => {
+    notificationSettings.events[input.dataset.notificationEvent] = input.checked;
+    setNotificationFeedback('Unsaved changes. Save notification settings to keep them.');
+  });
+});
+document.getElementById('add-notification-alarm').addEventListener('click', addNotificationAlarm);
+document.getElementById('notification-alarms').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-remove-alarm]');
+  if (!button) return;
+  notificationSettings.alarms = notificationSettings.alarms.filter((alarm) =>
+    alarm.id !== button.dataset.removeAlarm
+  );
+  renderNotificationSettings();
+  setNotificationFeedback('Alarm removed. Save notification settings to keep the change.');
+});
+document.getElementById('save-notification-settings').addEventListener('click', () => {
+  void persistNotificationSettings();
 });
 
 function createMemberDetail(fieldName, label, value) {
@@ -3895,6 +4257,9 @@ window.hoedown.onMembersResync(() => { void resyncMembers(); });
 window.hoedown.onAvoidsResync(resyncAvoids);
 window.hoedown.onTicketsResync(resyncTickets);
 window.hoedown.onTicketMessage(resyncTicketMessage);
+window.hoedown.onTicketCreated(() => playNotificationEvent('newTicket'));
+window.hoedown.onTicketCustomerReply(() => playNotificationEvent('customerReply'));
+window.hoedown.onNotificationAlarm(handleNotificationAlarm);
 window.hoedown.onMembersLiveStatus((liveStatus) => {
   setLiveUpdatesStatus(liveStatus);
 });

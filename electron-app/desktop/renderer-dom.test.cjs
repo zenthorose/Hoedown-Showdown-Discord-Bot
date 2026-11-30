@@ -25,4 +25,13 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   assert.match(renderer, /document\.createElement\('details'\)/);
   assert.match(renderer, /button\[data-member-link\]/);
   assert.match(renderer, /'Joined Discord'/);
+  assert.ok(html.includes('id="notification-sound"'));
+  assert.ok(html.includes('data-notification-event="newTicket"'));
+  assert.ok(html.includes('data-notification-event="customerReply"'));
+  assert.ok(html.includes('id="notification-alarm-date"'));
+  assert.ok(html.includes('id="notification-alarm-time"'));
+  assert.ok(html.includes('id="save-notification-settings"'));
+  assert.match(renderer, /window\.hoedown\.onNotificationAlarm\(handleNotificationAlarm\)/);
+  assert.match(renderer, /window\.hoedown\.onTicketCreated\(\(\) => playNotificationEvent\('newTicket'\)\)/);
+  assert.match(renderer, /window\.hoedown\.onTicketCustomerReply\(\(\) => playNotificationEvent\('customerReply'\)\)/);
 });
