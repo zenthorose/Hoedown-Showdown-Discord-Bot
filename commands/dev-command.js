@@ -1,6 +1,6 @@
 const { SlashCommandBuilder } = require('@discordjs/builders');
 const config = require('../config.json');
-const { deleteAlertMeInvite } = require('../utils/alertMeInvite');
+const { deleteInvite } = require('../utils/invite');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -20,7 +20,7 @@ module.exports = {
 
     const inviteCode = interaction.options.getString('invite_code', true).trim();
     try {
-      await deleteAlertMeInvite({
+      await deleteInvite({
         guild: interaction.guild,
         inviteCode,
         reason: 'Manual developer invite deletion test'

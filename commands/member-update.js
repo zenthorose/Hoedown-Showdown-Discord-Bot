@@ -3,11 +3,12 @@ const { checkPermissions } = require('../permissions');
 const config = require('../config.json'); // 👈 for LOG_CHANNEL_ID
 const { connectHoedownInfoDatabase } = require('../database/hoedownInfo');
 const { syncGuildMemberProfiles } = require('../database/memberListImport');
+const { backfillMemberJoinDates } = require('../database/memberJoinHistory');
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('member-update')
-    .setDescription('Syncs Discord members to HoedownInfo.')
+    .setDescription('Syncs Discord member profiles and server join dates to HoedownInfo.')
     .setDefaultMemberPermissions(0), // Requires Manage Messages permission
 
   async execute(interaction) {
@@ -51,28 +52,63 @@ module.exports = {
         .map((member) => ({
           nickname: member.displayName,
           username: member.user.username,
-          discordId: member.user.id
+          discordId: member.user.id,
+          joinedAt: member.joinedAt
         }))
         .sort((a, b) => a.nickname.localeCompare(b.nickname, 'en', { sensitivity: 'base' }));
 
       const results = [];
 
+      let database;
       try {
-        const database = await connectHoedownInfoDatabase();
+        database = await connectHoedownInfoDatabase();
+      } catch (error) {
+        console.error('❌ MongoDB member update connection failed:', error);
+        results.push(`❌ MongoDB (HoedownInfo.Members): ${error.message}`);
+        results.push(`❌ MongoDB (HoedownInfo.MemberJoinHistory): ${error.message}`);
+      }
+
+      if (database) {
         const profiles = sortedMembers.map(({ nickname, username, discordId }) => ({
           _id: discordId,
           discordId,
           username,
           nickname
         }));
-        const result = await syncGuildMemberProfiles(database, profiles);
-        results.push(
-          `✅ MongoDB (${result.collectionName}): synced ${result.profileCount} member(s); ` +
-          `${result.insertedCount} inserted, ${result.matchedCount} updated.`
-        );
-      } catch (error) {
-        console.error('❌ MongoDB member sync failed:', error);
-        results.push(`❌ MongoDB (HoedownInfo.Members): ${error.message}`);
+        try {
+          const result = await syncGuildMemberProfiles(database, profiles);
+          results.push(
+            `✅ MongoDB (${result.collectionName}): synced ${result.profileCount} member(s); ` +
+            `${result.insertedCount} inserted, ${result.matchedCount} updated.`
+          );
+        } catch (error) {
+          console.error('❌ MongoDB member sync failed:', error);
+          results.push(`❌ MongoDB (HoedownInfo.Members): ${error.message}`);
+        }
+
+        if (interaction.isAutoRun && interaction.joinHistoryRecorded) {
+          results.push(
+            "✅ MongoDB (HoedownInfo.MemberJoinHistory): the new member's join date was recorded."
+          );
+        } else {
+          try {
+            const result = await backfillMemberJoinDates(
+              database,
+              interaction.guild.id,
+              sortedMembers
+            );
+            if (result.processedCount === 0) {
+              throw new Error('No valid Discord member join dates were found.');
+            }
+            results.push(
+              `✅ MongoDB (HoedownInfo.MemberJoinHistory): synced ${result.processedCount} ` +
+              `Discord join date(s); ${result.skippedCount} member(s) had no valid join date.`
+            );
+          } catch (error) {
+            console.error('❌ MongoDB member join-date sync failed:', error);
+            results.push(`❌ MongoDB (HoedownInfo.MemberJoinHistory): ${error.message}`);
+          }
+        }
       }
 
       const failures = results.filter((result) => result.startsWith('❌'));

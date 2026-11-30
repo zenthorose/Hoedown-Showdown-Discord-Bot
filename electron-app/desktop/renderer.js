@@ -2134,7 +2134,7 @@ async function loadMembers(options = {}) {
   if (membersLoading) return;
   membersLoading = true;
   document.getElementById('add-avoid-pairing').disabled = true;
-  document.getElementById('alert-me-invite-button').disabled = true;
+  document.getElementById('invite-button').disabled = true;
   const refreshButton = document.getElementById('refresh-members');
   const state = document.getElementById('members-state');
   refreshButton.disabled = true;
@@ -2161,7 +2161,7 @@ async function loadMembers(options = {}) {
   } finally {
     membersLoading = false;
     refreshButton.disabled = false;
-    document.getElementById('alert-me-invite-button').disabled =
+    document.getElementById('invite-button').disabled =
       !membersLoaded || memberRecords.length === 0;
     document.getElementById('add-avoid-pairing').disabled =
       !membersLoaded || !memberRecords.some((member) => member.username);
@@ -3099,18 +3099,18 @@ document.getElementById('refresh-members').addEventListener('click', () => {
   membersLoaded = false;
   void loadMembers({ preserveEdits: true });
 });
-document.getElementById('alert-me-invite-button').addEventListener('click', () => {
-  const dialog = document.getElementById('alert-me-invite-dialog');
-  const message = document.getElementById('alert-me-invite-message');
-  const field = document.getElementById('alert-me-invite-field');
+document.getElementById('invite-button').addEventListener('click', () => {
+  const dialog = document.getElementById('invite-dialog');
+  const message = document.getElementById('invite-message');
+  const field = document.getElementById('invite-field');
   const requesterField = document.getElementById('alert-me-requester-field');
   const requesterInput = document.getElementById('alert-me-requester');
   const requesterOptions = document.getElementById('alert-me-requester-options');
   const roleField = document.getElementById('alert-me-role-field');
   const roleSelect = document.getElementById('alert-me-role');
-  const copyButton = document.getElementById('copy-alert-me-invite');
-  const createButton = document.getElementById('create-alert-me-invite');
-  const linkInput = document.getElementById('alert-me-invite-link');
+  const copyButton = document.getElementById('copy-invite');
+  const createButton = document.getElementById('create-invite');
+  const linkInput = document.getElementById('invite-link');
   const requesterMembers = memberRecords
     .filter((member) => /^\d{17,20}$/.test(String(member.discordId || '')))
     .sort((left, right) =>
@@ -3132,8 +3132,8 @@ document.getElementById('alert-me-invite-button').addEventListener('click', () =
   copyButton.hidden = true;
   createButton.hidden = false;
   createButton.disabled = requesterMembers.length === 0;
-  document.getElementById('close-alert-me-invite').textContent = 'Cancel';
-  document.getElementById('alert-me-invite-title').textContent = 'Create invite';
+  document.getElementById('close-invite').textContent = 'Cancel';
+  document.getElementById('invite-title').textContent = 'Create invite';
   message.textContent = requesterMembers.length
     ? 'Select the requesting member and the role this invite should grant.'
     : 'No member records are available. Refresh the Members list and try again.';
@@ -3141,20 +3141,20 @@ document.getElementById('alert-me-invite-button').addEventListener('click', () =
   if (!dialog.open) dialog.showModal();
 });
 
-document.getElementById('create-alert-me-invite').addEventListener('click', async (event) => {
-  const button = document.getElementById('alert-me-invite-button');
+document.getElementById('create-invite').addEventListener('click', async (event) => {
+  const button = document.getElementById('invite-button');
   const createButton = event.currentTarget;
-  const dialog = document.getElementById('alert-me-invite-dialog');
-  const message = document.getElementById('alert-me-invite-message');
+  const dialog = document.getElementById('invite-dialog');
+  const message = document.getElementById('invite-message');
   const requesterField = document.getElementById('alert-me-requester-field');
   const requesterInput = document.getElementById('alert-me-requester');
   const requesterOptions = document.getElementById('alert-me-requester-options');
   const roleField = document.getElementById('alert-me-role-field');
   const roleSelect = document.getElementById('alert-me-role');
-  const field = document.getElementById('alert-me-invite-field');
-  const copyButton = document.getElementById('copy-alert-me-invite');
-  const closeButton = document.getElementById('close-alert-me-invite');
-  const linkInput = document.getElementById('alert-me-invite-link');
+  const field = document.getElementById('invite-field');
+  const copyButton = document.getElementById('copy-invite');
+  const closeButton = document.getElementById('close-invite');
+  const linkInput = document.getElementById('invite-link');
   const selectedMember = resolveMemberPicker(requesterInput.value);
   const selectedRoleChoice = roleSelect.value;
   const selectedRoleName = roleSelect.selectedOptions[0]?.textContent || 'selected role';
@@ -3176,11 +3176,11 @@ document.getElementById('create-alert-me-invite').addEventListener('click', asyn
   roleSelect.disabled = true;
   createButton.disabled = true;
   closeButton.disabled = true;
-  document.getElementById('alert-me-invite-title').textContent = 'Creating invite';
+  document.getElementById('invite-title').textContent = 'Creating invite';
   message.textContent = 'Please wait while the invite is created and tracking is saved…';
 
   try {
-    const result = await window.hoedown.createAlertMeInvite(selectedMemberId, selectedRoleChoice);
+    const result = await window.hoedown.createInvite(selectedMemberId, selectedRoleChoice);
     if (!result.ok) throw new Error(result.error || 'Could not create the invite.');
     linkInput.value = result.inviteUrl;
     requesterField.hidden = true;
@@ -3189,12 +3189,12 @@ document.getElementById('create-alert-me-invite').addEventListener('click', asyn
     copyButton.hidden = false;
     createButton.hidden = true;
     closeButton.textContent = 'Close';
-    document.getElementById('alert-me-invite-title').textContent = 'Invite ready';
+    document.getElementById('invite-title').textContent = 'Invite ready';
     message.textContent = result.auditLogged
       ? `Invite for a request from ${selectedMemberName} is ready. It grants ${selectedRoleName}, is intended for 1 join, and the bot removes it after the first matched join.`
       : `Invite for a request from ${selectedMemberName} is ready and grants ${selectedRoleName}. Tracking is saved, but its admin audit record could not be saved.`;
   } catch (error) {
-    document.getElementById('alert-me-invite-title').textContent = 'Could not create invite';
+    document.getElementById('invite-title').textContent = 'Could not create invite';
     message.textContent = error.message || 'Could not create the invite.';
   } finally {
     button.disabled = false;
@@ -3205,13 +3205,13 @@ document.getElementById('create-alert-me-invite').addEventListener('click', asyn
     closeButton.disabled = false;
   }
 });
-document.getElementById('copy-alert-me-invite').addEventListener('click', async (event) => {
+document.getElementById('copy-invite').addEventListener('click', async (event) => {
   const button = event.currentTarget;
-  const message = document.getElementById('alert-me-invite-message');
+  const message = document.getElementById('invite-message');
   button.disabled = true;
   try {
-    const result = await window.hoedown.copyAlertMeInviteLink(
-      document.getElementById('alert-me-invite-link').value
+    const result = await window.hoedown.copyInviteLink(
+      document.getElementById('invite-link').value
     );
     if (!result.ok) throw new Error(result.error || 'Could not copy the invite link.');
     message.textContent = 'Invite link copied. It expires in 24 hours and the bot removes it after the first join is announced.';
@@ -3221,11 +3221,11 @@ document.getElementById('copy-alert-me-invite').addEventListener('click', async 
     button.disabled = false;
   }
 });
-document.getElementById('close-alert-me-invite').addEventListener('click', () => {
-  document.getElementById('alert-me-invite-dialog').close();
+document.getElementById('close-invite').addEventListener('click', () => {
+  document.getElementById('invite-dialog').close();
 });
-document.getElementById('alert-me-invite-dialog').addEventListener('cancel', (event) => {
-  if (document.getElementById('alert-me-invite-button').disabled) event.preventDefault();
+document.getElementById('invite-dialog').addEventListener('cancel', (event) => {
+  if (document.getElementById('invite-button').disabled) event.preventDefault();
 });
 document.getElementById('avoids-search').addEventListener('input', renderAvoids);
 document.getElementById('refresh-avoids').addEventListener('click', () => {

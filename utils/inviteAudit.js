@@ -1,6 +1,6 @@
 const { withPermanentAuditTimestamp } = require('../database/auditRetention');
 
-async function recordAlertMeInviteAudit(audit, {
+async function recordInviteAudit(audit, {
   actor,
   username,
   discordId,
@@ -12,7 +12,7 @@ async function recordAlertMeInviteAudit(audit, {
 }) {
   await audit.insertOne(withPermanentAuditTimestamp({
     actor,
-    action: 'create-alert-me-invite',
+    action: 'create-invite',
     username,
     at: new Date(),
     details: {
@@ -28,4 +28,4 @@ async function recordAlertMeInviteAudit(audit, {
   }));
 }
 
-module.exports = { recordAlertMeInviteAudit };
+module.exports = { recordInviteAudit };

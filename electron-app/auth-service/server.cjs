@@ -30,9 +30,10 @@ const {
 } = require('./database-export-restore.cjs');
 const { parseMemberListCsv } = require('../../database/memberListImport');
 const {
-  ensureAlertMeInviteIndexes,
-  saveAlertMeInvite
-} = require('../../database/alertMeInvites');
+  ensureInviteIndexes,
+  migrateLegacyInviteCollection,
+  saveInvite
+} = require('../../database/invites');
 const {
   ensureMemberJoinHistoryCollectionIndexes
 } = require('../../database/memberJoinHistory');
@@ -69,8 +70,8 @@ const {
   subscribeRoundApprovalUpdates
 } = require('../../utils/roundApproval');
 const { registerTeamCheckPreviewSync } = require('../../utils/teamCheckPreview');
-const { createAlertMeInvite } = require('../../utils/alertMeInvite');
-const { recordAlertMeInviteAudit } = require('../../utils/alertMeInviteAudit');
+const { createInvite } = require('../../utils/invite');
+const { recordInviteAudit } = require('../../utils/inviteAudit');
 const {
   BOT_SETTINGS_COLLECTION,
   BOT_SETTINGS_ID,
@@ -608,9 +609,9 @@ function createApp({
   syncRoundDraftPreview,
   grabRoundReactions,
   canGrabRoundReactions,
-  createAlertMeInvite: createAlertMeInviteAction,
-  deleteAlertMeInvite: deleteAlertMeInviteAction,
-  alertMeInvites,
+  createInvite: createInviteAction,
+  deleteInvite: deleteInviteAction,
+  invites,
   memberJoinHistory,
   discordGuildId = process.env.GUILD_ID,
   approveCurrentRound,
@@ -2823,7 +2824,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
-  app.post('/api/alert-me-invite', limited(10), async (req, res) => {
+  app.post(['/api/invite', '/api/alert-me-invite'], limited(10), async (req, res) => {
     try {
       const session = await readSession(req, res);
       if (!session) return;
@@ -2841,14 +2842,14 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       if (!roleId) {
         return res.status(400).json({ error: 'Select either the Alert Me! or Fill In role.' });
       }
-      if (typeof createAlertMeInviteAction !== 'function') {
-        return res.status(503).json({ error: 'Alert Me! invites are not configured.' });
+      if (typeof createInviteAction !== 'function') {
+        return res.status(503).json({ error: 'Invite creation is not configured.' });
       }
-      if (!alertMeInvites) {
-        return res.status(503).json({ error: 'Alert Me! invite tracking is not configured.' });
+      if (!invites) {
+        return res.status(503).json({ error: 'Invite tracking is not configured.' });
       }
 
-      const invite = await createAlertMeInviteAction({
+      const invite = await createInviteAction({
         discordId: session.user.discordId,
         username: session.user.username,
         requestedByDiscordId,
@@ -2864,7 +2865,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       }
 
       try {
-        await saveAlertMeInvite(alertMeInvites, {
+        await saveInvite(invites, {
           guildId: invite.guildId,
           inviteCode: invite.inviteCode,
           requestedByDiscordId: invite.requestedByDiscordId,
@@ -2877,9 +2878,9 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         });
       } catch (saveError) {
         console.error('Team App Alert Me! invite attribution save failed:', saveError);
-        if (typeof deleteAlertMeInviteAction === 'function') {
+        if (typeof deleteInviteAction === 'function') {
           try {
-            await deleteAlertMeInviteAction({
+            await deleteInviteAction({
               inviteCode: invite.inviteCode,
               reason: 'Invite attribution could not be saved'
             });
@@ -2892,7 +2893,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
 
       let auditLogged = true;
       try {
-        await recordAlertMeInviteAudit(audit, {
+        await recordInviteAudit(audit, {
           actor: 'team-app',
           username: session.user.username,
           discordId: session.user.discordId,
@@ -2940,8 +2941,8 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         .filter((discordId) => MEMBER_ID_PATTERN.test(discordId));
       let incomingInvites = [];
       let outgoingInvites = [];
-      if (alertMeInvites && visibleMemberIds.length) {
-        await ensureAlertMeInviteIndexes(alertMeInvites);
+      if (invites && visibleMemberIds.length) {
+        await ensureInviteIndexes(invites);
         const inviteProjection = {
           requestedByDiscordId: 1,
           requestedByUsername: 1,
@@ -2952,12 +2953,12 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           createdAt: 1
         };
         [incomingInvites, outgoingInvites] = await Promise.all([
-          alertMeInvites.find({
+          invites.find({
             joinedMemberDiscordId: { $in: visibleMemberIds }
           }, {
             projection: inviteProjection
           }).toArray(),
-          alertMeInvites.find({
+          invites.find({
             requestedByDiscordId: { $in: visibleMemberIds },
             joinedMemberDiscordId: { $exists: true }
           }, {
@@ -4845,6 +4846,7 @@ async function createRuntime({
     const hoedownDatabase = hoedownDatabaseName
       ? client.db(hoedownDatabaseName)
       : null;
+    if (hoedownDatabase) await migrateLegacyInviteCollection(hoedownDatabase);
     const roundsDatabaseName = typeof MONGODB_ROUNDS === 'string'
       ? MONGODB_ROUNDS.trim()
       : '';
@@ -5541,7 +5543,7 @@ async function createRuntime({
       }
     }
     const dummyPasswordHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12);
-    const createAlertMeInviteAction = discordClient && discordGuildId
+    const createInviteAction = discordClient && discordGuildId
       ? async ({ discordId, username, requestedByDiscordId, roleId = config.ALERT_ME_ROLE_ID }) => {
         if (!discordClient.isReady()) {
           const error = new Error('The Discord bot is not ready to create an invite.');
@@ -5550,7 +5552,7 @@ async function createRuntime({
         }
         const guild = discordClient.guilds.cache.get(discordGuildId)
           || await discordClient.guilds.fetch(discordGuildId);
-        return createAlertMeInvite({
+        return createInvite({
           discordClient,
           guild,
           actorDiscordId: discordId,
@@ -5560,7 +5562,7 @@ async function createRuntime({
         });
       }
       : null;
-    const deleteAlertMeInviteAction = discordClient && discordGuildId
+    const deleteInviteAction = discordClient && discordGuildId
       ? async ({ inviteCode, reason }) => {
         if (!discordClient.isReady()) {
           const error = new Error('The Discord bot is not ready to remove the invite.');
@@ -5633,9 +5635,9 @@ async function createRuntime({
       closeTicket,
       grabRoundReactions,
       canGrabRoundReactions,
-      createAlertMeInvite: createAlertMeInviteAction,
-      deleteAlertMeInvite: deleteAlertMeInviteAction,
-      alertMeInvites: hoedownDatabase?.collection('AlertMeInvites'),
+      createInvite: createInviteAction,
+      deleteInvite: deleteInviteAction,
+      invites: hoedownDatabase?.collection('Invites'),
       memberJoinHistory,
       discordGuildId,
       approveCurrentRound,

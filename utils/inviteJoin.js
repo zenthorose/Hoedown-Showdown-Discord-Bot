@@ -1,4 +1,4 @@
-const { claimAlertMeInviteForJoin, updateAlertMeInvite } = require('../database/alertMeInvites');
+const { claimInviteForJoin, updateInvite } = require('../database/invites');
 
 function inviteCodeReference(code) {
   const value = String(code || '');
@@ -7,12 +7,12 @@ function inviteCodeReference(code) {
 
 async function deleteAndVerifyInvite(guild, invite, reason, logger) {
   logger.info(
-    `[alert-me-invite] delete attempt guild=${invite.guildId || guild.id} ` +
+    `[invite] delete attempt guild=${invite.guildId || guild.id} ` +
     `channel=${invite.channelId} inviteRef=${inviteCodeReference(invite.inviteCode)}`
   );
   const pendingLogTimer = setTimeout(() => {
     logger.warn(
-      `[alert-me-invite] delete request still pending guild=${invite.guildId || guild.id} ` +
+      `[invite] delete request still pending guild=${invite.guildId || guild.id} ` +
       `inviteRef=${inviteCodeReference(invite.inviteCode)}`
     );
   }, 20000);
@@ -22,11 +22,11 @@ async function deleteAndVerifyInvite(guild, invite, reason, logger) {
     clearTimeout(pendingLogTimer);
   }
   logger.info(
-    `[alert-me-invite] delete API returned guild=${invite.guildId || guild.id} ` +
+    `[invite] delete API returned guild=${invite.guildId || guild.id} ` +
     `inviteRef=${inviteCodeReference(invite.inviteCode)}`
   );
   logger.info(
-    `[alert-me-invite] delete verification attempt guild=${invite.guildId || guild.id} ` +
+    `[invite] delete verification attempt guild=${invite.guildId || guild.id} ` +
     `channel=${invite.channelId} inviteRef=${inviteCodeReference(invite.inviteCode)}`
   );
   const remainingInvites = await guild.invites.fetch({
@@ -34,7 +34,7 @@ async function deleteAndVerifyInvite(guild, invite, reason, logger) {
     cache: false
   });
   logger.info(
-    `[alert-me-invite] delete verification result guild=${invite.guildId || guild.id} ` +
+    `[invite] delete verification result guild=${invite.guildId || guild.id} ` +
     `inviteRef=${inviteCodeReference(invite.inviteCode)} ` +
     `stillListed=${remainingInvites.has(invite.inviteCode)}`
   );
@@ -42,12 +42,12 @@ async function deleteAndVerifyInvite(guild, invite, reason, logger) {
     throw new Error(`Discord still lists invite ${invite.inviteCode} after deletion.`);
   }
   logger.info(
-    `[alert-me-invite] deleted guild=${invite.guildId || guild.id} ` +
+    `[invite] deleted guild=${invite.guildId || guild.id} ` +
     `channel=${invite.channelId} inviteRef=${inviteCodeReference(invite.inviteCode)}`
   );
 }
 
-async function announceMatchedAlertMeInvite({
+async function announceMatchedInvite({
   client,
   guild,
   collection,
@@ -55,7 +55,7 @@ async function announceMatchedAlertMeInvite({
   channelId,
   logger = console
 }) {
-  const invite = await claimAlertMeInviteForJoin(collection, {
+  const invite = await claimInviteForJoin(collection, {
     guildId: record.guildId,
     inviteCode: record.inviteCode,
     joinedMemberDiscordId: record.discordId,
@@ -64,7 +64,7 @@ async function announceMatchedAlertMeInvite({
   });
   if (!invite) {
     logger.warn(
-      `[alert-me-invite] no pending attribution record guild=${record.guildId} ` +
+      `[invite] no pending attribution record guild=${record.guildId} ` +
       `inviteRef=${inviteCodeReference(record.inviteCode)} member=${record.discordId}`
     );
     return null;
@@ -73,7 +73,7 @@ async function announceMatchedAlertMeInvite({
   let announcement;
   try {
     logger.info(
-      `[alert-me-invite] announcement attempt guild=${record.guildId} ` +
+      `[invite] announcement attempt guild=${record.guildId} ` +
       `inviteRef=${inviteCodeReference(invite.inviteCode)} member=${record.discordId} channel=${channelId}`
     );
     const channel = await client.channels.fetch(channelId);
@@ -94,10 +94,10 @@ async function announceMatchedAlertMeInvite({
       }
     });
     logger.info(
-      `[alert-me-invite] announcement posted guild=${record.guildId} ` +
+      `[invite] announcement posted guild=${record.guildId} ` +
       `inviteRef=${inviteCodeReference(invite.inviteCode)} message=${announcement.id}`
     );
-    await updateAlertMeInvite(collection, invite._id, {
+    await updateInvite(collection, invite._id, {
       status: 'announced',
       announcedAt: new Date(),
       announcementChannelId: channel.id,
@@ -109,16 +109,16 @@ async function announceMatchedAlertMeInvite({
       await deleteAndVerifyInvite(
         guild,
         invite,
-        'Alert Me! invite was used and its join was recorded',
+        'Invite was used and its join was recorded',
         logger
       );
     } catch (inviteDeleteError) {
       deleteError = inviteDeleteError;
-      logger.error('Failed to delete the used Alert Me! invite after announcement failure:', inviteDeleteError);
+      logger.error('Failed to delete the used invite after announcement failure:', inviteDeleteError);
     }
 
     try {
-      await updateAlertMeInvite(collection, invite._id, {
+      await updateInvite(collection, invite._id, {
         status: deleteError ? 'announcement-failed-delete-failed' : 'announcement-failed',
         announcementError: String(error.message || error).slice(0, 500),
         ...(deleteError
@@ -135,37 +135,37 @@ async function announceMatchedAlertMeInvite({
     await deleteAndVerifyInvite(
       guild,
       invite,
-      'Alert Me! join attribution was announced',
+      'Invite join attribution was announced',
       logger
     );
   } catch (error) {
     logger.error(
-      `[alert-me-invite] delete or verification failed guild=${invite.guildId || guild.id} ` +
+      `[invite] delete or verification failed guild=${invite.guildId || guild.id} ` +
       `channel=${invite.channelId} inviteRef=${inviteCodeReference(invite.inviteCode)}:`,
       error
     );
     try {
-      await updateAlertMeInvite(collection, invite._id, {
+      await updateInvite(collection, invite._id, {
         status: 'announced-delete-failed',
         deleteError: String(error.message || error).slice(0, 500)
       });
     } catch (updateError) {
-      logger.error('Failed to save the Alert Me! invite deletion error:', updateError);
+      logger.error('Failed to save the invite deletion error:', updateError);
     }
     throw error;
   }
 
   try {
-    await updateAlertMeInvite(collection, invite._id, {
+    await updateInvite(collection, invite._id, {
       status: 'completed',
       deletedAt: new Date()
     });
   } catch (error) {
-    logger.error('Alert Me! invite was deleted, but its final status could not be saved:', error);
+    logger.error('Invite was deleted, but its final status could not be saved:', error);
     throw error;
   }
 
   return { invite, announcement };
 }
 
-module.exports = { announceMatchedAlertMeInvite };
+module.exports = { announceMatchedInvite };

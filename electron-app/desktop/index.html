@@ -137,7 +137,7 @@
                     <span class="visually-hidden">Search members</span>
                     <input id="member-search" type="search" placeholder="Search members…" autocomplete="off">
                   </label>
-                  <button id="alert-me-invite-button" class="secondary icon-button" type="button"
+                  <button id="invite-button" class="secondary icon-button" type="button"
                     aria-label="Create an invite" title="Create an invite">✉</button>
                   <button id="refresh-members" class="secondary refresh-button" type="button">↻ Refresh</button>
                 </div>
@@ -145,9 +145,9 @@
               <div id="members-list" class="members-list" role="list" aria-label="Member records"></div>
               <p id="members-state" class="members-state" role="status" aria-live="polite">Loading members…</p>
             </section>
-            <dialog id="alert-me-invite-dialog" class="ticket-dialog">
-              <h2 id="alert-me-invite-title">Create invite</h2>
-              <p id="alert-me-invite-message" role="status" aria-live="polite"></p>
+            <dialog id="invite-dialog" class="ticket-dialog">
+              <h2 id="invite-title">Create invite</h2>
+              <p id="invite-message" role="status" aria-live="polite"></p>
               <label id="alert-me-requester-field" class="invite-link-field" for="alert-me-requester">
                 Existing member who requested or vouched for this invite
                 <input id="alert-me-requester" type="text" list="alert-me-requester-options"
@@ -161,14 +161,14 @@
                   <option value="fill-in">Fill In</option>
                 </select>
               </label>
-              <label id="alert-me-invite-field" class="invite-link-field" for="alert-me-invite-link">
+              <label id="invite-field" class="invite-link-field" for="invite-link">
                 Temporary invite link
-                <input id="alert-me-invite-link" type="text" readonly>
+                <input id="invite-link" type="text" readonly>
               </label>
               <div class="ticket-dialog-actions">
-                <button id="create-alert-me-invite" type="button">Create invite</button>
-                <button id="copy-alert-me-invite" type="button">Copy invite</button>
-                <button id="close-alert-me-invite" class="secondary" type="button" autofocus>Close</button>
+                <button id="create-invite" type="button">Create invite</button>
+                <button id="copy-invite" type="button">Copy invite</button>
+                <button id="close-invite" class="secondary" type="button" autofocus>Close</button>
               </div>
             </dialog>
             <section id="avoids-view" class="members-view" aria-label="Avoid relationships" hidden>

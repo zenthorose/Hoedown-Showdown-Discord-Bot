@@ -257,7 +257,7 @@ async function withServer(run, options = {}) {
   }]);
   const adminPasskeyState = new MemoryCollection([{ _id: 'owner', bootstrapped: false }]);
   const appDownloadLinks = new MemoryCollection();
-  const alertMeInvites = new MemoryCollection(options.alertMeInviteDocuments || []);
+  const invites = new MemoryCollection(options.inviteDocuments || []);
   const memberJoinHistory = new MemoryCollection(options.memberJoinRecords || []);
   const botSettings = new MemoryCollection(options.botSettingsDocuments || []);
   const members = new MemoryCollection(options.memberRecords || [{
@@ -301,9 +301,9 @@ async function withServer(run, options = {}) {
     roundAvoidsCollection: options.roundAvoidsCollection,
     previousPairingsCollection: options.previousPairingsCollection,
     approveCurrentRound: options.approveCurrentRound,
-    createAlertMeInvite: options.createAlertMeInvite,
-    deleteAlertMeInvite: options.deleteAlertMeInvite,
-    alertMeInvites,
+    createInvite: options.createInvite,
+    deleteInvite: options.deleteInvite,
+    invites,
     memberJoinHistory,
     discordGuildId: options.discordGuildId,
     jwtSecret,
@@ -344,7 +344,7 @@ async function withServer(run, options = {}) {
       adminPasskeyTickets,
       appDownloadLinks,
       audit,
-      alertMeInvites,
+      invites,
       botSettings,
       members,
       memberJoinHistory,
@@ -1625,7 +1625,7 @@ test('theme colors are authenticated account settings and can be reset', async (
 
 test('Team App invite saves requester attribution and writes a source-tagged audit event', async () => {
   const inviteCalls = [];
-  await withServer(async ({ baseUrl, password, audit, alertMeInvites }) => {
+  await withServer(async ({ baseUrl, password, audit, invites }) => {
     const unauthorized = await fetch(`${baseUrl}/api/alert-me-invite`, { method: 'POST' });
     assert.equal(unauthorized.status, 401);
 
@@ -1639,7 +1639,7 @@ test('Team App invite saves requester attribution and writes a source-tagged aud
       })
     });
     const { token } = await login.json();
-    const response = await fetch(`${baseUrl}/api/alert-me-invite`, {
+    const response = await fetch(`${baseUrl}/api/invite`, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${token}`,
@@ -1658,11 +1658,11 @@ test('Team App invite saves requester attribution and writes a source-tagged aud
       requestedByDiscordId: '234567890123456789',
       roleId: config.ALERT_ME_ROLE_ID
     }]);
-    assert.equal(alertMeInvites.items[0].inviteCode, 'exampleCode');
-    assert.equal(alertMeInvites.items[0].requestedByDiscordId, '234567890123456789');
-    assert.equal(alertMeInvites.items[0].createdByDiscordId, '123456789012345678');
-    assert.equal(alertMeInvites.items[0].maxUses, 3);
-    const auditEvent = audit.items.find((event) => event.action === 'create-alert-me-invite');
+    assert.equal(invites.items[0].inviteCode, 'exampleCode');
+    assert.equal(invites.items[0].requestedByDiscordId, '234567890123456789');
+    assert.equal(invites.items[0].createdByDiscordId, '123456789012345678');
+    assert.equal(invites.items[0].maxUses, 3);
+    const auditEvent = audit.items.find((event) => event.action === 'create-invite');
     assert.equal(auditEvent.actor, 'team-app');
     assert.equal(auditEvent.username, 'cowboy');
     assert.deepEqual(auditEvent.details, {
@@ -1678,7 +1678,7 @@ test('Team App invite saves requester attribution and writes a source-tagged aud
     assert.equal(JSON.stringify(auditEvent).includes('discord.gg/example'), false);
   }, {
     discordId: '123456789012345678',
-    createAlertMeInvite: async (actor) => {
+    createInvite: async (actor) => {
       inviteCalls.push(actor);
       return {
         inviteUrl: 'https://discord.gg/example',
@@ -1695,7 +1695,7 @@ test('Team App invite saves requester attribution and writes a source-tagged aud
 
 test('Team App invite supports selecting the Fill In role and rejects other role choices', async () => {
   const inviteCalls = [];
-  await withServer(async ({ baseUrl, password, alertMeInvites, audit }) => {
+  await withServer(async ({ baseUrl, password, invites, audit }) => {
     const login = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -1710,7 +1710,7 @@ test('Team App invite supports selecting the Fill In role and rejects other role
       authorization: `Bearer ${token}`,
       'content-type': 'application/json'
     };
-    const invalidRoleResponse = await fetch(`${baseUrl}/api/alert-me-invite`, {
+    const invalidRoleResponse = await fetch(`${baseUrl}/api/invite`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -1722,7 +1722,7 @@ test('Team App invite supports selecting the Fill In role and rejects other role
     assert.equal(invalidRoleResponse.status, 400);
     assert.deepEqual(inviteCalls, []);
 
-    const response = await fetch(`${baseUrl}/api/alert-me-invite`, {
+    const response = await fetch(`${baseUrl}/api/invite`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -1734,8 +1734,8 @@ test('Team App invite supports selecting the Fill In role and rejects other role
 
     assert.equal(response.status, 200);
     assert.equal(result.roleId, config.FILL_IN_ROLE_ID);
-    assert.equal(alertMeInvites.items[0].roleId, config.FILL_IN_ROLE_ID);
-    assert.equal(audit.items.find((event) => event.action === 'create-alert-me-invite')
+    assert.equal(invites.items[0].roleId, config.FILL_IN_ROLE_ID);
+    assert.equal(audit.items.find((event) => event.action === 'create-invite')
       .details.roleId, config.FILL_IN_ROLE_ID);
     assert.deepEqual(inviteCalls, [{
       discordId: '123456789012345678',
@@ -1745,7 +1745,7 @@ test('Team App invite supports selecting the Fill In role and rejects other role
     }]);
   }, {
     discordId: '123456789012345678',
-    createAlertMeInvite: async (actor) => {
+    createInvite: async (actor) => {
       inviteCalls.push(actor);
       return {
         inviteUrl: 'https://discord.gg/example',
@@ -1773,7 +1773,7 @@ test('Team App invite rejects an unlinked Discord account', async () => {
       })
     });
     const { token } = await login.json();
-    const response = await fetch(`${baseUrl}/api/alert-me-invite`, {
+    const response = await fetch(`${baseUrl}/api/invite`, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${token}`,
@@ -1786,7 +1786,7 @@ test('Team App invite rejects an unlinked Discord account', async () => {
     assert.equal((await response.json()).error, 'Link your Discord account before creating an invite.');
     assert.equal(inviteCalled, false);
   }, {
-    createAlertMeInvite: async () => {
+    createInvite: async () => {
       inviteCalled = true;
       return null;
     }
@@ -1925,7 +1925,7 @@ test('member directory returns linked inviter and invitee relationships from mat
       nickname: 'New Player'
     }
   ];
-  const alertMeInviteDocuments = [{
+  const inviteDocuments = [{
     requestedByDiscordId: inviterId,
     requestedByUsername: 'old-team-lead',
     joinedMemberDiscordId: inviteeId,
@@ -1969,7 +1969,7 @@ test('member directory returns linked inviter and invitee relationships from mat
     assert.equal(result.members[1].joinedAt, '2026-10-01T12:00:00.000Z');
   }, {
     memberRecords,
-    alertMeInviteDocuments,
+    inviteDocuments,
     discordGuildId: '345678901234567890',
     memberJoinRecords: [
       {

@@ -1,10 +1,11 @@
-const COLLECTION_NAME = 'AlertMeInvites';
+const COLLECTION_NAME = 'Invites';
+const LEGACY_COLLECTION_NAME = 'AlertMeInvites';
 const indexPromises = new WeakMap();
 const ID_PATTERN = /^\d{17,20}$/;
 const INVITE_CODE_PATTERN = /^[A-Za-z0-9-]{2,64}$/;
 const SOURCES = new Set(['discord-slash-command', 'team-app-members-button']);
 
-async function ensureAlertMeInviteIndexes(collection) {
+async function ensureInviteIndexes(collection) {
   let indexPromise = indexPromises.get(collection);
   if (!indexPromise) {
     indexPromise = Promise.all([
@@ -20,18 +21,18 @@ async function ensureAlertMeInviteIndexes(collection) {
   await indexPromise;
 }
 
-async function saveAlertMeInvite(collection, invite) {
+async function saveInvite(collection, invite) {
   if (!ID_PATTERN.test(String(invite?.guildId || ''))) {
-    throw new TypeError('A valid guild ID is required to save an Alert Me! invite.');
+    throw new TypeError('A valid guild ID is required to save an invite.');
   }
   if (!INVITE_CODE_PATTERN.test(String(invite?.inviteCode || ''))) {
-    throw new TypeError('A valid invite code is required to save an Alert Me! invite.');
+    throw new TypeError('A valid invite code is required.');
   }
   if (!ID_PATTERN.test(String(invite?.requestedByDiscordId || ''))) {
-    throw new TypeError('A valid requesting member ID is required to save an Alert Me! invite.');
+    throw new TypeError('A valid requesting member ID is required to save an invite.');
   }
   if (!ID_PATTERN.test(String(invite?.createdByDiscordId || ''))) {
-    throw new TypeError('A valid creator ID is required to save an Alert Me! invite.');
+    throw new TypeError('A valid creator ID is required to save an invite.');
   }
   if (!SOURCES.has(invite?.source)) {
     throw new TypeError('A valid invite creation source is required.');
@@ -41,7 +42,7 @@ async function saveAlertMeInvite(collection, invite) {
     throw new TypeError('Valid invite channel and role IDs are required.');
   }
 
-  await ensureAlertMeInviteIndexes(collection);
+  await ensureInviteIndexes(collection);
   const createdAt = invite.createdAt instanceof Date ? invite.createdAt : new Date();
   return collection.insertOne({
     guildId: String(invite.guildId),
@@ -61,14 +62,14 @@ async function saveAlertMeInvite(collection, invite) {
   });
 }
 
-async function claimAlertMeInviteForJoin(collection, {
+async function claimInviteForJoin(collection, {
   guildId,
   inviteCode,
   joinedMemberDiscordId,
   joinedMemberUsername,
   joinedAt
 }) {
-  await ensureAlertMeInviteIndexes(collection);
+  await ensureInviteIndexes(collection);
   const result = await collection.findOneAndUpdate(
     { guildId: String(guildId), inviteCode: String(inviteCode), status: 'pending' },
     {
@@ -85,17 +86,36 @@ async function claimAlertMeInviteForJoin(collection, {
   return result.value || (result._id ? result : null);
 }
 
-async function updateAlertMeInvite(collection, id, fields) {
+async function updateInvite(collection, id, fields) {
   return collection.updateOne(
     { _id: id },
     { $set: fields }
   );
 }
 
+async function migrateLegacyInviteCollection(database) {
+  const collections = await database.listCollections(
+    { name: { $in: [LEGACY_COLLECTION_NAME, COLLECTION_NAME] } },
+    { nameOnly: true }
+  ).toArray();
+  const names = new Set(collections.map((collection) => collection.name));
+  if (!names.has(LEGACY_COLLECTION_NAME)) return false;
+  if (names.has(COLLECTION_NAME)) {
+    throw new Error(
+      `Both ${LEGACY_COLLECTION_NAME} and ${COLLECTION_NAME} collections exist; ` +
+      'invite collection migration stopped to avoid overwriting data.'
+    );
+  }
+  await database.collection(LEGACY_COLLECTION_NAME).rename(COLLECTION_NAME);
+  return true;
+}
+
 module.exports = {
   COLLECTION_NAME,
-  claimAlertMeInviteForJoin,
-  ensureAlertMeInviteIndexes,
-  saveAlertMeInvite,
-  updateAlertMeInvite
+  LEGACY_COLLECTION_NAME,
+  claimInviteForJoin,
+  ensureInviteIndexes,
+  migrateLegacyInviteCollection,
+  saveInvite,
+  updateInvite
 };

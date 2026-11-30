@@ -1,9 +1,9 @@
 const { SlashCommandBuilder } = require('@discordjs/builders');
 const config = require('../config.json');
 const adminDatabase = require('../database/hoedownInfo');
-const { saveAlertMeInvite } = require('../database/alertMeInvites');
-const { createAlertMeInvite, deleteAlertMeInvite } = require('../utils/alertMeInvite');
-const { recordAlertMeInviteAudit } = require('../utils/alertMeInviteAudit');
+const { migrateLegacyInviteCollection, saveInvite } = require('../database/invites');
+const { createInvite, deleteInvite } = require('../utils/invite');
+const { recordInviteAudit } = require('../utils/inviteAudit');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -29,7 +29,7 @@ module.exports = {
 
       const requestedBy = interaction.options.getUser('requested_by', true);
       const roleId = interaction.options.getString('role', true);
-      const invite = await createAlertMeInvite({
+      const invite = await createInvite({
         discordClient: interaction.client,
         guild: interaction.guild,
         actorDiscordId: interaction.user.id,
@@ -41,7 +41,8 @@ module.exports = {
 
       try {
         const database = await adminDatabase.connectHoedownInfoDatabase();
-        await saveAlertMeInvite(database.collection('AlertMeInvites'), {
+        await migrateLegacyInviteCollection(database);
+        await saveInvite(database.collection('Invites'), {
           guildId: interaction.guild.id,
           inviteCode: invite.inviteCode,
           requestedByDiscordId: requestedBy.id,
@@ -55,7 +56,7 @@ module.exports = {
       } catch (saveError) {
         console.error('❌ Failed to save /invite attribution:', saveError);
         try {
-          await deleteAlertMeInvite({
+          await deleteInvite({
             guild: interaction.guild,
             inviteCode: invite.inviteCode,
             reason: 'Invite attribution could not be saved'
@@ -71,7 +72,7 @@ module.exports = {
       let auditLogged = true;
       try {
         const database = await adminDatabase.connectAdminDatabase();
-        await recordAlertMeInviteAudit(database.collection('adminAudit'), {
+        await recordInviteAudit(database.collection('adminAudit'), {
           actor: 'discord',
           username: interaction.user.tag || interaction.user.username,
           discordId: interaction.user.id,

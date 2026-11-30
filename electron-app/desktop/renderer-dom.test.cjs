@@ -16,8 +16,8 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   const missingIds = [...rendererIds].filter((id) => !pageIds.has(id));
 
   assert.deepEqual(missingIds, []);
-  assert.ok(html.indexOf('id="member-search"') < html.indexOf('id="alert-me-invite-button"'));
-  assert.ok(html.indexOf('id="alert-me-invite-button"') < html.indexOf('id="refresh-members"'));
+  assert.ok(html.indexOf('id="member-search"') < html.indexOf('id="invite-button"'));
+  assert.ok(html.indexOf('id="invite-button"') < html.indexOf('id="refresh-members"'));
   assert.match(html, /<input id="alert-me-requester"[^>]+list="alert-me-requester-options"/);
   assert.match(html, /<datalist id="alert-me-requester-options"><\/datalist>/);
   assert.match(html, /<select id="alert-me-role" required>[\s\S]*<option value="alert-me" selected>Alert Me!<\/option>[\s\S]*<option value="fill-in">Fill In<\/option>/);

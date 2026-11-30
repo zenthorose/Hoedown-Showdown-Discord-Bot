@@ -285,8 +285,8 @@ async function requestApi(route, { method = 'GET', token, body, headers = {}, ti
       if (route === '/api/members' && response.status === 404) {
         throw new Error('The Members API is not deployed on the sign-in service yet. Deploy the updated bot service and try again.');
       }
-      if (route === '/api/alert-me-invite' && response.status === 404) {
-        throw new Error('The Alert Me! invite API is not deployed on the sign-in service yet. Deploy the updated bot service and try again.');
+      if (route === '/api/invite' && response.status === 404) {
+        throw new Error('The invite API is not deployed on the sign-in service yet. Deploy the updated bot service and try again.');
       }
       if (!response.ok) {
         throw new Error(`The sign-in service returned HTTP ${response.status} with a non-JSON response.`);
@@ -760,18 +760,18 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
-  ipcMain.handle('alert-me-invite:copy', async (event, value) => {
+  ipcMain.handle('invite:copy', async (event, value) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
-      throw new Error('Untrusted Alert Me! invite copy request.');
+      throw new Error('Untrusted invite copy request.');
     }
     if (typeof value !== 'string' || value.length > 256) {
-      throw new Error('The Alert Me! invite link is invalid.');
+      throw new Error('The invite link is invalid.');
     }
     let url;
     try {
       url = new URL(value);
     } catch {
-      throw new Error('The Alert Me! invite link is invalid.');
+      throw new Error('The invite link is invalid.');
     }
     const isDiscordInvitePath =
       (url.hostname === 'discord.gg' && /^\/[A-Za-z0-9-]+\/?$/.test(url.pathname)) ||
@@ -784,9 +784,9 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
-  ipcMain.handle('members:create-alert-me-invite', async (event, requestedByDiscordId, roleChoice = 'alert-me') => {
+  ipcMain.handle('members:create-invite', async (event, requestedByDiscordId, roleChoice = 'alert-me') => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
-      throw new Error('Untrusted Alert Me! invite request.');
+      throw new Error('Untrusted invite request.');
     }
     if (typeof requestedByDiscordId !== 'string' || !/^\d{17,20}$/.test(requestedByDiscordId)) {
       return { ok: false, error: 'Select the member who requested or vouched for this invite.' };
@@ -797,7 +797,7 @@ app.whenReady().then(async () => {
     try {
       if (!sessionToken) sessionToken = await readToken();
       if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
-      const { response, data } = await requestApi('/api/alert-me-invite', {
+      const { response, data } = await requestApi('/api/invite', {
         method: 'POST',
         token: sessionToken,
         body: { requestedByDiscordId, roleChoice }

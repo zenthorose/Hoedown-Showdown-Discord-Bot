@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { PermissionsBitField } = require('discord.js');
 const config = require('../config.json');
-const { createAlertMeInvite } = require('./alertMeInvite');
+const { createInvite } = require('./invite');
 
 function createDiscordFixture({
   allowed = true,
@@ -75,7 +75,7 @@ function createDiscordFixture({
 test('invite records the selected requester and creates a three-use attribution buffer', async () => {
   const fixture = createDiscordFixture();
 
-  const result = await createAlertMeInvite({
+  const result = await createInvite({
     ...fixture,
     actorDiscordId: '123456789012345678',
     actorLabel: 'Staff User',
@@ -102,7 +102,7 @@ test('invite denies users without an allowed staff role', async () => {
   const fixture = createDiscordFixture({ allowed: false });
 
   await assert.rejects(
-    createAlertMeInvite({
+    createInvite({
       ...fixture,
       actorDiscordId: '123456789012345678',
       actorLabel: 'Unapproved User',
@@ -116,7 +116,7 @@ test('invite denies users without an allowed staff role', async () => {
 test('invite rejects role assignment without Manage Roles and hierarchy access', async () => {
   for (const options of [{ canManageRoles: false }, { aboveAlertRole: false }]) {
     const fixture = createDiscordFixture(options);
-    await assert.rejects(createAlertMeInvite({
+    await assert.rejects(createInvite({
       ...fixture,
       actorDiscordId: '123456789012345678',
       actorLabel: 'Staff User',
@@ -129,7 +129,7 @@ test('invite rejects role assignment without Manage Roles and hierarchy access',
 test('invite requires permission to delete the invite after its join is announced', async () => {
   const fixture = createDiscordFixture({ canDeleteInvites: false });
 
-  await assert.rejects(createAlertMeInvite({
+  await assert.rejects(createInvite({
     ...fixture,
     actorDiscordId: fixture.actorDiscordId,
     actorLabel: 'Staff User',
@@ -140,7 +140,7 @@ test('invite requires permission to delete the invite after its join is announce
 
 test('invite can grant the configured Fill In role', async () => {
   const fixture = createDiscordFixture({ roleId: config.FILL_IN_ROLE_ID });
-  const result = await createAlertMeInvite({
+  const result = await createInvite({
     ...fixture,
     actorDiscordId: fixture.actorDiscordId,
     actorLabel: 'Staff User',
@@ -155,7 +155,7 @@ test('invite can grant the configured Fill In role', async () => {
 test('invite rejects roles outside the configured choices', async () => {
   const fixture = createDiscordFixture();
 
-  await assert.rejects(createAlertMeInvite({
+  await assert.rejects(createInvite({
     ...fixture,
     actorDiscordId: fixture.actorDiscordId,
     actorLabel: 'Staff User',

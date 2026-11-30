@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { announceMatchedAlertMeInvite } = require('./alertMeInviteJoin');
+const { announceMatchedInvite } = require('./inviteJoin');
 
 function createFixture({
   channelSend = async () => ({ id: 'announcement-id' }),
@@ -81,7 +81,7 @@ function createFixture({
 test('announces the selected member, joiner, invite code and command creator, then deletes the invite', async () => {
   const fixture = createFixture();
 
-  await announceMatchedAlertMeInvite({
+  await announceMatchedInvite({
     ...fixture,
     channelId: '567890123456789012'
   });
@@ -95,7 +95,7 @@ test('announces the selected member, joiner, invite code and command creator, th
   });
   assert.deepEqual(fixture.deletes, [[
     'exampleCode',
-    'Alert Me! join attribution was announced'
+    'Invite join attribution was announced'
   ]]);
   assert.deepEqual(fixture.inviteFetches, [{
     channelId: '567890123456789012',
@@ -112,7 +112,7 @@ test('does not duplicate allowed mentions when requester and joiner IDs overlap'
   const fixture = createFixture();
   fixture.record.discordId = fixture.invite.requestedByDiscordId;
 
-  await announceMatchedAlertMeInvite({
+  await announceMatchedInvite({
     ...fixture,
     channelId: '567890123456789012'
   });
@@ -129,7 +129,7 @@ test('deletes the invite after a matched join even if the announcement cannot be
   });
 
   await assert.rejects(
-    announceMatchedAlertMeInvite({
+    announceMatchedInvite({
       ...fixture,
       channelId: '567890123456789012'
     }),
@@ -138,7 +138,7 @@ test('deletes the invite after a matched join even if the announcement cannot be
 
   assert.deepEqual(fixture.deletes, [[
     'exampleCode',
-    'Alert Me! invite was used and its join was recorded'
+    'Invite was used and its join was recorded'
   ]]);
   assert.equal(fixture.updates[0].update.$set.status, 'announcement-failed');
   assert.ok(fixture.updates[0].update.$set.deletedAt instanceof Date);
@@ -148,7 +148,7 @@ test('reports when Discord still lists an invite after deletion', async () => {
   const fixture = createFixture({ leaveInviteActive: true });
 
   await assert.rejects(
-    announceMatchedAlertMeInvite({
+    announceMatchedInvite({
       ...fixture,
       channelId: '567890123456789012',
       logger: { info() {}, error() {} }

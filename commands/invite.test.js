@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const config = require('../config.json');
 const adminDatabase = require('../database/hoedownInfo');
-const command = require('./alert-me-invite');
+const command = require('./invite');
 
 function createInteraction({
   roleCanView = true,
@@ -104,8 +104,9 @@ test('/invite creates a tracked invite and stores its audit event', async (t) =>
   const auditEvents = [];
   const inviteRecords = [];
   t.mock.method(adminDatabase, 'connectHoedownInfoDatabase', async () => ({
+    listCollections: () => ({ toArray: async () => [] }),
     collection: (name) => {
-      assert.equal(name, 'AlertMeInvites');
+      assert.equal(name, 'Invites');
       return {
         createIndex: async () => {},
         insertOne: async (record) => inviteRecords.push(record)
@@ -130,7 +131,7 @@ test('/invite creates a tracked invite and stores its audit event', async (t) =>
   assert.match(replies[0], /https:\/\/discord\.gg\/example/);
   assert.match(replies[0], /intended for 1 join/);
   assert.match(replies[0], new RegExp(`receive <@&${config.ALERT_ME_ROLE_ID}>`));
-  assert.equal(auditEvents[0].action, 'create-alert-me-invite');
+  assert.equal(auditEvents[0].action, 'create-invite');
   assert.equal(auditEvents[0].details.source, 'discord-slash-command');
   assert.equal(auditEvents[0].details.inviteCode, 'exampleCode');
   assert.equal(auditEvents[0].details.requestedByDiscordId, '234567890123456789');
@@ -154,6 +155,7 @@ test('/invite checks admin permission before fetching the target channel', async
 
 test('/invite does not require the assigned role to view the channel', async (t) => {
   t.mock.method(adminDatabase, 'connectHoedownInfoDatabase', async () => ({
+    listCollections: () => ({ toArray: async () => [] }),
     collection: () => ({
       createIndex: async () => {},
       insertOne: async () => {}
@@ -186,6 +188,7 @@ test('/invite creates and records an invite with the selected Fill In role', asy
   const inviteRecords = [];
   const auditEvents = [];
   t.mock.method(adminDatabase, 'connectHoedownInfoDatabase', async () => ({
+    listCollections: () => ({ toArray: async () => [] }),
     collection: () => ({
       createIndex: async () => {},
       insertOne: async (record) => inviteRecords.push(record)

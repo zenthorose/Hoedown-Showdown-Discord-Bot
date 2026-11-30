@@ -1,9 +1,11 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
-  claimAlertMeInviteForJoin,
-  saveAlertMeInvite
-} = require('./alertMeInvites');
+  claimInviteForJoin,
+  COLLECTION_NAME,
+  migrateLegacyInviteCollection,
+  saveInvite
+} = require('./invites');
 
 function createCollection() {
   const indexes = [];
@@ -37,7 +39,7 @@ function createCollection() {
 
 test('stores invite requester, creator and code without a TTL index', async () => {
   const collection = createCollection();
-  await saveAlertMeInvite(collection, {
+  await saveInvite(collection, {
     guildId: '123456789012345678',
     inviteCode: 'inviteCode1',
     requestedByDiscordId: '234567890123456789',
@@ -54,6 +56,7 @@ test('stores invite requester, creator and code without a TTL index', async () =
   assert.equal(collection.inserted[0].inviteCode, 'inviteCode1');
   assert.equal(collection.inserted[0].maxUses, 3);
   assert.equal(collection.inserted[0].status, 'pending');
+  assert.equal(COLLECTION_NAME, 'Invites');
   assert.deepEqual(collection.indexes, [
     [{ guildId: 1, inviteCode: 1 }, { unique: true }],
     [{ requestedByDiscordId: 1, createdAt: -1 }],
@@ -64,7 +67,7 @@ test('stores invite requester, creator and code without a TTL index', async () =
 test('claims only the pending invite matching the joined member attribution', async () => {
   const collection = createCollection();
   const joinedAt = new Date('2026-01-02T03:04:05.000Z');
-  const claimed = await claimAlertMeInviteForJoin(collection, {
+  const claimed = await claimInviteForJoin(collection, {
     guildId: '123456789012345678',
     inviteCode: 'inviteCode1',
     joinedMemberDiscordId: '678901234567890123',
@@ -83,4 +86,42 @@ test('claims only the pending invite matching the joined member attribution', as
   assert.equal(collection.updates[0].update.$set.joinedMemberUsername, 'newcomer');
   assert.equal(collection.updates[0].update.$set.joinedAt, joinedAt);
   assert.equal(collection.updates[0].options.returnDocument, 'after');
+});
+
+test('renames AlertMeInvites to Invites without replacing existing data', async () => {
+  const collectionNames = new Set(['AlertMeInvites']);
+  const database = {
+    listCollections: () => ({
+      toArray: async () => [...collectionNames].map((name) => ({ name }))
+    }),
+    collection(name) {
+      return {
+        async rename(newName) {
+          assert.equal(name, 'AlertMeInvites');
+          assert.equal(newName, 'Invites');
+          collectionNames.delete(name);
+          collectionNames.add(newName);
+        }
+      };
+    }
+  };
+
+  assert.equal(await migrateLegacyInviteCollection(database), true);
+  assert.deepEqual([...collectionNames], ['Invites']);
+});
+
+test('does not overwrite either collection if both names already exist', async () => {
+  const database = {
+    listCollections: () => ({
+      toArray: async () => [{ name: 'AlertMeInvites' }, { name: 'Invites' }]
+    }),
+    collection() {
+      throw new Error('No collection should be renamed.');
+    }
+  };
+
+  await assert.rejects(
+    () => migrateLegacyInviteCollection(database),
+    /migration stopped to avoid overwriting data/
+  );
 });

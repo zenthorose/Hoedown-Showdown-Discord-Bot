@@ -728,7 +728,7 @@ footer { margin-top: 20px; font-size: 12px; }
 .ticket-dialog p { margin: 0 0 14px; color: var(--theme-muted); font-size: 12px; }
 .ticket-close-options { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .ticket-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
-#alert-me-invite-dialog { width: min(480px, calc(100vw - 32px)); }
+#invite-dialog { width: min(480px, calc(100vw - 32px)); }
 .invite-link-field { display: grid; gap: 6px; margin-bottom: 16px; color: var(--theme-muted); font-size: 12px; }
 .invite-link-field input,
 .invite-link-field select {

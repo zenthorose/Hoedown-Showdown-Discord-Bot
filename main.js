@@ -10,7 +10,8 @@ const {
   recordMemberJoin
 } = require('./database/memberJoinHistory');
 const { createInviteUsageTracker } = require('./utils/inviteUsageTracker');
-const { announceMatchedAlertMeInvite } = require('./utils/alertMeInviteJoin');
+const { announceMatchedInvite } = require('./utils/inviteJoin');
+const { migrateLegacyInviteCollection } = require('./database/invites');
 const config = require('./config.json');
 
 // --- Global error & health handlers ---
@@ -79,7 +80,7 @@ client.rest.on('response', async (request, response) => {
   const globalRateLimit = response.headers.get('x-ratelimit-global');
   const rateLimitBucket = response.headers.get('x-ratelimit-bucket');
   console.info(
-    `[alert-me-invite] REST delete response status=${response.status} retries=${request.retries} ` +
+    `[invite] REST delete response status=${response.status} retries=${request.retries} ` +
     `retryAfter=${retryAfter || 'none'}s scope=${rateLimitScope || 'unknown'} ` +
     `global=${globalRateLimit || 'false'} bucket=${rateLimitBucket || 'unknown'}`
   );
@@ -88,21 +89,21 @@ client.rest.on('response', async (request, response) => {
   try {
     const body = await response.json();
     console.warn(
-      `[alert-me-invite] REST delete rate-limit body message=` +
+      `[invite] REST delete rate-limit body message=` +
       `${typeof body.message === 'string' ? body.message.slice(0, 200) : 'unknown'} ` +
       `retryAfter=${typeof body.retry_after === 'number' ? body.retry_after : 'unknown'}s ` +
       `scope=${typeof body.scope === 'string' ? body.scope : 'unknown'} ` +
       `global=${typeof body.global === 'boolean' ? body.global : 'unknown'}`
     );
   } catch (error) {
-    console.error('[alert-me-invite] Failed to read REST delete rate-limit response body:', error);
+    console.error('[invite] Failed to read REST delete rate-limit response body:', error);
   }
 });
 
 client.rest.on('rateLimited', (rateLimit) => {
   if (!isInviteDeleteRequest(rateLimit.method, rateLimit.route)) return;
   console.warn(
-    `[alert-me-invite] REST delete rate limited retryAfterMs=${rateLimit.retryAfter} ` +
+    `[invite] REST delete rate limited retryAfterMs=${rateLimit.retryAfter} ` +
     `global=${rateLimit.global}`
   );
 });
@@ -171,18 +172,18 @@ const inviteUsageTracker = createInviteUsageTracker({
     return guild.invites.fetch({ channelId: channel.id });
   },
   persistJoin: saveMemberJoin,
-  onMatchedJoin: processMatchedAlertMeInvite,
+  onMatchedJoin: processMatchedInvite,
   logger: console
 });
-client.trackAlertMeInviteCreated = (invite) => inviteUsageTracker.handleInviteCreate(invite);
+client.trackInviteCreated = (invite) => inviteUsageTracker.handleInviteCreate(invite);
 let inviteTrackingGuildId;
 
-async function processMatchedAlertMeInvite({ guild, record }) {
+async function processMatchedInvite({ guild, record }) {
   const database = await getMemberJoinDatabase();
-  await announceMatchedAlertMeInvite({
+  await announceMatchedInvite({
     client,
     guild,
-    collection: database.collection('AlertMeInvites'),
+    collection: database.collection('Invites'),
     record,
     channelId: ALERT_ME_WHO_INVITED_CHANNEL_ID
   });
@@ -280,13 +281,14 @@ async function onClientReady() {
     if (!inviteChannel?.guild?.id) {
       throw new Error('The configured Alert Me! invite channel is not attached to a server.');
     }
+    await migrateLegacyInviteCollection(await getMemberJoinDatabase());
     inviteTrackingGuildId = String(inviteChannel.guild.id);
     void backfillCurrentGuildMemberJoinDates(inviteChannel.guild).catch((error) => {
       console.error('[member-join-date-backfill] Failed to backfill existing Discord member join dates:', error);
     });
     await inviteUsageTracker.initializeGuild(inviteChannel.guild);
   } catch (error) {
-    console.error('Failed to locate the configured Alert Me! invite channel for tracking:', error);
+    console.error('Failed to initialize invite tracking or migrate invite storage:', error);
   }
 
   // Startup status
@@ -322,9 +324,11 @@ client.on('inviteDelete', (invite) => inviteUsageTracker.handleInviteDelete(invi
 client.on('guildMemberAdd', async (member) => {
   if (!beginBotOperation()) return;
   console.log(`🎉 New member joined: ${member.user.tag} (${member.id})`);
+  let joinHistoryRecorded = false;
   try {
     try {
       const joinRecord = await inviteUsageTracker.recordMemberJoin(member);
+      joinHistoryRecorded = true;
       if (joinRecord.attributionStatus === 'matched') {
         console.log(
           `🧾 Invite attribution: ${member.user.tag} joined via ***${joinRecord.inviteCode.slice(-4)}, ` +
@@ -350,6 +354,8 @@ client.on('guildMemberAdd', async (member) => {
       guild: member.guild,
       client,
       commandName,
+      isAutoRun: true,
+      joinHistoryRecorded,
       options: { getString: () => null, getUser: () => null, getRole: () => null, getChannel: () => null },
       reply: async (data) => {
         const logChannel = member.guild.channels.cache.get(STATUS_CHANNEL_ID);
