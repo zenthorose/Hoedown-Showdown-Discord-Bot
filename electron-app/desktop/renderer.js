@@ -780,8 +780,6 @@ function showSignedOut(profileSelected = true) {
   customNotificationSounds = [];
   selectedNotificationSoundId = 'builtin:classic-chime';
   notificationSaveQueue = Promise.resolve();
-  if (activeNotificationAudio) activeNotificationAudio.pause();
-  activeNotificationAudio = null;
   renderNotificationSettings();
   applyThemeColors(DEFAULT_THEME_COLORS);
   setSettingsFeedback('');
@@ -4234,6 +4232,10 @@ loginForm.addEventListener('submit', async (event) => {
       password: document.getElementById('password').value
     });
     document.getElementById('password').value = '';
+    if (result.profileSelection) {
+      applyAuthState(result);
+      return;
+    }
     if (!result.ok) {
       showStatus(result.error || 'Sign-in failed.');
       return;

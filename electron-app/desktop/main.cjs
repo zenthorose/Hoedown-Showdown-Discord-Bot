@@ -646,7 +646,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('auth:login', async (event, credentials) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Untrusted sign-in request.');
-    if (!activeProfileId) return { ok: false, error: 'Choose or create a profile before signing in.' };
+    if (!activeProfileId) return getCurrentAuthStatus();
     if (!credentials || typeof credentials.username !== 'string' ||
         typeof credentials.password !== 'string' || credentials.username.length > 64 ||
         credentials.password.length > 128) {
