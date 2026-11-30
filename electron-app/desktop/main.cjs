@@ -1160,7 +1160,8 @@ app.whenReady().then(async () => {
       const { response, data } = await requestApi('/api/rounds/unoptin', {
         method: 'POST',
         token: sessionToken,
-        body: { targetDiscordId }
+        body: { targetDiscordId },
+        timeoutMs: 300000
       });
       if (response.status === 401) {
         await clearToken();
@@ -1184,7 +1185,12 @@ app.whenReady().then(async () => {
         slotCount: data.slotCount
       };
     } catch (error) {
-      return { ok: false, error: error.message || 'Could not reach the Opt-In service.' };
+      return {
+        ok: false,
+        error: error.name === 'AbortError'
+          ? 'Opt-In removal timed out. The server may still finish; check the Opt-In slots before retrying.'
+          : error.message || 'Could not reach the Opt-In service.'
+      };
     }
   });
 

@@ -231,6 +231,14 @@
               </div>
               <p id="round-unoptin-status" class="rounds-action-status" role="status"
                 aria-live="polite" hidden></p>
+              <dialog id="round-unoptin-confirmation" class="ticket-dialog">
+                <h2>Remove member from all rounds?</h2>
+                <p id="round-unoptin-confirmation-message"></p>
+                <div class="ticket-dialog-actions">
+                  <button id="confirm-round-unoptin" class="danger" type="button">Remove from all rounds</button>
+                  <button id="cancel-round-unoptin" class="secondary" type="button" autofocus>Cancel</button>
+                </div>
+              </dialog>
               <div class="round-action-controls">
                 <button id="grab-round-reactions" type="button">Grab reactions for next round</button>
                 <span id="rounds-generation-indicator" class="rounds-generation-indicator pending"
