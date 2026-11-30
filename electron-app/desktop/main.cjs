@@ -1147,6 +1147,47 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.handle('rounds:unoptin', async (event, targetDiscordId) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted Opt-In removal request.');
+    }
+    if (typeof targetDiscordId !== 'string' || !/^\d{17,20}$/.test(targetDiscordId)) {
+      return { ok: false, error: 'Choose a valid member to remove from Opt-In slots.' };
+    }
+    try {
+      if (!sessionToken) sessionToken = await readToken();
+      if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
+      const { response, data } = await requestApi('/api/rounds/unoptin', {
+        method: 'POST',
+        token: sessionToken,
+        body: { targetDiscordId }
+      });
+      if (response.status === 401) {
+        await clearToken();
+        sendStatus({ signedIn: false, error: data.error || 'Your session expired. Sign in again.' });
+        return { ok: false, error: data.error || 'Your session expired. Sign in again.' };
+      }
+      if (!response.ok) {
+        return { ok: false, error: data.error || 'Could not remove the member from Opt-In slots.' };
+      }
+      if (data.targetDiscordId !== targetDiscordId ||
+          !Number.isSafeInteger(data.removedCount) || data.removedCount < 0 ||
+          !Number.isSafeInteger(data.failedCount) || data.failedCount < 0 ||
+          !Number.isSafeInteger(data.slotCount) || data.slotCount < 0) {
+        throw new Error('The service returned an invalid Opt-In removal result.');
+      }
+      return {
+        ok: true,
+        targetDiscordId,
+        removedCount: data.removedCount,
+        failedCount: data.failedCount,
+        slotCount: data.slotCount
+      };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not reach the Opt-In service.' };
+    }
+  });
+
   ipcMain.handle('rounds:get-status', async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
       throw new Error('Untrusted round action status request.');

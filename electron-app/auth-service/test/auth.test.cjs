@@ -332,6 +332,7 @@ async function withServer(run, options = {}) {
     syncRoundDraftPreview: options.syncRoundDraftPreview,
     grabRoundReactions: options.grabRoundReactions,
     canGrabRoundReactions: options.canGrabRoundReactions,
+    unoptInPlayer: options.unoptInPlayer,
     saveAvoidRelationships
   });
   const server = await new Promise((resolve) => {
@@ -2641,6 +2642,85 @@ test('Rounds action requires a session and an allowed linked Discord role', asyn
         },
         postingStatus: 'posted'
       };
+    }
+  });
+});
+
+test('Rounds opt-in removal requires staff and removes reactions for a selected member', async () => {
+  let allowed = false;
+  const removedTargets = [];
+  const targetDiscordId = '234567890123456789';
+  await withServer(async ({ baseUrl, password }) => {
+    const unauthorized = await fetch(`${baseUrl}/api/rounds/unoptin`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ targetDiscordId })
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab')
+      })
+    });
+    const { token } = await login.json();
+    const headers = {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json'
+    };
+
+    const denied = await fetch(`${baseUrl}/api/rounds/unoptin`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ targetDiscordId })
+    });
+    assert.equal(denied.status, 403);
+    assert.deepEqual(removedTargets, []);
+
+    allowed = true;
+    const invalidTarget = await fetch(`${baseUrl}/api/rounds/unoptin`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ targetDiscordId: 'not-a-discord-id' })
+    });
+    assert.equal(invalidTarget.status, 400);
+
+    const missingTarget = await fetch(`${baseUrl}/api/rounds/unoptin`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ targetDiscordId: '345678901234567890' })
+    });
+    assert.equal(missingTarget.status, 404);
+
+    const response = await fetch(`${baseUrl}/api/rounds/unoptin`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ targetDiscordId })
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await response.json(), {
+      targetDiscordId,
+      removedCount: 4,
+      failedCount: 1,
+      slotCount: 6
+    });
+    assert.deepEqual(removedTargets, [targetDiscordId]);
+  }, {
+    discordId: '123456789012345678',
+    memberRecords: [{
+      _id: targetDiscordId,
+      discordId: targetDiscordId,
+      username: 'selected.member'
+    }],
+    canGrabRoundReactions: async () => allowed,
+    unoptInPlayer: async (discordId) => {
+      removedTargets.push(discordId);
+      return { removedCount: 4, failedCount: 1, slotCount: 6 };
     }
   });
 });

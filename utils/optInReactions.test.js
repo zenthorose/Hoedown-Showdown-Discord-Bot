@@ -1,6 +1,9 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { findLatestRoundOptInMessage } = require('./optInReactions');
+const {
+  findLatestRoundOptInMessage,
+  removeOptInReactions
+} = require('./optInReactions');
 
 function collection(messages) {
   const result = new Map(messages.map((message) => [message.id, message]));
@@ -57,4 +60,45 @@ test('round opt-in lookup matches the requested embed title and selects the newe
   });
 
   assert.equal(result, newestMatch);
+});
+
+test('removes a selected member reaction using the configured Opt-In channel', async () => {
+  const targetId = '123456789012345678';
+  const removedIds = [];
+  let fetchedChannelId = '';
+  const reaction = {
+    users: {
+      fetch: async () => new Map([[targetId, { id: targetId }]]),
+      remove: async (userId) => removedIds.push(userId)
+    }
+  };
+  const slotMessage = {
+    id: 'slot-message',
+    author: { id: 'bot' },
+    embeds: [{ title: 'Round 1!' }],
+    reactions: { cache: new Map([['👍', reaction]]) }
+  };
+  const channel = {
+    guildId: 'guild',
+    isTextBased: () => true,
+    permissionsFor: () => ({ has: (permissions) => permissions.length === 3 }),
+    messages: { fetch: async () => collection([slotMessage]) }
+  };
+
+  const result = await removeOptInReactions({
+    user: { id: 'bot' },
+    channels: {
+      fetch: async (channelId) => {
+        fetchedChannelId = channelId;
+        return channel;
+      }
+    }
+  }, {
+    id: 'guild',
+    members: { me: { id: 'bot' } }
+  }, { id: targetId }, 'managed-optin-channel');
+
+  assert.equal(fetchedChannelId, 'managed-optin-channel');
+  assert.deepEqual(result, { removedCount: 1, failedCount: 0, slotCount: 1 });
+  assert.deepEqual(removedIds, [targetId]);
 });

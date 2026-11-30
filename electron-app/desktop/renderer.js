@@ -12,6 +12,7 @@ let resetToken = null;
 let profilePendingDeletion = null;
 let localRoundActionPending = false;
 let roundStatusRequestPending = false;
+let roundUnoptInPending = false;
 let roundActionState = {
   running: false,
   lastClickedBy: null,
@@ -787,6 +788,7 @@ function showSignedOut(profileSelected = true) {
   document.getElementById('app-footer').hidden = false;
   membersLoaded = false;
   memberRecords = [];
+  updateRoundUnoptInOptions();
   memberEdits.clear();
   memberChangeVersions.clear();
   memberResyncPending = false;
@@ -3528,19 +3530,50 @@ function memberPickerLabel(member) {
   return `${name} — ${account}`;
 }
 
-function updateAvoidMemberOptions() {
-  const datalist = document.getElementById('avoid-member-options');
+function getSelectedRoundUnoptInMember() {
+  const value = document.getElementById('round-unoptin-member').value.trim();
+  return memberRecords.find((member) =>
+    /^\d{17,20}$/.test(member.discordId || '') &&
+    member.username &&
+    memberPickerLabel(member) === value
+  ) || null;
+}
+
+function updateRoundUnoptInOptions() {
+  const datalist = document.getElementById('round-unoptin-options');
   if (!datalist) return;
   const options = memberRecords
-    .filter((member) => member.username)
+    .filter((member) => /^\d{17,20}$/.test(member.discordId || '') && member.username)
     .map((member) => {
       const option = document.createElement('option');
       option.value = memberPickerLabel(member);
       return option;
     });
   datalist.replaceChildren(...options);
-    const addButton = document.getElementById('add-avoid-pairing');
-    if (addButton) addButton.disabled = !membersLoaded || options.length === 0;
+  updateRoundUnoptInButton();
+}
+
+function updateRoundUnoptInButton() {
+  const button = document.getElementById('round-unoptin-submit');
+  if (button) {
+    button.disabled = !membersLoaded || roundUnoptInPending || !getSelectedRoundUnoptInMember();
+  }
+}
+
+function updateAvoidMemberOptions() {
+  const datalist = document.getElementById('avoid-member-options');
+  if (!datalist) return;
+  const options = memberRecords
+    .filter((member) => member.username)
+    .map((member) => {
+    const option = document.createElement('option');
+      option.value = memberPickerLabel(member);
+      return option;
+    });
+  datalist.replaceChildren(...options);
+  const addButton = document.getElementById('add-avoid-pairing');
+  if (addButton) addButton.disabled = !membersLoaded || options.length === 0;
+  updateRoundUnoptInOptions();
 }
 
 function createAvoidTargetField(index) {
@@ -4009,6 +4042,36 @@ document.getElementById('confirm-round-review-conflicts').addEventListener('clic
 });
 document.getElementById('round-review-changes').addEventListener('click', () => {
   void saveRoundDraftReview('changes');
+});
+document.getElementById('round-unoptin-member').addEventListener('input', () => {
+  document.getElementById('round-unoptin-status').hidden = true;
+  updateRoundUnoptInButton();
+});
+document.getElementById('round-unoptin-submit').addEventListener('click', async () => {
+  const target = getSelectedRoundUnoptInMember();
+  if (!target || roundUnoptInPending) return;
+  const status = document.getElementById('round-unoptin-status');
+  const input = document.getElementById('round-unoptin-member');
+  const targetName = target.nickname || target.username;
+  roundUnoptInPending = true;
+  updateRoundUnoptInOptions();
+  status.hidden = false;
+  status.textContent = `Removing ${targetName} from Opt-In time slots…`;
+  try {
+    const result = await window.hoedown.unoptInRoundMember(target.discordId);
+    if (!result.ok) throw new Error(result.error || 'Could not remove the member from Opt-In slots.');
+    const failures = result.failedCount > 0
+      ? ` ${result.failedCount} reaction(s) could not be checked or removed; see the bot logs for details.`
+      : '';
+    status.textContent =
+      `Removed ${result.removedCount} reaction(s) for ${targetName} across ${result.slotCount} Opt-In time-slot message(s).${failures}`;
+    input.value = '';
+  } catch (error) {
+    status.textContent = error.message || 'Could not remove the member from Opt-In slots.';
+  } finally {
+    roundUnoptInPending = false;
+    updateRoundUnoptInOptions();
+  }
 });
 document.getElementById('grab-round-reactions').addEventListener('click', async (event) => {
   if (roundActionState.running || localRoundActionPending) return;

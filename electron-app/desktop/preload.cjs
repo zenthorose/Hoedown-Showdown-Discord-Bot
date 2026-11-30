@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('hoedown', {
   getMembers: () => ipcRenderer.invoke('members:list'),
   getAvoids: () => ipcRenderer.invoke('avoids:list'),
   grabRoundReactions: () => ipcRenderer.invoke('rounds:grab-reactions'),
+  unoptInRoundMember: (targetDiscordId) =>
+    ipcRenderer.invoke('rounds:unoptin', targetDiscordId),
   getRoundActionStatus: () => ipcRenderer.invoke('rounds:get-status'),
   getCurrentRoundDraft: () => ipcRenderer.invoke('rounds:get-current-draft'),
   openCurrentRoundDraft: () => ipcRenderer.invoke('rounds:open-current-draft'),

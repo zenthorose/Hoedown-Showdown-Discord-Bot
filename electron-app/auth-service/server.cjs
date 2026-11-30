@@ -68,7 +68,10 @@ const {
   swapCurrentDraftPlayers,
   updateCurrentDraftViewerPresence
 } = require('../../database/teamDrafts');
-const { findLatestRoundOptInMessage } = require('../../utils/optInReactions');
+const {
+  findLatestRoundOptInMessage,
+  removeOptInReactions
+} = require('../../utils/optInReactions');
 const { TeamGenerationError, generateTeamDraftFromMessage } = require('../../utils/teamGeneration');
 const {
   approveLatestRound,
@@ -614,6 +617,7 @@ function createApp({
   syncRoundDraftPreview,
   grabRoundReactions,
   canGrabRoundReactions,
+  unoptInPlayer,
   createInvite: createInviteAction,
   deleteInvite: deleteInviteAction,
   invites,
@@ -4470,6 +4474,48 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.post('/api/rounds/unoptin', limited(10), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!MEMBER_ID_PATTERN.test(session.user.discordId || '')) {
+        return res.status(403).json({
+          error: 'Link your Discord account before removing a member from Opt-In slots.'
+        });
+      }
+      if (typeof canGrabRoundReactions !== 'function' ||
+          typeof unoptInPlayer !== 'function') {
+        return res.status(503).json({ error: 'Opt-In removal is not configured.' });
+      }
+      if (!await canGrabRoundReactions(session.user.discordId)) {
+        return res.status(403).json({
+          error: 'Your linked Discord account does not have an allowed bot role.'
+        });
+      }
+
+      const targetDiscordId = req.body?.targetDiscordId;
+      if (typeof targetDiscordId !== 'string' || !MEMBER_ID_PATTERN.test(targetDiscordId)) {
+        return res.status(400).json({ error: 'Select a valid member to remove from Opt-In slots.' });
+      }
+      if (!members) return res.status(503).json({ error: 'Member data is not configured.' });
+      const targetProfile = await members.findOne({ _id: targetDiscordId }) ||
+        await members.findOne({ discordId: targetDiscordId });
+      if (!targetProfile) return res.status(404).json({ error: 'The selected member was not found.' });
+
+      const result = await unoptInPlayer(targetDiscordId);
+      if (!result ||
+          !Number.isSafeInteger(result.removedCount) || result.removedCount < 0 ||
+          !Number.isSafeInteger(result.failedCount) || result.failedCount < 0 ||
+          !Number.isSafeInteger(result.slotCount) || result.slotCount < 0) {
+        throw new Error('Opt-In removal returned an invalid result.');
+      }
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json({ targetDiscordId, ...result });
+    } catch (error) {
+      return sendError(res, error, 'Rounds-tab Opt-In removal failed:');
+    }
+  });
+
   app.patch('/api/members/:discordId', limited(30), async (req, res) => {
     let discordNicknameUpdated = false;
     try {
@@ -5473,6 +5519,23 @@ async function createRuntime({
         targetRound: round
       });
     };
+    const unoptInPlayer = discordClient && discordGuildId
+      ? async (targetDiscordId) => {
+        if (!discordClient.isReady()) {
+          throw new Error('The Discord bot is not ready to remove Opt-In reactions.');
+        }
+        const guild = discordClient.guilds.cache.get(discordGuildId)
+          || await discordClient.guilds.fetch(discordGuildId);
+        const settings = await readBotSettings(botSettingsCollection);
+        const optInChannelId = settings.channels.OptInChannelID || config.OptInChannelID;
+        return removeOptInReactions(
+          discordClient,
+          guild,
+          { id: targetDiscordId },
+          optInChannelId
+        );
+      }
+      : null;
     const syncRoundDraftPreview = async (draft) => {
       if (!discordClient || !discordClient.isReady() || !roundCollections?.teamCheck) {
         throw new Error('The Discord bot is not ready to update the Team Check preview.');
@@ -5720,6 +5783,7 @@ async function createRuntime({
       closeTicket,
       grabRoundReactions,
       canGrabRoundReactions,
+      unoptInPlayer,
       createInvite: createInviteAction,
       deleteInvite: deleteInviteAction,
       invites: hoedownDatabase?.collection('Invites'),

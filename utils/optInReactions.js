@@ -49,12 +49,12 @@ async function findLatestRoundOptInMessage({ client, channelId, guildId, roundNu
   }
 }
 
-async function removeOptInReactions(client, guild, target) {
-  if (!config.OptInChannelID) {
+async function removeOptInReactions(client, guild, target, channelId = config.OptInChannelID) {
+  if (typeof channelId !== 'string' || !channelId) {
     throw new Error('OptInChannelID is not configured.');
   }
 
-  const optInChannel = await client.channels.fetch(config.OptInChannelID);
+  const optInChannel = await client.channels.fetch(channelId);
   if (!optInChannel || !optInChannel.isTextBased()) {
     throw new Error('The configured Opt-In channel is unavailable or is not a text channel.');
   }

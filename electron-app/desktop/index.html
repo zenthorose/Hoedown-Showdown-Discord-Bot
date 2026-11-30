@@ -218,6 +218,19 @@
               <p id="avoids-state" class="members-state" role="status" aria-live="polite">Avoid relationships are not loaded.</p>
             </section>
             <section id="rounds-view" class="rounds-view" aria-label="Round management" hidden>
+              <div class="round-unoptin-controls">
+                <div class="round-unoptin-field">
+                  <label for="round-unoptin-member">Member to remove from Opt-In slots</label>
+                  <input id="round-unoptin-member" type="text" list="round-unoptin-options"
+                    placeholder="Search Members…" autocomplete="off">
+                  <datalist id="round-unoptin-options"></datalist>
+                </div>
+                <button id="round-unoptin-submit" class="secondary" type="button" disabled>
+                  Remove from all time slots
+                </button>
+              </div>
+              <p id="round-unoptin-status" class="rounds-action-status" role="status"
+                aria-live="polite" hidden></p>
               <div class="round-action-controls">
                 <button id="grab-round-reactions" type="button">Grab reactions for next round</button>
                 <span id="rounds-generation-indicator" class="rounds-generation-indicator pending"

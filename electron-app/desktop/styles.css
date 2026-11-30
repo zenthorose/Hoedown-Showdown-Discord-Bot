@@ -271,6 +271,10 @@ footer { margin-top: 20px; font-size: 12px; }
 .page-card h2, .password-card h2 { margin: 0 0 10px; font-size: 21px; }
 .page-card p { margin: 0; line-height: 1.6; }
 .round-action-controls { display: flex; align-items: center; gap: 12px; }
+.round-unoptin-controls { display: grid; grid-template-columns: minmax(220px, 320px) auto; align-items: end; gap: 8px; margin-bottom: 12px; }
+.round-unoptin-field { display: grid; gap: 5px; color: var(--theme-muted); font-size: 12px; }
+.round-unoptin-field input { width: 100%; padding: 8px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-background); color: var(--theme-text); font: inherit; }
+.round-unoptin-status { margin: 0 0 12px; }
 .round-action-controls button:disabled {
   background: #4a514c;
   color: #b7beb8;
@@ -896,6 +900,7 @@ footer { margin-top: 20px; font-size: 12px; }
   .ticket-row-details { max-width: 44%; }
   .ticket-detail-view { max-height: calc(100vh - 210px); }
   .avoid-pairing-form { padding: 13px; }
+  .round-unoptin-controls { grid-template-columns: 1fr; }
   .settings-section { padding: 14px; }
   .settings-actions { align-items: stretch; flex-direction: column; }
   .settings-actions > div { justify-content: stretch; }
