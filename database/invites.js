@@ -95,7 +95,7 @@ async function updateInvite(collection, id, fields) {
 
 async function migrateLegacyInviteCollection(database) {
   const collections = await database.listCollections(
-    { name: { $in: [LEGACY_COLLECTION_NAME, COLLECTION_NAME] } },
+    { name: /^(?:AlertMeInvites|Invites)$/ },
     { nameOnly: true }
   ).toArray();
   const names = new Set(collections.map((collection) => collection.name));

@@ -172,6 +172,8 @@ class MemoryTicketDatabase {
     const matches = [...this.collections.keys()]
       .filter((name) => typeof requestedName === 'string'
         ? name === requestedName
+        : requestedName instanceof RegExp
+          ? requestedName.test(name)
         : requestedName && requestedName.$regex
           ? new RegExp(requestedName.$regex).test(name)
           : true)

@@ -91,9 +91,17 @@ test('claims only the pending invite matching the joined member attribution', as
 test('renames AlertMeInvites to Invites without replacing existing data', async () => {
   const collectionNames = new Set(['AlertMeInvites']);
   const database = {
-    listCollections: () => ({
-      toArray: async () => [...collectionNames].map((name) => ({ name }))
-    }),
+    listCollections(filter, options) {
+      assert.ok(filter.name instanceof RegExp);
+      assert.equal(filter.name.test('AlertMeInvites'), true);
+      assert.equal(filter.name.test('Invites'), true);
+      assert.deepEqual(options, { nameOnly: true });
+      return {
+        toArray: async () => [...collectionNames]
+          .filter((name) => filter.name.test(name))
+          .map((name) => ({ name }))
+      };
+    },
     collection(name) {
       return {
         async rename(newName) {
