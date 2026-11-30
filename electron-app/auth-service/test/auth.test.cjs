@@ -258,6 +258,7 @@ async function withServer(run, options = {}) {
   const adminPasskeyState = new MemoryCollection([{ _id: 'owner', bootstrapped: false }]);
   const appDownloadLinks = new MemoryCollection();
   const alertMeInvites = new MemoryCollection(options.alertMeInviteDocuments || []);
+  const memberJoinHistory = new MemoryCollection(options.memberJoinRecords || []);
   const botSettings = new MemoryCollection(options.botSettingsDocuments || []);
   const members = new MemoryCollection(options.memberRecords || [{
     _id: '123456789012345678',
@@ -303,6 +304,8 @@ async function withServer(run, options = {}) {
     createAlertMeInvite: options.createAlertMeInvite,
     deleteAlertMeInvite: options.deleteAlertMeInvite,
     alertMeInvites,
+    memberJoinHistory,
+    discordGuildId: options.discordGuildId,
     jwtSecret,
     adminApiKey: 'test-admin-key-that-is-at-least-thirty-two-characters',
     adminPublicOrigin: 'https://admin.example.test',
@@ -344,6 +347,7 @@ async function withServer(run, options = {}) {
       alertMeInvites,
       botSettings,
       members,
+      memberJoinHistory,
       avoids,
       roundDraftCollection: options.roundDraftCollection,
       ticketDatabase,
@@ -1819,6 +1823,7 @@ test('member directory requires a session, permits cross-member edits, and limit
       region: 'East',
       steamId: 'steam-test',
       streamLink: 'https://example.test/player',
+      joinedAt: null,
       invitedBy: null,
       invited: []
     }]);
@@ -1961,7 +1966,29 @@ test('member directory returns linked inviter and invitee relationships from mat
       nickname: 'Team Lead'
     });
     assert.deepEqual(result.members[1].invited, []);
-  }, { memberRecords, alertMeInviteDocuments });
+    assert.equal(result.members[1].joinedAt, '2026-10-01T12:00:00.000Z');
+  }, {
+    memberRecords,
+    alertMeInviteDocuments,
+    discordGuildId: '345678901234567890',
+    memberJoinRecords: [
+      {
+        guildId: '345678901234567890',
+        discordId: inviteeId,
+        joinedAt: new Date('2026-10-01T12:00:00.000Z')
+      },
+      {
+        guildId: '345678901234567890',
+        discordId: inviteeId,
+        joinedAt: new Date('2026-09-01T12:00:00.000Z')
+      },
+      {
+        guildId: '456789012345678901',
+        discordId: inviteeId,
+        joinedAt: new Date('2026-12-01T12:00:00.000Z')
+      }
+    ]
+  });
 });
 
 test('avoid directory requires a session and returns directional pairs with name fallbacks', async () => {

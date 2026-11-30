@@ -24,4 +24,5 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   assert.match(renderer, /createMemberInviteDetail\('Invited by'/);
   assert.match(renderer, /document\.createElement\('details'\)/);
   assert.match(renderer, /button\[data-member-link\]/);
+  assert.match(renderer, /'Joined Discord'/);
 });

@@ -5,7 +5,10 @@ const fs = require('fs');
 const express = require('express');
 const { updateBotStatus } = require('./events/swampmail');
 const { connectHoedownInfoDatabase } = require('./database/hoedownInfo');
-const { recordMemberJoin } = require('./database/memberJoinHistory');
+const {
+  backfillMemberJoinDates,
+  recordMemberJoin
+} = require('./database/memberJoinHistory');
 const { createInviteUsageTracker } = require('./utils/inviteUsageTracker');
 const { announceMatchedAlertMeInvite } = require('./utils/alertMeInviteJoin');
 const config = require('./config.json');
@@ -105,7 +108,7 @@ client.rest.on('rateLimited', (rateLimit) => {
 });
 
 let memberJoinDatabasePromise;
-async function saveMemberJoin(record) {
+async function getMemberJoinDatabase() {
   if (!memberJoinDatabasePromise) {
     memberJoinDatabasePromise = connectHoedownInfoDatabase()
       .catch((error) => {
@@ -113,7 +116,47 @@ async function saveMemberJoin(record) {
         throw error;
       });
   }
-  return recordMemberJoin(await memberJoinDatabasePromise, record);
+  return memberJoinDatabasePromise;
+}
+
+async function saveMemberJoin(record) {
+  return recordMemberJoin(await getMemberJoinDatabase(), record);
+}
+
+async function backfillCurrentGuildMemberJoinDates(guild) {
+  const database = await getMemberJoinDatabase();
+  const backfills = database.collection('MemberJoinDateBackfills');
+  const guildId = String(guild.id);
+  const completed = await backfills.findOne({ _id: guildId, status: 'completed' });
+  if (completed) {
+    console.info(
+      `[member-join-date-backfill] already completed guild=${guildId} ` +
+      `members=${completed.memberCount || 0}`
+    );
+    return;
+  }
+
+  const members = await guild.members.fetch();
+  const result = await backfillMemberJoinDates(database, guildId, [...members.values()]);
+  if (result.processedCount === 0) {
+    throw new Error('Discord returned no members with valid join dates; the backfill was not marked complete.');
+  }
+  await backfills.updateOne(
+    { _id: guildId },
+    {
+      $set: {
+        status: 'completed',
+        completedAt: new Date(),
+        memberCount: result.processedCount,
+        skippedCount: result.skippedCount
+      }
+    },
+    { upsert: true }
+  );
+  console.info(
+    `[member-join-date-backfill] completed guild=${guildId} ` +
+    `members=${result.processedCount} skipped=${result.skippedCount}`
+  );
 }
 
 const inviteUsageTracker = createInviteUsageTracker({
@@ -135,7 +178,7 @@ client.trackAlertMeInviteCreated = (invite) => inviteUsageTracker.handleInviteCr
 let inviteTrackingGuildId;
 
 async function processMatchedAlertMeInvite({ guild, record }) {
-  const database = await memberJoinDatabasePromise;
+  const database = await getMemberJoinDatabase();
   await announceMatchedAlertMeInvite({
     client,
     guild,
@@ -238,6 +281,9 @@ async function onClientReady() {
       throw new Error('The configured Alert Me! invite channel is not attached to a server.');
     }
     inviteTrackingGuildId = String(inviteChannel.guild.id);
+    void backfillCurrentGuildMemberJoinDates(inviteChannel.guild).catch((error) => {
+      console.error('[member-join-date-backfill] Failed to backfill existing Discord member join dates:', error);
+    });
     await inviteUsageTracker.initializeGuild(inviteChannel.guild);
   } catch (error) {
     console.error('Failed to locate the configured Alert Me! invite channel for tracking:', error);

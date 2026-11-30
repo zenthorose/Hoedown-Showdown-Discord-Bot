@@ -34,6 +34,9 @@ const {
   saveAlertMeInvite
 } = require('../../database/alertMeInvites');
 const {
+  ensureMemberJoinHistoryCollectionIndexes
+} = require('../../database/memberJoinHistory');
+const {
   addAvoidRelationships,
   parseAvoidsCsv,
   parsePreviousPairingsCsv,
@@ -608,6 +611,8 @@ function createApp({
   createAlertMeInvite: createAlertMeInviteAction,
   deleteAlertMeInvite: deleteAlertMeInviteAction,
   alertMeInvites,
+  memberJoinHistory,
+  discordGuildId = process.env.GUILD_ID,
   approveCurrentRound,
   onDatabaseRestoreChange = async () => {},
   removeAvoidRelationship = removeAvoidRelationshipFromDatabase
@@ -2960,6 +2965,17 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           }).toArray()
         ]);
       }
+      let memberJoinRecords = [];
+      if (memberJoinHistory && visibleMemberIds.length) {
+        await ensureMemberJoinHistoryCollectionIndexes(memberJoinHistory);
+        const joinFilter = { discordId: { $in: visibleMemberIds } };
+        if (typeof discordGuildId === 'string' && MEMBER_ID_PATTERN.test(discordGuildId)) {
+          joinFilter.guildId = discordGuildId;
+        }
+        memberJoinRecords = await memberJoinHistory.find(joinFilter, {
+          projection: { discordId: 1, joinedAt: 1 }
+        }).toArray();
+      }
       const visibleProfilesById = new Map(visibleProfiles.map((profile) => [
         String(profile.discordId || profile._id || ''),
         profile
@@ -3011,6 +3027,20 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           inviteMember(invite.joinedMemberDiscordId, invite.joinedMemberUsername)
         );
       }
+      const joinedAtByMember = new Map();
+      for (const record of memberJoinRecords) {
+        const joinedAt = record.joinedAt;
+        if (typeof record.discordId !== 'string' ||
+            !MEMBER_ID_PATTERN.test(record.discordId) ||
+            !(joinedAt instanceof Date) ||
+            !Number.isFinite(joinedAt.getTime())) {
+          continue;
+        }
+        const currentJoinedAt = joinedAtByMember.get(record.discordId);
+        if (!currentJoinedAt || joinedAt > currentJoinedAt) {
+          joinedAtByMember.set(record.discordId, joinedAt);
+        }
+      }
       const serializedMembers = visibleProfiles.map((profile) => {
         const member = serializeMember(profile);
         const invite = latestInviteByMember.get(member.discordId);
@@ -3018,6 +3048,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         const invited = invitedMembersByInviter.get(member.discordId);
         return {
           ...member,
+          joinedAt: joinedAtByMember.get(member.discordId)?.toISOString() || null,
           invitedBy: invitedById
             ? inviteMember(invitedById, invite.requestedByUsername)
             : null,
@@ -4857,6 +4888,9 @@ async function createRuntime({
       .map((entry) => [entry.databaseName, entry]));
     const exportDatabases = [...exportDatabaseMap.values()];
     const members = hoedownDatabase ? hoedownDatabase.collection('Members') : null;
+    const memberJoinHistory = hoedownDatabase
+      ? hoedownDatabase.collection('MemberJoinHistory')
+      : null;
     const avoids = hoedownDatabase ? hoedownDatabase.collection('Avoids') : null;
     const sendTicketReply = discordClient && ticketDatabase
       ? async ({ ticket, collectionName, appUsername, staffDiscordId, replyText }) => {
@@ -5602,6 +5636,8 @@ async function createRuntime({
       createAlertMeInvite: createAlertMeInviteAction,
       deleteAlertMeInvite: deleteAlertMeInviteAction,
       alertMeInvites: hoedownDatabase?.collection('AlertMeInvites'),
+      memberJoinHistory,
+      discordGuildId,
       approveCurrentRound,
       onDatabaseRestoreChange,
       jwtSecret: JWT_SECRET,

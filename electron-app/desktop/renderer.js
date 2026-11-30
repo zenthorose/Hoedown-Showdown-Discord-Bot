@@ -1705,6 +1705,17 @@ function memberDisplayName(member) {
   return member?.nickname || member?.username || member?.discordId || 'Unknown member';
 }
 
+function formatDiscordJoinDate(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  return date.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric'
+  });
+}
+
 function createMemberRelationshipLink(member, memberIds) {
   const name = memberDisplayName(member);
   if (!member?.discordId || !memberIds.has(member.discordId)) {
@@ -1856,6 +1867,15 @@ function mergeMemberList(profiles) {
   );
 }
 
+function preserveMemberDirectoryMetadata(member, previousMember) {
+  return {
+    ...member,
+    joinedAt: previousMember?.joinedAt || null,
+    invitedBy: previousMember?.invitedBy || null,
+    invited: Array.isArray(previousMember?.invited) ? previousMember.invited : []
+  };
+}
+
 function applyMemberChange(change) {
   if (!change || typeof change !== 'object') return;
   if (change.type === 'deleted' && typeof change.discordId === 'string') {
@@ -1882,17 +1902,18 @@ function applyMemberChange(change) {
   );
   const index = memberRecords.findIndex((member) => member.discordId === updatedMember.discordId);
   if (index === -1) {
-    memberRecords.push(updatedMember);
+    memberRecords.push(preserveMemberDirectoryMetadata(updatedMember, null));
     memberRecords.sort((a, b) =>
       (a.username || '').localeCompare(b.username || '', 'en', { sensitivity: 'base' })
     );
   } else {
+    const currentMember = memberRecords[index];
     mergeMemberDraft(
-      memberRecords[index],
+      currentMember,
       updatedMember,
       memberEdits.get(updatedMember.discordId)
     );
-    memberRecords[index] = updatedMember;
+    memberRecords[index] = preserveMemberDirectoryMetadata(updatedMember, currentMember);
   }
   updateAvoidMemberOptions();
   renderMembers();
@@ -1922,7 +1943,10 @@ async function saveMemberRow(member) {
     const memberIndex = memberRecords.findIndex((entry) => entry.discordId === member.discordId);
     if (memberIndex === -1) throw new Error('The saved member is no longer in the list. Refresh and try again.');
     if ((memberChangeVersions.get(member.discordId) || 0) === observedChangeVersion) {
-      memberRecords[memberIndex] = result.member;
+      memberRecords[memberIndex] = preserveMemberDirectoryMetadata(
+        result.member,
+        memberRecords[memberIndex]
+      );
     }
     memberEdits.delete(member.discordId);
     renderMembers();
@@ -2039,6 +2063,7 @@ function renderMembers() {
       );
     }
     details.append(
+      createMemberDetail('joinedAt', 'Joined Discord', formatDiscordJoinDate(member.joinedAt)),
       createMemberInviteDetail('Invited by', member.invitedBy, [], memberIds),
       createMemberInviteDetail(
         'Invited',
