@@ -8,12 +8,17 @@ function createInteraction({
   roleCanView = true,
   userIsAdmin = true,
   botCanManageRoles = true,
-  botIsAboveAlertRole = true
+  botIsAboveAlertRole = true,
+  roleId = config.ALERT_ME_ROLE_ID
 } = {}) {
   const inviteOptions = [];
   const replies = [];
   let channelFetchCount = 0;
-  const role = { id: config.ALERT_ME_ROLE_ID, managed: false };
+  const role = {
+    id: roleId,
+    managed: false,
+    name: roleId === config.FILL_IN_ROLE_ID ? 'Fill In' : 'Alert Me!'
+  };
   const channel = {
     id: config.ALERT_ME_INVITE_CHANNEL_ID,
     permissionsFor(subject) {
@@ -33,7 +38,13 @@ function createInteraction({
   };
   const interaction = {
     user: { id: '123456789012345678', tag: 'Admin#0001' },
-    options: { getUser: () => ({ id: '234567890123456789', tag: 'requester#0001', username: 'requester' }) },
+    options: {
+      getUser: () => ({ id: '234567890123456789', tag: 'requester#0001', username: 'requester' }),
+      getString: (name) => {
+        assert.equal(name, 'role');
+        return roleId;
+      }
+    },
     client: {
       isReady: () => true,
       user: { id: 'bot-user-id' },
@@ -78,7 +89,18 @@ function createInteraction({
   return { interaction, inviteOptions, replies, getChannelFetchCount: () => channelFetchCount };
 }
 
-test('/alert-me-invite creates a tracked invite and stores its audit event', async (t) => {
+test('/invite exposes the requester followed by two fixed role choices', () => {
+  const commandData = command.data.toJSON();
+
+  assert.equal(commandData.name, 'invite');
+  assert.deepEqual(commandData.options.map((option) => option.name), ['requested_by', 'role']);
+  assert.deepEqual(commandData.options[1].choices.map(({ name, value }) => ({ name, value })), [
+    { name: 'Alert Me!', value: config.ALERT_ME_ROLE_ID },
+    { name: 'Fill In', value: config.FILL_IN_ROLE_ID }
+  ]);
+});
+
+test('/invite creates a tracked invite and stores its audit event', async (t) => {
   const auditEvents = [];
   const inviteRecords = [];
   t.mock.method(adminDatabase, 'connectHoedownInfoDatabase', async () => ({
@@ -107,7 +129,7 @@ test('/alert-me-invite creates a tracked invite and stores its audit event', asy
   assert.deepEqual(inviteOptions[0].roles.map(role => role.id), [config.ALERT_ME_ROLE_ID]);
   assert.match(replies[0], /https:\/\/discord\.gg\/example/);
   assert.match(replies[0], /intended for 1 join/);
-  assert.match(replies[0], /receive <@&1183686835130601487>/);
+  assert.match(replies[0], new RegExp(`receive <@&${config.ALERT_ME_ROLE_ID}>`));
   assert.equal(auditEvents[0].action, 'create-alert-me-invite');
   assert.equal(auditEvents[0].details.source, 'discord-slash-command');
   assert.equal(auditEvents[0].details.inviteCode, 'exampleCode');
@@ -119,7 +141,7 @@ test('/alert-me-invite creates a tracked invite and stores its audit event', asy
   assert.equal(inviteRecords[0].maxUses, 3);
 });
 
-test('/alert-me-invite checks admin permission before fetching the target channel', async () => {
+test('/invite checks admin permission before fetching the target channel', async () => {
   const { interaction, inviteOptions, replies, getChannelFetchCount } =
     createInteraction({ userIsAdmin: false });
 
@@ -130,7 +152,7 @@ test('/alert-me-invite checks admin permission before fetching the target channe
   assert.match(replies[0], /do not have permission/);
 });
 
-test('/alert-me-invite does not require the Alert Me! role to view the channel', async (t) => {
+test('/invite does not require the assigned role to view the channel', async (t) => {
   t.mock.method(adminDatabase, 'connectHoedownInfoDatabase', async () => ({
     collection: () => ({
       createIndex: async () => {},
@@ -148,7 +170,7 @@ test('/alert-me-invite does not require the Alert Me! role to view the channel',
   assert.match(replies[0], /https:\/\/discord\.gg\/example/);
 });
 
-test('/alert-me-invite requires Manage Roles and role hierarchy access', async () => {
+test('/invite requires Manage Roles and role hierarchy access for the selected role', async () => {
   const missingPermission = createInteraction({ botCanManageRoles: false });
   await command.execute(missingPermission.interaction);
   assert.equal(missingPermission.inviteOptions.length, 0);
@@ -157,5 +179,27 @@ test('/alert-me-invite requires Manage Roles and role hierarchy access', async (
   const roleTooHigh = createInteraction({ botIsAboveAlertRole: false });
   await command.execute(roleTooHigh.interaction);
   assert.equal(roleTooHigh.inviteOptions.length, 0);
-  assert.match(roleTooHigh.replies[0], /below my highest role/);
+  assert.match(roleTooHigh.replies[0], /selected invite role must be unmanaged and below my highest role/);
+});
+
+test('/invite creates and records an invite with the selected Fill In role', async (t) => {
+  const inviteRecords = [];
+  const auditEvents = [];
+  t.mock.method(adminDatabase, 'connectHoedownInfoDatabase', async () => ({
+    collection: () => ({
+      createIndex: async () => {},
+      insertOne: async (record) => inviteRecords.push(record)
+    })
+  }));
+  t.mock.method(adminDatabase, 'connectAdminDatabase', async () => ({
+    collection: () => ({ insertOne: async (event) => auditEvents.push(event) })
+  }));
+  const { interaction, inviteOptions, replies } = createInteraction({ roleId: config.FILL_IN_ROLE_ID });
+
+  await command.execute(interaction);
+
+  assert.deepEqual(inviteOptions[0].roles.map((role) => role.id), [config.FILL_IN_ROLE_ID]);
+  assert.equal(inviteRecords[0].roleId, config.FILL_IN_ROLE_ID);
+  assert.equal(auditEvents[0].details.roleId, config.FILL_IN_ROLE_ID);
+  assert.match(replies[0], new RegExp(`receive <@&${config.FILL_IN_ROLE_ID}>`));
 });

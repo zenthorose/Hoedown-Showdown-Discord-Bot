@@ -1,5 +1,6 @@
 const { PermissionsBitField } = require('discord.js');
 const config = require('../config.json');
+const INVITE_ROLE_IDS = new Set([config.ALERT_ME_ROLE_ID, config.FILL_IN_ROLE_ID]);
 
 class AlertMeInviteError extends Error {
   constructor(message, statusCode = 503) {
@@ -15,7 +16,8 @@ async function createAlertMeInvite({
   actorDiscordId,
   actorLabel,
   requestedByDiscordId,
-  requestedByLabel
+  requestedByLabel,
+  roleId = config.ALERT_ME_ROLE_ID
 }) {
   if (!discordClient?.isReady()) {
     throw new AlertMeInviteError('The Discord bot is not ready to create an invite.');
@@ -43,6 +45,9 @@ async function createAlertMeInvite({
   if (requestedBy.user?.bot) {
     throw new AlertMeInviteError('The selected requesting member must be a person, not a bot.', 400);
   }
+  if (!INVITE_ROLE_IDS.has(roleId)) {
+    throw new AlertMeInviteError('Select either the Alert Me! or Fill In role.', 400);
+  }
   const allowedRoles = Array.isArray(config.allowedRoles) ? config.allowedRoles : [];
   if (!member.roles.cache.some((role) => allowedRoles.includes(role.id))) {
     throw new AlertMeInviteError('You do not have permission to create this invite.', 403);
@@ -50,20 +55,20 @@ async function createAlertMeInvite({
 
   const [channel, role] = await Promise.all([
     guild.channels.fetch(config.ALERT_ME_INVITE_CHANNEL_ID),
-    guild.roles.fetch(config.ALERT_ME_ROLE_ID)
+    guild.roles.fetch(roleId)
   ]);
   if (!channel) throw new AlertMeInviteError('The configured Alert Me! invite channel was not found.');
-  if (!role) throw new AlertMeInviteError('The configured Alert Me! role was not found.');
+  if (!role) throw new AlertMeInviteError('The selected invite role was not found.');
   if (typeof channel.createInvite !== 'function') {
     throw new AlertMeInviteError('The configured Alert Me! channel cannot create invites.');
   }
 
   const botMember = await guild.members.fetchMe();
   if (!botMember.permissions.has(PermissionsBitField.Flags.ManageRoles)) {
-    throw new AlertMeInviteError('I need the Manage Roles permission to assign Alert Me! through the invite.');
+    throw new AlertMeInviteError('I need the Manage Roles permission to assign the selected role through the invite.');
   }
   if (role.managed || botMember.roles.highest.comparePositionTo(role) <= 0) {
-    throw new AlertMeInviteError('The Alert Me! role must be unmanaged and below my highest role.');
+    throw new AlertMeInviteError('The selected invite role must be unmanaged and below my highest role.');
   }
 
   const botPermissions = channel.permissionsFor(botMember);
@@ -84,18 +89,18 @@ async function createAlertMeInvite({
     : requestedBy.displayName || requestedBy.user?.username || requestedByDiscordId;
   console.info(
     `[alert-me-invite] create attempt guild=${guild.id} channel=${channel.id} ` +
-    `actor=${actorDiscordId} requestedBy=${requestedByDiscordId}`
+    `actor=${actorDiscordId} requestedBy=${requestedByDiscordId} role=${role.id}`
   );
   const invite = await channel.createInvite({
     maxAge: 24 * 60 * 60,
     maxUses: 3,
     unique: true,
     roles: [role],
-    reason: `Created by ${actor} (${actorDiscordId}) for a request from ${requestedByName} (${requestedByDiscordId})`
+    reason: `Created by ${actor} (${actorDiscordId}) for a request from ${requestedByName} (${requestedByDiscordId}) with role ${role.name || role.id}`
   });
   console.info(
     `[alert-me-invite] created guild=${guild.id} channel=${channel.id} ` +
-    `actor=${actorDiscordId} requestedBy=${requestedByDiscordId}`
+    `actor=${actorDiscordId} requestedBy=${requestedByDiscordId} role=${role.id}`
   );
   if (typeof discordClient.trackAlertMeInviteCreated === 'function') {
     discordClient.trackAlertMeInviteCreated({

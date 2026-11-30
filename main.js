@@ -69,16 +69,31 @@ function isInviteDeleteRequest(method, route) {
   return String(method).toUpperCase() === 'DELETE' && String(route).includes('/invites');
 }
 
-client.rest.on('response', (request, response) => {
+client.rest.on('response', async (request, response) => {
   if (!isInviteDeleteRequest(request.method, request.route)) return;
   const retryAfter = response.headers.get('retry-after');
   const rateLimitScope = response.headers.get('x-ratelimit-scope');
   const globalRateLimit = response.headers.get('x-ratelimit-global');
+  const rateLimitBucket = response.headers.get('x-ratelimit-bucket');
   console.info(
     `[alert-me-invite] REST delete response status=${response.status} retries=${request.retries} ` +
     `retryAfter=${retryAfter || 'none'}s scope=${rateLimitScope || 'unknown'} ` +
-    `global=${globalRateLimit || 'false'}`
+    `global=${globalRateLimit || 'false'} bucket=${rateLimitBucket || 'unknown'}`
   );
+  if (response.status !== 429) return;
+
+  try {
+    const body = await response.json();
+    console.warn(
+      `[alert-me-invite] REST delete rate-limit body message=` +
+      `${typeof body.message === 'string' ? body.message.slice(0, 200) : 'unknown'} ` +
+      `retryAfter=${typeof body.retry_after === 'number' ? body.retry_after : 'unknown'}s ` +
+      `scope=${typeof body.scope === 'string' ? body.scope : 'unknown'} ` +
+      `global=${typeof body.global === 'boolean' ? body.global : 'unknown'}`
+    );
+  } catch (error) {
+    console.error('[alert-me-invite] Failed to read REST delete rate-limit response body:', error);
+  }
 });
 
 client.rest.on('rateLimited', (rateLimit) => {

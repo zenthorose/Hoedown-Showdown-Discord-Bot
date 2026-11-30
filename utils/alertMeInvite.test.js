@@ -8,10 +8,16 @@ function createDiscordFixture({
   allowed = true,
   canManageRoles = true,
   canDeleteInvites = true,
-  aboveAlertRole = true
+  aboveAlertRole = true,
+  roleId = config.ALERT_ME_ROLE_ID
 } = {}) {
   const inviteOptions = [];
   const alertRole = { id: config.ALERT_ME_ROLE_ID, managed: false };
+  const fillInRole = { id: config.FILL_IN_ROLE_ID, managed: false };
+  const selectedRole = new Map([
+    [alertRole.id, alertRole],
+    [fillInRole.id, fillInRole]
+  ]).get(roleId);
   const actorDiscordId = '123456789012345678';
   const requestedByDiscordId = '234567890123456789';
   const actor = {
@@ -41,7 +47,7 @@ function createDiscordFixture({
   const channel = {
     id: config.ALERT_ME_INVITE_CHANNEL_ID,
     permissionsFor(subject) {
-      if (subject === alertRole) return { has: () => false };
+      if (subject === alertRole || subject === fillInRole) return { has: () => false };
       return {
         has: (permission) => permission === PermissionsBitField.Flags.CreateInstantInvite ||
           (permission === PermissionsBitField.Flags.ManageChannels && canDeleteInvites)
@@ -59,14 +65,14 @@ function createDiscordFixture({
       fetchMe: async () => botMember
     },
     channels: { fetch: async () => channel },
-    roles: { fetch: async () => alertRole }
+    roles: { fetch: async () => selectedRole || null }
   };
   const discordClient = { isReady: () => true };
 
   return { guild, discordClient, inviteOptions, actorDiscordId, requestedByDiscordId };
 }
 
-test('Alert Me invite records the selected requester and creates a three-use attribution buffer', async () => {
+test('invite records the selected requester and creates a three-use attribution buffer', async () => {
   const fixture = createDiscordFixture();
 
   const result = await createAlertMeInvite({
@@ -92,7 +98,7 @@ test('Alert Me invite records the selected requester and creates a three-use att
   assert.deepEqual(fixture.inviteOptions[0].roles, [{ id: config.ALERT_ME_ROLE_ID, managed: false }]);
 });
 
-test('Alert Me invite denies users without an allowed staff role', async () => {
+test('invite denies users without an allowed staff role', async () => {
   const fixture = createDiscordFixture({ allowed: false });
 
   await assert.rejects(
@@ -107,7 +113,7 @@ test('Alert Me invite denies users without an allowed staff role', async () => {
   assert.equal(fixture.inviteOptions.length, 0);
 });
 
-test('Alert Me invite rejects role assignment without Manage Roles and hierarchy access', async () => {
+test('invite rejects role assignment without Manage Roles and hierarchy access', async () => {
   for (const options of [{ canManageRoles: false }, { aboveAlertRole: false }]) {
     const fixture = createDiscordFixture(options);
     await assert.rejects(createAlertMeInvite({
@@ -120,7 +126,7 @@ test('Alert Me invite rejects role assignment without Manage Roles and hierarchy
   }
 });
 
-test('Alert Me invite requires permission to delete the invite after its join is announced', async () => {
+test('invite requires permission to delete the invite after its join is announced', async () => {
   const fixture = createDiscordFixture({ canDeleteInvites: false });
 
   await assert.rejects(createAlertMeInvite({
@@ -129,5 +135,32 @@ test('Alert Me invite requires permission to delete the invite after its join is
     actorLabel: 'Staff User',
     requestedByDiscordId: fixture.requestedByDiscordId
   }), /Manage Channels permission/);
+  assert.equal(fixture.inviteOptions.length, 0);
+});
+
+test('invite can grant the configured Fill In role', async () => {
+  const fixture = createDiscordFixture({ roleId: config.FILL_IN_ROLE_ID });
+  const result = await createAlertMeInvite({
+    ...fixture,
+    actorDiscordId: fixture.actorDiscordId,
+    actorLabel: 'Staff User',
+    requestedByDiscordId: fixture.requestedByDiscordId,
+    roleId: config.FILL_IN_ROLE_ID
+  });
+
+  assert.equal(result.roleId, config.FILL_IN_ROLE_ID);
+  assert.deepEqual(fixture.inviteOptions[0].roles, [{ id: config.FILL_IN_ROLE_ID, managed: false }]);
+});
+
+test('invite rejects roles outside the configured choices', async () => {
+  const fixture = createDiscordFixture();
+
+  await assert.rejects(createAlertMeInvite({
+    ...fixture,
+    actorDiscordId: fixture.actorDiscordId,
+    actorLabel: 'Staff User',
+    requestedByDiscordId: fixture.requestedByDiscordId,
+    roleId: '123456789012345678'
+  }), { statusCode: 400, message: 'Select either the Alert Me! or Fill In role.' });
   assert.equal(fixture.inviteOptions.length, 0);
 });
