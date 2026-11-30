@@ -80,6 +80,10 @@ const ADMIN_STEP_UP_CONFIRMATION_TTL_SECONDS = 2 * 60;
 const ADMIN_HANDOFF_TTL_SECONDS = 60;
 const RESET_TTL_SECONDS = 15 * 60;
 const MAX_REPLACEMENT_CSV_BYTES = 10 * 1024 * 1024;
+const ALERT_ME_INVITE_ROLE_IDS = new Map([
+  ['alert-me', config.ALERT_ME_ROLE_ID],
+  ['fill-in', config.FILL_IN_ROLE_ID]
+]);
 const BACKUP_HISTORY_COLLECTION = 'BackupHistory';
 const DEFAULT_BACKUP_DATABASE_NAME = 'Backups';
 const REPLACEMENT_CSV_COLLECTIONS = new Set([
@@ -2824,6 +2828,11 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       if (!MEMBER_ID_PATTERN.test(requestedByDiscordId)) {
         return res.status(400).json({ error: 'Select the member who requested or vouched for this invite.' });
       }
+      const roleChoice = typeof req.body?.roleChoice === 'string' ? req.body.roleChoice : 'alert-me';
+      const roleId = ALERT_ME_INVITE_ROLE_IDS.get(roleChoice);
+      if (!roleId) {
+        return res.status(400).json({ error: 'Select either the Alert Me! or Fill In role.' });
+      }
       if (typeof createAlertMeInviteAction !== 'function') {
         return res.status(503).json({ error: 'Alert Me! invites are not configured.' });
       }
@@ -2834,7 +2843,8 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const invite = await createAlertMeInviteAction({
         discordId: session.user.discordId,
         username: session.user.username,
-        requestedByDiscordId
+        requestedByDiscordId,
+        roleId
       });
       if (!invite || typeof invite.inviteUrl !== 'string' ||
           !/^https:\/\/discord\.gg\/[A-Za-z0-9-]+$/.test(invite.inviteUrl) ||
@@ -5400,7 +5410,7 @@ async function createRuntime({
     }
     const dummyPasswordHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12);
     const createAlertMeInviteAction = discordClient && discordGuildId
-      ? async ({ discordId, username, requestedByDiscordId }) => {
+      ? async ({ discordId, username, requestedByDiscordId, roleId = config.ALERT_ME_ROLE_ID }) => {
         if (!discordClient.isReady()) {
           const error = new Error('The Discord bot is not ready to create an invite.');
           error.statusCode = 503;
@@ -5413,7 +5423,8 @@ async function createRuntime({
           guild,
           actorDiscordId: discordId,
           actorLabel: username,
-          requestedByDiscordId
+          requestedByDiscordId,
+          roleId
         });
       }
       : null;

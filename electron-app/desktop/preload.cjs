@@ -16,8 +16,8 @@ contextBridge.exposeInMainWorld('hoedown', {
   resetThemeColors: () => ipcRenderer.invoke('settings:reset-theme-colors'),
   openExternalUrl: (url) => ipcRenderer.invoke('app:open-external-url', url),
   copyAlertMeInviteLink: (url) => ipcRenderer.invoke('alert-me-invite:copy', url),
-  createAlertMeInvite: (requestedByDiscordId) =>
-    ipcRenderer.invoke('members:create-alert-me-invite', requestedByDiscordId),
+  createAlertMeInvite: (requestedByDiscordId, roleChoice) =>
+    ipcRenderer.invoke('members:create-alert-me-invite', requestedByDiscordId, roleChoice),
   getMembers: () => ipcRenderer.invoke('members:list'),
   getAvoids: () => ipcRenderer.invoke('avoids:list'),
   grabRoundReactions: () => ipcRenderer.invoke('rounds:grab-reactions'),

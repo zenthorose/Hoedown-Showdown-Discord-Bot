@@ -19,6 +19,7 @@ const {
   createOneTimeDownloadLink
 } = require('../one-time-downloads.cjs');
 const { DEFAULT_BOT_SETTINGS } = require('../../../database/botSettings');
+const config = require('../../../config.json');
 
 class MemoryCollection {
   constructor(items = [], indexes = [{ name: '_id_', key: { _id: 1 } }]) {
@@ -1650,7 +1651,8 @@ test('Team App invite saves requester attribution and writes a source-tagged aud
     assert.deepEqual(inviteCalls, [{
       discordId: '123456789012345678',
       username: 'cowboy',
-      requestedByDiscordId: '234567890123456789'
+      requestedByDiscordId: '234567890123456789',
+      roleId: config.ALERT_ME_ROLE_ID
     }]);
     assert.equal(alertMeInvites.items[0].inviteCode, 'exampleCode');
     assert.equal(alertMeInvites.items[0].requestedByDiscordId, '234567890123456789');
@@ -1681,7 +1683,74 @@ test('Team App invite saves requester attribution and writes a source-tagged aud
         requestedByDiscordId: actor.requestedByDiscordId,
         requestedByName: 'Requesting Member',
         channelId: '1052393264227037186',
-        roleId: '1183686835130601487'
+        roleId: actor.roleId
+      };
+    }
+  });
+});
+
+test('Team App invite supports selecting the Fill In role and rejects other role choices', async () => {
+  const inviteCalls = [];
+  await withServer(async ({ baseUrl, password, alertMeInvites, audit }) => {
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab')
+      })
+    });
+    const { token } = await login.json();
+    const headers = {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json'
+    };
+    const invalidRoleResponse = await fetch(`${baseUrl}/api/alert-me-invite`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        requestedByDiscordId: '234567890123456789',
+        roleChoice: 'unconfigured-role'
+      })
+    });
+
+    assert.equal(invalidRoleResponse.status, 400);
+    assert.deepEqual(inviteCalls, []);
+
+    const response = await fetch(`${baseUrl}/api/alert-me-invite`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        requestedByDiscordId: '234567890123456789',
+        roleChoice: 'fill-in'
+      })
+    });
+    const result = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(result.roleId, config.FILL_IN_ROLE_ID);
+    assert.equal(alertMeInvites.items[0].roleId, config.FILL_IN_ROLE_ID);
+    assert.equal(audit.items.find((event) => event.action === 'create-alert-me-invite')
+      .details.roleId, config.FILL_IN_ROLE_ID);
+    assert.deepEqual(inviteCalls, [{
+      discordId: '123456789012345678',
+      username: 'cowboy',
+      requestedByDiscordId: '234567890123456789',
+      roleId: config.FILL_IN_ROLE_ID
+    }]);
+  }, {
+    discordId: '123456789012345678',
+    createAlertMeInvite: async (actor) => {
+      inviteCalls.push(actor);
+      return {
+        inviteUrl: 'https://discord.gg/example',
+        inviteCode: 'exampleCode',
+        guildId: '345678901234567890',
+        requestedByDiscordId: actor.requestedByDiscordId,
+        requestedByName: 'Requesting Member',
+        channelId: '1052393264227037186',
+        roleId: actor.roleId
       };
     }
   });

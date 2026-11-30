@@ -784,12 +784,15 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
-  ipcMain.handle('members:create-alert-me-invite', async (event, requestedByDiscordId) => {
+  ipcMain.handle('members:create-alert-me-invite', async (event, requestedByDiscordId, roleChoice = 'alert-me') => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
       throw new Error('Untrusted Alert Me! invite request.');
     }
     if (typeof requestedByDiscordId !== 'string' || !/^\d{17,20}$/.test(requestedByDiscordId)) {
       return { ok: false, error: 'Select the member who requested or vouched for this invite.' };
+    }
+    if (!['alert-me', 'fill-in'].includes(roleChoice)) {
+      return { ok: false, error: 'Select either the Alert Me! or Fill In role.' };
     }
     try {
       if (!sessionToken) sessionToken = await readToken();
@@ -797,17 +800,17 @@ app.whenReady().then(async () => {
       const { response, data } = await requestApi('/api/alert-me-invite', {
         method: 'POST',
         token: sessionToken,
-        body: { requestedByDiscordId }
+        body: { requestedByDiscordId, roleChoice }
       });
       if (response.status === 401) {
         await clearToken();
         sendStatus({ signedIn: false, error: data.error || 'Your session expired. Sign in again.' });
         return { ok: false, error: data.error || 'Your session expired. Sign in again.' };
       }
-      if (!response.ok) return { ok: false, error: data.error || 'Could not create an Alert Me! invite.' };
+      if (!response.ok) return { ok: false, error: data.error || 'Could not create the invite.' };
       if (typeof data.inviteUrl !== 'string' ||
           !/^https:\/\/discord\.gg\/[A-Za-z0-9-]+$/.test(data.inviteUrl)) {
-        throw new Error('The service returned an invalid Alert Me! invite link.');
+        throw new Error('The service returned an invalid invite link.');
       }
       return {
         ok: true,

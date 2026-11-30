@@ -16,4 +16,8 @@ test('every renderer DOM ID reference exists in the desktop page', async () => {
   const missingIds = [...rendererIds].filter((id) => !pageIds.has(id));
 
   assert.deepEqual(missingIds, []);
+  assert.ok(html.indexOf('id="member-search"') < html.indexOf('id="alert-me-invite-button"'));
+  assert.ok(html.indexOf('id="alert-me-invite-button"') < html.indexOf('id="refresh-members"'));
+  assert.match(html, /<input id="alert-me-role"[^>]+list="alert-me-role-options"/);
+  assert.match(html, /<datalist id="alert-me-role-options">[\s\S]*<option value="Alert Me!">[\s\S]*<option value="Fill In">/);
 });

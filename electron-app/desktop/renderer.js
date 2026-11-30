@@ -2986,6 +2986,8 @@ document.getElementById('alert-me-invite-button').addEventListener('click', () =
   const field = document.getElementById('alert-me-invite-field');
   const requesterField = document.getElementById('alert-me-requester-field');
   const requesterSelect = document.getElementById('alert-me-requester');
+  const roleField = document.getElementById('alert-me-role-field');
+  const roleInput = document.getElementById('alert-me-role');
   const copyButton = document.getElementById('copy-alert-me-invite');
   const createButton = document.getElementById('create-alert-me-invite');
   const linkInput = document.getElementById('alert-me-invite-link');
@@ -3004,15 +3006,18 @@ document.getElementById('alert-me-invite-button').addEventListener('click', () =
     requesterSelect.add(option);
   }
   requesterSelect.disabled = requesterMembers.length === 0;
+  roleInput.value = '';
+  roleInput.disabled = false;
   requesterField.hidden = false;
+  roleField.hidden = false;
   field.hidden = true;
   copyButton.hidden = true;
   createButton.hidden = false;
   createButton.disabled = requesterMembers.length === 0;
   document.getElementById('close-alert-me-invite').textContent = 'Cancel';
-  document.getElementById('alert-me-invite-title').textContent = 'Create Alert Me! invite';
+  document.getElementById('alert-me-invite-title').textContent = 'Create invite';
   message.textContent = requesterMembers.length
-    ? 'Select the existing member who requested or vouched for this newcomer.'
+    ? 'Select the requesting member and the role this invite should grant.'
     : 'No member records are available. Refresh the Members list and try again.';
   linkInput.value = '';
   if (!dialog.open) dialog.showModal();
@@ -3025,14 +3030,25 @@ document.getElementById('create-alert-me-invite').addEventListener('click', asyn
   const message = document.getElementById('alert-me-invite-message');
   const requesterField = document.getElementById('alert-me-requester-field');
   const requesterSelect = document.getElementById('alert-me-requester');
+  const roleField = document.getElementById('alert-me-role-field');
+  const roleInput = document.getElementById('alert-me-role');
   const field = document.getElementById('alert-me-invite-field');
   const copyButton = document.getElementById('copy-alert-me-invite');
   const closeButton = document.getElementById('close-alert-me-invite');
   const linkInput = document.getElementById('alert-me-invite-link');
   const selectedMemberId = requesterSelect.value;
+  const selectedRoleName = roleInput.value.trim();
+  const selectedRoleChoice = selectedRoleName === 'Alert Me!'
+    ? 'alert-me'
+    : selectedRoleName === 'Fill In' ? 'fill-in' : '';
   if (!selectedMemberId) {
     message.textContent = 'Select the member who requested or vouched for this invite.';
     requesterSelect.focus();
+    return;
+  }
+  if (!['alert-me', 'fill-in'].includes(selectedRoleChoice)) {
+    message.textContent = 'Choose Alert Me! or Fill In from the role suggestions.';
+    roleInput.focus();
     return;
   }
   const selectedMember = memberRecords.find((member) => member.discordId === selectedMemberId);
@@ -3040,32 +3056,35 @@ document.getElementById('create-alert-me-invite').addEventListener('click', asyn
   button.disabled = true;
   button.setAttribute('aria-busy', 'true');
   requesterSelect.disabled = true;
+  roleInput.disabled = true;
   createButton.disabled = true;
   closeButton.disabled = true;
-  document.getElementById('alert-me-invite-title').textContent = 'Creating Alert Me! invite';
+  document.getElementById('alert-me-invite-title').textContent = 'Creating invite';
   message.textContent = 'Please wait while the invite is created and tracking is saved…';
 
   try {
-    const result = await window.hoedown.createAlertMeInvite(selectedMemberId);
-    if (!result.ok) throw new Error(result.error || 'Could not create the Alert Me! invite.');
+    const result = await window.hoedown.createAlertMeInvite(selectedMemberId, selectedRoleChoice);
+    if (!result.ok) throw new Error(result.error || 'Could not create the invite.');
     linkInput.value = result.inviteUrl;
     requesterField.hidden = true;
+    roleField.hidden = true;
     field.hidden = false;
     copyButton.hidden = false;
     createButton.hidden = true;
     closeButton.textContent = 'Close';
-    document.getElementById('alert-me-invite-title').textContent = 'Alert Me! invite ready';
+    document.getElementById('alert-me-invite-title').textContent = 'Invite ready';
     message.textContent = result.auditLogged
-      ? `Invite for a request from ${selectedMemberName} is ready. It is intended for 1 join, and the bot removes it after the first matched join. Anyone who redeems it receives Alert Me!, including existing server members.`
-      : `Invite for a request from ${selectedMemberName} is ready. Tracking is saved, but its admin audit record could not be saved. It is intended for 1 join, and the bot removes it after the first matched join.`;
+      ? `Invite for a request from ${selectedMemberName} is ready. It grants ${selectedRoleName}, is intended for 1 join, and the bot removes it after the first matched join.`
+      : `Invite for a request from ${selectedMemberName} is ready and grants ${selectedRoleName}. Tracking is saved, but its admin audit record could not be saved.`;
   } catch (error) {
     document.getElementById('alert-me-invite-title').textContent = 'Could not create invite';
-    message.textContent = error.message || 'Could not create the Alert Me! invite.';
+    message.textContent = error.message || 'Could not create the invite.';
   } finally {
     button.disabled = false;
     button.removeAttribute('aria-busy');
     createButton.disabled = requesterSelect.options.length <= 1;
     requesterSelect.disabled = false;
+    roleInput.disabled = false;
     closeButton.disabled = false;
   }
 });
