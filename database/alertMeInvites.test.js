@@ -56,7 +56,8 @@ test('stores invite requester, creator and code without a TTL index', async () =
   assert.equal(collection.inserted[0].status, 'pending');
   assert.deepEqual(collection.indexes, [
     [{ guildId: 1, inviteCode: 1 }, { unique: true }],
-    [{ requestedByDiscordId: 1, createdAt: -1 }]
+    [{ requestedByDiscordId: 1, createdAt: -1 }],
+    [{ joinedMemberDiscordId: 1 }]
   ]);
 });
 

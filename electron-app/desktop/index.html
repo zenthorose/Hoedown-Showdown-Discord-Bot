@@ -150,19 +150,17 @@
               <p id="alert-me-invite-message" role="status" aria-live="polite"></p>
               <label id="alert-me-requester-field" class="invite-link-field" for="alert-me-requester">
                 Existing member who requested or vouched for this invite
-                <select id="alert-me-requester" required>
-                  <option value="">Select a member</option>
-                </select>
+                <input id="alert-me-requester" type="text" list="alert-me-requester-options"
+                  placeholder="Search Members…" autocomplete="off" required>
               </label>
+              <datalist id="alert-me-requester-options"></datalist>
               <label id="alert-me-role-field" class="invite-link-field" for="alert-me-role">
                 Role to grant
-                <input id="alert-me-role" type="text" list="alert-me-role-options"
-                  placeholder="Search roles…" autocomplete="off" required>
+                <select id="alert-me-role" required>
+                  <option value="alert-me" selected>Alert Me!</option>
+                  <option value="fill-in">Fill In</option>
+                </select>
               </label>
-              <datalist id="alert-me-role-options">
-                <option value="Alert Me!"></option>
-                <option value="Fill In"></option>
-              </datalist>
               <label id="alert-me-invite-field" class="invite-link-field" for="alert-me-invite-link">
                 Temporary invite link
                 <input id="alert-me-invite-link" type="text" readonly>

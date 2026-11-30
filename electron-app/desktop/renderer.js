@@ -1701,6 +1701,62 @@ function createMemberDetail(fieldName, label, value) {
   return detail;
 }
 
+function memberDisplayName(member) {
+  return member?.nickname || member?.username || member?.discordId || 'Unknown member';
+}
+
+function createMemberRelationshipLink(member, memberIds) {
+  const name = memberDisplayName(member);
+  if (!member?.discordId || !memberIds.has(member.discordId)) {
+    return document.createTextNode(name);
+  }
+  const link = document.createElement('button');
+  link.type = 'button';
+  link.className = 'member-relationship-link';
+  link.dataset.memberLink = member.discordId;
+  link.textContent = name;
+  link.setAttribute('aria-label', `Jump to ${name}'s member entry`);
+  return link;
+}
+
+function createMemberInviteDetail(label, invitedBy, invitedMembers, memberIds) {
+  const detail = document.createElement('div');
+  detail.className = 'member-detail';
+  const term = document.createElement('span');
+  term.className = 'member-detail-label';
+  term.textContent = label;
+  const description = document.createElement('div');
+  description.className = 'member-detail-value';
+
+  if (label === 'Invited by') {
+    if (invitedBy) description.append(createMemberRelationshipLink(invitedBy, memberIds));
+    else description.textContent = '—';
+  } else if (invitedMembers.length === 0) {
+    description.textContent = 'None recorded';
+  } else {
+    const sortedInvitedMembers = invitedMembers.slice().sort((left, right) =>
+      memberDisplayName(left).localeCompare(memberDisplayName(right), 'en', {
+        sensitivity: 'base',
+        numeric: true
+      }));
+    const listDetails = document.createElement('details');
+    listDetails.className = 'member-invited-list';
+    const summary = document.createElement('summary');
+    summary.textContent = `${sortedInvitedMembers.length} member${sortedInvitedMembers.length === 1 ? '' : 's'}`;
+    const list = document.createElement('ul');
+    for (const invitedMember of sortedInvitedMembers) {
+      const item = document.createElement('li');
+      item.append(createMemberRelationshipLink(invitedMember, memberIds));
+      list.append(item);
+    }
+    listDetails.append(summary, list);
+    description.append(listDetails);
+  }
+
+  detail.append(term, description);
+  return detail;
+}
+
 function createMemberAction(label, className, action) {
   const button = document.createElement('button');
   button.type = 'button';
@@ -1927,6 +1983,7 @@ function renderMembers() {
       compareText(left.discordId || '', right.discordId || '');
     return sortOrder === 'name-desc' ? -result : result;
   });
+  const memberIds = new Set(sortedMembers.map((member) => member.discordId));
 
   for (const member of sortedMembers) {
     const edit = memberEdits.get(member.discordId);
@@ -1936,11 +1993,27 @@ function renderMembers() {
     const region = member.region || '';
     const steamId = member.steamId || '';
     const streamLink = member.streamLink || '';
+    const invitedBySearch = member.invitedBy
+      ? [member.invitedBy.nickname, member.invitedBy.username, member.invitedBy.discordId].join(' ')
+      : '';
+    const invitedSearch = (Array.isArray(member.invited) ? member.invited : [])
+      .flatMap((invitee) => [invitee.nickname, invitee.username, invitee.discordId])
+      .join(' ');
     const row = document.createElement('article');
     row.className = 'member-row';
     row.setAttribute('role', 'listitem');
+    row.tabIndex = -1;
     row.dataset.region = region.trim();
-    row.dataset.search = [username, nickname, discordId, region, steamId, streamLink].join(' ').toLowerCase();
+    row.dataset.search = [
+      username,
+      nickname,
+      discordId,
+      region,
+      steamId,
+      streamLink,
+      invitedBySearch,
+      invitedSearch
+    ].join(' ').toLowerCase();
 
     const identity = document.createElement('div');
     identity.className = 'member-identity';
@@ -1965,6 +2038,15 @@ function renderMembers() {
         createMemberDetail('nickname', 'Nickname', nickname)
       );
     }
+    details.append(
+      createMemberInviteDetail('Invited by', member.invitedBy, [], memberIds),
+      createMemberInviteDetail(
+        'Invited',
+        null,
+        Array.isArray(member.invited) ? member.invited : [],
+        memberIds
+      )
+    );
     const actions = document.createElement('div');
     actions.className = 'member-actions';
     actions.append(
@@ -2976,6 +3058,18 @@ document.getElementById('avoid-pairing-form').addEventListener('submit', async (
 document.getElementById('member-search').addEventListener('input', renderMembers);
 document.getElementById('member-sort').addEventListener('change', renderMembers);
 document.getElementById('member-region-filter').addEventListener('change', renderMembers);
+document.getElementById('members-list').addEventListener('click', (event) => {
+  const link = event.target.closest('button[data-member-link]');
+  if (!link || !memberRecords.some((member) => member.discordId === link.dataset.memberLink)) return;
+  document.getElementById('member-search').value = '';
+  document.getElementById('member-region-filter').value = 'all';
+  renderMembers();
+  const targetRow = [...document.querySelectorAll('#members-list .member-row')]
+    .find((row) => row.dataset.discordId === link.dataset.memberLink);
+  if (!targetRow) return;
+  targetRow.focus({ preventScroll: true });
+  targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
 document.getElementById('refresh-members').addEventListener('click', () => {
   membersLoaded = false;
   void loadMembers({ preserveEdits: true });
@@ -2985,29 +3079,28 @@ document.getElementById('alert-me-invite-button').addEventListener('click', () =
   const message = document.getElementById('alert-me-invite-message');
   const field = document.getElementById('alert-me-invite-field');
   const requesterField = document.getElementById('alert-me-requester-field');
-  const requesterSelect = document.getElementById('alert-me-requester');
+  const requesterInput = document.getElementById('alert-me-requester');
+  const requesterOptions = document.getElementById('alert-me-requester-options');
   const roleField = document.getElementById('alert-me-role-field');
-  const roleInput = document.getElementById('alert-me-role');
+  const roleSelect = document.getElementById('alert-me-role');
   const copyButton = document.getElementById('copy-alert-me-invite');
   const createButton = document.getElementById('create-alert-me-invite');
   const linkInput = document.getElementById('alert-me-invite-link');
-  requesterSelect.replaceChildren(new Option('Select a member', ''));
-  const requesterMembers = memberRecords.slice().sort((left, right) =>
+  const requesterMembers = memberRecords
+    .filter((member) => /^\d{17,20}$/.test(String(member.discordId || '')))
+    .sort((left, right) =>
     (left.nickname || left.username || left.discordId || '')
       .localeCompare(right.nickname || right.username || right.discordId || '', 'en', {
         sensitivity: 'base',
         numeric: true
       }));
-  for (const member of requesterMembers) {
-    const option = new Option(
-      `${member.nickname || member.username || member.discordId} · ${member.username ? `@${member.username}` : member.discordId}`,
-      member.discordId
-    );
-    requesterSelect.add(option);
-  }
-  requesterSelect.disabled = requesterMembers.length === 0;
-  roleInput.value = '';
-  roleInput.disabled = false;
+  requesterOptions.replaceChildren(
+    ...requesterMembers.map((member) => new Option(memberPickerLabel(member)))
+  );
+  requesterInput.value = '';
+  requesterInput.disabled = requesterMembers.length === 0;
+  roleSelect.value = 'alert-me';
+  roleSelect.disabled = false;
   requesterField.hidden = false;
   roleField.hidden = false;
   field.hidden = true;
@@ -3029,34 +3122,33 @@ document.getElementById('create-alert-me-invite').addEventListener('click', asyn
   const dialog = document.getElementById('alert-me-invite-dialog');
   const message = document.getElementById('alert-me-invite-message');
   const requesterField = document.getElementById('alert-me-requester-field');
-  const requesterSelect = document.getElementById('alert-me-requester');
+  const requesterInput = document.getElementById('alert-me-requester');
+  const requesterOptions = document.getElementById('alert-me-requester-options');
   const roleField = document.getElementById('alert-me-role-field');
-  const roleInput = document.getElementById('alert-me-role');
+  const roleSelect = document.getElementById('alert-me-role');
   const field = document.getElementById('alert-me-invite-field');
   const copyButton = document.getElementById('copy-alert-me-invite');
   const closeButton = document.getElementById('close-alert-me-invite');
   const linkInput = document.getElementById('alert-me-invite-link');
-  const selectedMemberId = requesterSelect.value;
-  const selectedRoleName = roleInput.value.trim();
-  const selectedRoleChoice = selectedRoleName === 'Alert Me!'
-    ? 'alert-me'
-    : selectedRoleName === 'Fill In' ? 'fill-in' : '';
-  if (!selectedMemberId) {
-    message.textContent = 'Select the member who requested or vouched for this invite.';
-    requesterSelect.focus();
+  const selectedMember = resolveMemberPicker(requesterInput.value);
+  const selectedRoleChoice = roleSelect.value;
+  const selectedRoleName = roleSelect.selectedOptions[0]?.textContent || 'selected role';
+  if (!selectedMember) {
+    message.textContent = 'Choose the requesting member from the search suggestions.';
+    requesterInput.focus();
     return;
   }
   if (!['alert-me', 'fill-in'].includes(selectedRoleChoice)) {
-    message.textContent = 'Choose Alert Me! or Fill In from the role suggestions.';
-    roleInput.focus();
+    message.textContent = 'Select either the Alert Me! or Fill In role.';
+    roleSelect.focus();
     return;
   }
-  const selectedMember = memberRecords.find((member) => member.discordId === selectedMemberId);
+  const selectedMemberId = selectedMember.discordId;
   const selectedMemberName = selectedMember?.nickname || selectedMember?.username || selectedMemberId;
   button.disabled = true;
   button.setAttribute('aria-busy', 'true');
-  requesterSelect.disabled = true;
-  roleInput.disabled = true;
+  requesterInput.disabled = true;
+  roleSelect.disabled = true;
   createButton.disabled = true;
   closeButton.disabled = true;
   document.getElementById('alert-me-invite-title').textContent = 'Creating invite';
@@ -3082,9 +3174,9 @@ document.getElementById('create-alert-me-invite').addEventListener('click', asyn
   } finally {
     button.disabled = false;
     button.removeAttribute('aria-busy');
-    createButton.disabled = requesterSelect.options.length <= 1;
-    requesterSelect.disabled = false;
-    roleInput.disabled = false;
+    createButton.disabled = requesterOptions.options.length === 0;
+    requesterInput.disabled = false;
+    roleSelect.disabled = false;
     closeButton.disabled = false;
   }
 });

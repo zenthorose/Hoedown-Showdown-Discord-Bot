@@ -561,6 +561,21 @@ footer { margin-top: 20px; font-size: 12px; }
 .member-row.editing .member-detail-editable { display: grid; }
 .member-detail-label { color: var(--theme-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
 .member-detail-value { overflow-wrap: anywhere; color: var(--theme-text); font-size: 12px; }
+.member-row:focus { outline: 2px solid var(--theme-accent-text); outline-offset: 2px; }
+.member-relationship-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--theme-accent-text);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.member-invited-list summary { color: var(--theme-accent-text); cursor: pointer; }
+.member-invited-list ul { margin: 6px 0 0; padding-inline-start: 18px; }
+.member-invited-list li + li { margin-top: 4px; }
 .member-edit-input { min-width: 0; padding: 7px 8px; font-size: 12px; }
 .member-actions {
   display: flex;

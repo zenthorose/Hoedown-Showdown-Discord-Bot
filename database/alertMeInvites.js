@@ -9,7 +9,8 @@ async function ensureAlertMeInviteIndexes(collection) {
   if (!indexPromise) {
     indexPromise = Promise.all([
       collection.createIndex({ guildId: 1, inviteCode: 1 }, { unique: true }),
-      collection.createIndex({ requestedByDiscordId: 1, createdAt: -1 })
+      collection.createIndex({ requestedByDiscordId: 1, createdAt: -1 }),
+      collection.createIndex({ joinedMemberDiscordId: 1 })
     ]).catch((error) => {
       indexPromises.delete(collection);
       throw error;

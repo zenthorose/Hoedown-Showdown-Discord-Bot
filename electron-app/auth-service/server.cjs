@@ -29,7 +29,10 @@ const {
   restoreDatabaseExport
 } = require('./database-export-restore.cjs');
 const { parseMemberListCsv } = require('../../database/memberListImport');
-const { saveAlertMeInvite } = require('../../database/alertMeInvites');
+const {
+  ensureAlertMeInviteIndexes,
+  saveAlertMeInvite
+} = require('../../database/alertMeInvites');
 const {
   addAvoidRelationships,
   parseAvoidsCsv,
@@ -2926,9 +2929,104 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           streamLink: 1
         }
       }).sort({ username: 1 }).limit(5001).toArray();
+      const visibleProfiles = profiles.slice(0, 5000);
+      const visibleMemberIds = visibleProfiles
+        .map((profile) => String(profile.discordId || profile._id || ''))
+        .filter((discordId) => MEMBER_ID_PATTERN.test(discordId));
+      let incomingInvites = [];
+      let outgoingInvites = [];
+      if (alertMeInvites && visibleMemberIds.length) {
+        await ensureAlertMeInviteIndexes(alertMeInvites);
+        const inviteProjection = {
+          requestedByDiscordId: 1,
+          requestedByUsername: 1,
+          joinedMemberDiscordId: 1,
+          joinedMemberUsername: 1,
+          joinedAt: 1,
+          matchedAt: 1,
+          createdAt: 1
+        };
+        [incomingInvites, outgoingInvites] = await Promise.all([
+          alertMeInvites.find({
+            joinedMemberDiscordId: { $in: visibleMemberIds }
+          }, {
+            projection: inviteProjection
+          }).toArray(),
+          alertMeInvites.find({
+            requestedByDiscordId: { $in: visibleMemberIds },
+            joinedMemberDiscordId: { $exists: true }
+          }, {
+            projection: inviteProjection
+          }).toArray()
+        ]);
+      }
+      const visibleProfilesById = new Map(visibleProfiles.map((profile) => [
+        String(profile.discordId || profile._id || ''),
+        profile
+      ]));
+      const inviteMember = (discordId, fallbackUsername) => {
+        const id = String(discordId || '');
+        const profile = visibleProfilesById.get(id);
+        return {
+          discordId: id,
+          username: profile?.username || fallbackUsername || '',
+          nickname: profile?.nickname || ''
+        };
+      };
+      const inviteTimestamp = (invite) => {
+        for (const value of [invite.joinedAt, invite.matchedAt, invite.createdAt]) {
+          if (value instanceof Date && Number.isFinite(value.getTime())) return value.getTime();
+        }
+        return 0;
+      };
+      const latestInviteByMember = new Map();
+      const invitedMembersByInviter = new Map();
+      const allAttributedInvites = new Map();
+      for (const invite of [...incomingInvites, ...outgoingInvites]) {
+        if (typeof invite.joinedMemberDiscordId !== 'string' ||
+            !MEMBER_ID_PATTERN.test(invite.joinedMemberDiscordId) ||
+            typeof invite.requestedByDiscordId !== 'string' ||
+            !MEMBER_ID_PATTERN.test(invite.requestedByDiscordId)) {
+          continue;
+        }
+        const inviteKey = `${invite.requestedByDiscordId}:${invite.joinedMemberDiscordId}`;
+        const existingInvite = allAttributedInvites.get(inviteKey);
+        if (!existingInvite || inviteTimestamp(invite) >= inviteTimestamp(existingInvite)) {
+          allAttributedInvites.set(inviteKey, invite);
+        }
+        const latestInvite = latestInviteByMember.get(invite.joinedMemberDiscordId);
+        if (!latestInvite || inviteTimestamp(invite) >= inviteTimestamp(latestInvite)) {
+          latestInviteByMember.set(invite.joinedMemberDiscordId, invite);
+        }
+      }
+      for (const invite of allAttributedInvites.values()) {
+        const inviterId = invite.requestedByDiscordId;
+        let invitedMembers = invitedMembersByInviter.get(inviterId);
+        if (!invitedMembers) {
+          invitedMembers = new Map();
+          invitedMembersByInviter.set(inviterId, invitedMembers);
+        }
+        invitedMembers.set(
+          invite.joinedMemberDiscordId,
+          inviteMember(invite.joinedMemberDiscordId, invite.joinedMemberUsername)
+        );
+      }
+      const serializedMembers = visibleProfiles.map((profile) => {
+        const member = serializeMember(profile);
+        const invite = latestInviteByMember.get(member.discordId);
+        const invitedById = invite?.requestedByDiscordId;
+        const invited = invitedMembersByInviter.get(member.discordId);
+        return {
+          ...member,
+          invitedBy: invitedById
+            ? inviteMember(invitedById, invite.requestedByUsername)
+            : null,
+          invited: invited ? [...invited.values()] : []
+        };
+      });
       res.set('Cache-Control', 'private, no-store');
       return res.status(200).json({
-        members: profiles.slice(0, 5000).map(serializeMember),
+        members: serializedMembers,
         truncated: profiles.length > 5000
       });
     } catch (error) {

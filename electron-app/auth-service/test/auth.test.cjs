@@ -257,7 +257,7 @@ async function withServer(run, options = {}) {
   }]);
   const adminPasskeyState = new MemoryCollection([{ _id: 'owner', bootstrapped: false }]);
   const appDownloadLinks = new MemoryCollection();
-  const alertMeInvites = new MemoryCollection();
+  const alertMeInvites = new MemoryCollection(options.alertMeInviteDocuments || []);
   const botSettings = new MemoryCollection(options.botSettingsDocuments || []);
   const members = new MemoryCollection(options.memberRecords || [{
     _id: '123456789012345678',
@@ -1818,7 +1818,9 @@ test('member directory requires a session, permits cross-member edits, and limit
       nickname: 'Test Player',
       region: 'East',
       steamId: 'steam-test',
-      streamLink: 'https://example.test/player'
+      streamLink: 'https://example.test/player',
+      invitedBy: null,
+      invited: []
     }]);
 
     const unauthorizedEdit = await fetch(`${baseUrl}/api/members/123456789012345678`, {
@@ -1899,6 +1901,67 @@ test('member directory requires a session, permits cross-member edits, and limit
     assert.equal(invalidEdit.status, 400);
     assert.equal(members.items[0].streamLink, 'https://example.test/edited');
   });
+});
+
+test('member directory returns linked inviter and invitee relationships from matched invites', async () => {
+  const inviterId = '123456789012345678';
+  const inviteeId = '234567890123456789';
+  const memberRecords = [
+    {
+      _id: inviterId,
+      discordId: inviterId,
+      username: 'team.lead',
+      nickname: 'Team Lead'
+    },
+    {
+      _id: inviteeId,
+      discordId: inviteeId,
+      username: 'new.player',
+      nickname: 'New Player'
+    }
+  ];
+  const alertMeInviteDocuments = [{
+    requestedByDiscordId: inviterId,
+    requestedByUsername: 'old-team-lead',
+    joinedMemberDiscordId: inviteeId,
+    joinedMemberUsername: 'new.player',
+    joinedAt: new Date('2026-10-01T12:00:00.000Z'),
+    status: 'completed'
+  }, {
+    requestedByDiscordId: inviterId,
+    joinedMemberDiscordId: undefined,
+    status: 'pending'
+  }];
+
+  await withServer(async ({ baseUrl, password }) => {
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab')
+      })
+    });
+    const { token } = await login.json();
+    const response = await fetch(`${baseUrl}/api/members`, {
+      headers: { authorization: `Bearer ${token}` }
+    });
+    const result = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(result.members[0].invited, [{
+      discordId: inviteeId,
+      username: 'new.player',
+      nickname: 'New Player'
+    }]);
+    assert.deepEqual(result.members[1].invitedBy, {
+      discordId: inviterId,
+      username: 'team.lead',
+      nickname: 'Team Lead'
+    });
+    assert.deepEqual(result.members[1].invited, []);
+  }, { memberRecords, alertMeInviteDocuments });
 });
 
 test('avoid directory requires a session and returns directional pairs with name fallbacks', async () => {
