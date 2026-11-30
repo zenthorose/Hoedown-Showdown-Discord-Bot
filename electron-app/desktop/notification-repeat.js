@@ -10,7 +10,8 @@
     onStateChange = () => {},
     onError = () => {},
     setTimer = setTimeout,
-    clearTimer = clearTimeout
+    clearTimer = clearTimeout,
+    now = Date.now
   } = {}) {
     if (typeof playSound !== 'function') {
       throw new TypeError('A notification sound player is required.');
@@ -29,7 +30,8 @@
           totalPlays: session.mode === 'fixed_count'
             ? session.additionalPlays + 1
             : null,
-          intervalSeconds: session.intervalSeconds
+          intervalSeconds: session.intervalSeconds,
+          snoozedUntil: session.snoozedUntil
         })));
     }
 
@@ -72,9 +74,11 @@
       if (typeof session.stopPlayback === 'function') session.stopPlayback();
       session.state = 'snoozed';
       session.plays = 0;
+      session.snoozedUntil = now() + delayMs;
       session.timer = setTimer(() => {
         session.timer = null;
         if (activeSessions.get(session.eventName) !== session || session.cancelled) return;
+        session.snoozedUntil = null;
         void session.playNext();
       }, delayMs);
       publishState();
@@ -106,6 +110,7 @@
         plays: 0,
         playGeneration: 0,
         state: 'playing',
+        snoozedUntil: null,
         timer: null,
         stopPlayback: null,
         playNext: null,

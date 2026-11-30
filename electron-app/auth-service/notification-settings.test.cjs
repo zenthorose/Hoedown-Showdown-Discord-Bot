@@ -17,11 +17,13 @@ test('notification settings default event toggles on, repeats off, and no alarms
   assert.equal(defaults.repeats.alarm.enabled, false);
   assert.equal(defaults.repeats.newTicket.enabled, false);
   assert.equal(defaults.repeats.customerReply.enabled, false);
+  assert.equal(defaults.events.staffReply, false);
+  assert.equal(defaults.repeats.staffReply.enabled, false);
 });
 
 test('normalizes valid event toggles and one-time alarms', () => {
   const value = {
-    events: { alarm: false, newTicket: true, customerReply: false },
+    events: { alarm: false, newTicket: true, customerReply: false, staffReply: true },
     repeats: {
       alarm: {
         enabled: true,
@@ -40,6 +42,12 @@ test('normalizes valid event toggles and one-time alarms', () => {
         mode: 'fixed_count',
         additionalPlays: 1,
         intervalSeconds: 10
+      },
+      staffReply: {
+        enabled: true,
+        mode: 'until_dismissed',
+        additionalPlays: 1,
+        intervalSeconds: 8
       }
     },
     alarms: [alarm]
@@ -54,7 +62,7 @@ test('defaults repeat settings for older saved notification preferences', () => 
     alarms: []
   };
   const normalized = normalizeNotificationSettings(legacy);
-  assert.deepEqual(normalized.events, legacy.events);
+  assert.deepEqual(normalized.events, { ...legacy.events, staffReply: false });
   assert.deepEqual(normalized.alarms, []);
   assert.deepEqual(normalized.repeats, getDefaultNotificationSettings().repeats);
 });

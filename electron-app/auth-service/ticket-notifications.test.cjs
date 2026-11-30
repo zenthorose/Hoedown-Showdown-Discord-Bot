@@ -19,23 +19,24 @@ test('classifies ticket creation and other ticket changes for resync', () => {
   }), { type: 'tickets-resync', collectionName: 'player_Tickets' });
 });
 
-test('only classifies a newly added customer-authored message as a customer reply', () => {
+test('classifies new member and staff replies while excluding internal staff chat', () => {
   const change = {
     operationType: 'update',
     ns: { coll: 'player_Tickets' },
     documentKey: { _id: 'ticket-1' },
     updateDescription: {
       updatedFields: {
-        'messages.3': { authorID: 'customer-1', content: 'I need help.' },
+        'messages.3': { authorID: 'member-1', content: 'I need help.' },
         'staffIDs.0': 'staff-1'
       }
     },
-    fullDocument: { userID: 'customer-1' }
+    fullDocument: { userID: 'member-1', staffIDs: ['staff-1'] }
   };
   assert.deepEqual(classifyTicketChange(change), {
     type: 'ticket-message',
     collectionName: 'player_Tickets',
-    customerReply: true,
+    memberReply: true,
+    staffReply: false,
     ticketKey: 'player_Tickets:ticket-1'
   });
 
@@ -43,15 +44,20 @@ test('only classifies a newly added customer-authored message as a customer repl
     authorID: 'staff-1',
     content: 'Reply sent.'
   };
-  assert.equal(classifyTicketChange(change).customerReply, false);
+  assert.deepEqual(
+    [classifyTicketChange(change).memberReply, classifyTicketChange(change).staffReply],
+    [false, true]
+  );
 
   change.updateDescription.updatedFields['messages.3'] = {
     authorID: 'staff-1',
     messageType: 'staff-chat',
     content: 'Internal note.'
   };
-  change.fullDocument.userID = 'staff-1';
-  assert.equal(classifyTicketChange(change).customerReply, false);
+  assert.deepEqual(
+    [classifyTicketChange(change).memberReply, classifyTicketChange(change).staffReply],
+    [false, false]
+  );
 });
 
 test('ignores edits and collections outside the ticket namespace for sounds', () => {
@@ -59,8 +65,8 @@ test('ignores edits and collections outside the ticket namespace for sounds', ()
     operationType: 'update',
     ns: { coll: 'player_Tickets' },
     updateDescription: { updatedFields: { 'messages.0.content': 'edited' } },
-    fullDocument: { userID: 'customer-1' }
-  }).customerReply, false);
+    fullDocument: { userID: 'member-1', staffIDs: ['staff-1'] }
+  }).staffReply, false);
   assert.deepEqual(classifyTicketChange({
     operationType: 'insert',
     ns: { coll: 'Members' }

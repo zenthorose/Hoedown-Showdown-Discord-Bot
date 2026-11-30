@@ -73,11 +73,12 @@ function createDefaultNotificationSettings() {
     intervalSeconds: 5
   });
   return {
-    events: { alarm: true, newTicket: true, customerReply: true },
+    events: { alarm: true, newTicket: true, customerReply: true, staffReply: false },
     repeats: {
       alarm: repeat(),
       newTicket: repeat(),
-      customerReply: repeat()
+      customerReply: repeat(),
+      staffReply: repeat()
     },
     alarms: []
   };
@@ -90,6 +91,7 @@ let activeNotificationAudios = new Set();
 let notificationSaveQueue = Promise.resolve();
 let notificationRepeatController = null;
 let activeNotificationPromptEvent = null;
+let activeNotificationSnoozes = [];
 let ticketCloseConfirmationResolver = null;
 let memberReplyConfirmationResolver = null;
 let memberReplyConfirmationPromise = null;
@@ -238,7 +240,7 @@ function normalizeClientNotificationSettings(value) {
       !Array.isArray(value.alarms)) {
     throw new Error('The service returned invalid notification settings.');
   }
-  const eventKeys = ['alarm', 'newTicket', 'customerReply'];
+  const eventKeys = ['alarm', 'newTicket', 'customerReply', 'staffReply'];
   if (eventKeys.some((key) => typeof value.events[key] !== 'boolean')) {
     throw new Error('The service returned invalid notification event settings.');
   }
@@ -305,6 +307,10 @@ function renderNotificationSettings() {
     const setting = input.dataset.repeatSetting;
     input[setting === 'enabled' ? 'checked' : 'value'] = repeat[setting];
   });
+  document.querySelectorAll('[data-repeat-options]').forEach((options) => {
+    const repeat = notificationSettings.repeats[options.dataset.repeatOptions];
+    options.hidden = repeat.enabled !== true;
+  });
   document.querySelectorAll('[data-repeat-count-controls]').forEach((controls) => {
     controls.hidden = notificationSettings.repeats[controls.dataset.repeatCountControls].mode !==
       'fixed_count';
@@ -319,33 +325,63 @@ function renderNotificationSettings() {
     String(today.getMonth() + 1).padStart(2, '0'),
     String(today.getDate()).padStart(2, '0')
   ].join('-');
+  renderNotificationAlarmList();
+}
+
+function renderNotificationAlarmList() {
   const list = document.getElementById('notification-alarms');
   list.replaceChildren();
-  const alarms = [...notificationSettings.alarms].sort((left, right) =>
-    Date.parse(left.at) - Date.parse(right.at)
-  );
-  if (!alarms.length) {
+  const entries = [
+    ...notificationSettings.alarms.map((alarm) => ({
+      type: 'alarm',
+      timestamp: Date.parse(alarm.at),
+      alarm
+    })),
+    ...activeNotificationSnoozes.map((snooze) => ({
+      type: 'snooze',
+      timestamp: snooze.snoozedUntil,
+      snooze
+    }))
+  ].sort((left, right) => left.timestamp - right.timestamp);
+  if (!entries.length) {
     const empty = document.createElement('li');
     empty.className = 'muted';
     empty.textContent = 'No alarms scheduled.';
     list.append(empty);
     return;
   }
-  for (const alarm of alarms) {
+  const snoozeLabels = {
+    alarm: 'Time alarm',
+    newTicket: 'New ticket',
+    customerReply: 'Member reply',
+    staffReply: 'Staff reply'
+  };
+  for (const entry of entries) {
     const item = document.createElement('li');
     item.className = 'notification-alarm-row';
     const time = document.createElement('span');
-    time.textContent = new Intl.DateTimeFormat(undefined, {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-      timeZone: alarm.timeZone
-    }).format(new Date(alarm.at));
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'secondary';
-    remove.dataset.removeAlarm = alarm.id;
     remove.dataset.notificationControl = '';
-    remove.textContent = 'Remove';
+    if (entry.type === 'alarm') {
+      time.textContent = new Intl.DateTimeFormat(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+        timeZone: entry.alarm.timeZone
+      }).format(new Date(entry.alarm.at));
+      remove.dataset.removeAlarm = entry.alarm.id;
+      remove.textContent = 'Remove';
+    } else {
+      const eventLabel = snoozeLabels[entry.snooze.eventName] || 'Notification';
+      const resumesAt = new Intl.DateTimeFormat(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'short'
+      }).format(new Date(entry.snooze.snoozedUntil));
+      time.textContent = `Snoozed — ${eventLabel} · resumes ${resumesAt}`;
+      remove.dataset.dismissSnoozedEvent = entry.snooze.eventName;
+      remove.textContent = 'Dismiss';
+    }
     item.append(time, remove);
     list.append(item);
   }
@@ -608,6 +644,10 @@ function reportNotificationPlaybackError(error) {
 }
 
 function renderActiveNotificationRepeat(states = []) {
+  activeNotificationSnoozes = states.filter((state) =>
+    state.state === 'snoozed' && Number.isFinite(state.snoozedUntil)
+  );
+  renderNotificationAlarmList();
   const dialog = document.getElementById('notification-repeat-dialog');
   const message = document.getElementById('notification-repeat-dialog-message');
   const prompts = states.filter((state) =>
@@ -626,7 +666,8 @@ function renderActiveNotificationRepeat(states = []) {
   const labels = {
     alarm: 'Time alarm',
     newTicket: 'New ticket',
-    customerReply: 'Customer reply'
+    customerReply: 'Member reply',
+    staffReply: 'Staff reply'
   };
   const eventLabel = labels[prompt.eventName] || 'Notification';
   message.textContent = `${eventLabel}: sound will continue until dismissed. Snoozing pauses it for 5 minutes.`;
@@ -2169,6 +2210,11 @@ document.querySelectorAll('[data-repeat-event][data-repeat-setting]').forEach((i
 });
 document.getElementById('add-notification-alarm').addEventListener('click', addNotificationAlarm);
 document.getElementById('notification-alarms').addEventListener('click', (event) => {
+  const snoozedAlert = event.target.closest('button[data-dismiss-snoozed-event]');
+  if (snoozedAlert) {
+    notificationRepeatController.stop(snoozedAlert.dataset.dismissSnoozedEvent);
+    return;
+  }
   const button = event.target.closest('button[data-remove-alarm]');
   if (!button) return;
   notificationSettings.alarms = notificationSettings.alarms.filter((alarm) =>
@@ -4436,7 +4482,8 @@ window.hoedown.onAvoidsResync(resyncAvoids);
 window.hoedown.onTicketsResync(resyncTickets);
 window.hoedown.onTicketMessage(resyncTicketMessage);
 window.hoedown.onTicketCreated(() => playNotificationEvent('newTicket'));
-window.hoedown.onTicketCustomerReply(() => playNotificationEvent('customerReply'));
+window.hoedown.onTicketMemberReply(() => playNotificationEvent('customerReply'));
+window.hoedown.onTicketStaffReply(() => playNotificationEvent('staffReply'));
 window.hoedown.onNotificationAlarm(handleNotificationAlarm);
 window.hoedown.onMembersLiveStatus((liveStatus) => {
   setLiveUpdatesStatus(liveStatus);

@@ -2220,16 +2220,24 @@ function createApp({
         }
         if (event.type === 'ticket-message') {
           broadcastMemberEvent('ticket-message', { collectionName: event.collectionName });
-          if (event.customerReply) {
+          if (event.memberReply) {
             const recentCreation = recentTicketCreations.get(event.ticketKey);
             if (recentCreation) {
               clearTimeout(recentCreation);
               recentTicketCreations.delete(event.ticketKey);
             } else {
+              broadcastMemberEvent('ticket-member-reply', {
+                collectionName: event.collectionName
+              });
               broadcastMemberEvent('ticket-customer-reply', {
                 collectionName: event.collectionName
               });
             }
+          }
+          if (event.staffReply) {
+            broadcastMemberEvent('ticket-staff-reply', {
+              collectionName: event.collectionName
+            });
           }
           return;
         }
@@ -2860,13 +2868,27 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       let notifications;
       try {
         const input = req.body?.notifications;
-        const preservesExistingRepeats = input && typeof input === 'object' &&
-          !Array.isArray(input) && !Object.hasOwn(input, 'repeats');
-        const compatibleInput = preservesExistingRepeats
+        const validInputObject = input && typeof input === 'object' && !Array.isArray(input);
+        const existing = session.user.settings?.notifications;
+        const compatibleInput = validInputObject
           ? {
             ...input,
-            repeats: session.user.settings?.notifications?.repeats ||
-              getDefaultNotificationSettings().repeats
+            events: input.events && typeof input.events === 'object' &&
+              !Array.isArray(input.events) && !Object.hasOwn(input.events, 'staffReply')
+              ? { ...input.events, staffReply: existing?.events?.staffReply === true }
+              : input.events,
+            repeats: input.repeats && typeof input.repeats === 'object' &&
+              !Array.isArray(input.repeats)
+              ? {
+                ...input.repeats,
+                ...(!Object.hasOwn(input.repeats, 'staffReply')
+                  ? {
+                    staffReply: existing?.repeats?.staffReply ||
+                      getDefaultNotificationSettings().repeats.staffReply
+                  }
+                  : {})
+              }
+              : existing?.repeats || getDefaultNotificationSettings().repeats
           }
           : input;
         notifications = normalizeNotificationSettings(compatibleInput);
@@ -4986,8 +5008,8 @@ async function createRuntime({
         try {
           dmMessage = await recipient.send(`${SUPPORT_REPLY_PREFIX}${replyText}`);
         } catch (error) {
-          console.error('Could not send a ticket reply to the customer DM:', error);
-          return { ok: false, error: 'Could not send the reply to the customer’s DMs.' };
+          console.error('Could not send a ticket reply to the member DM:', error);
+          return { ok: false, error: 'Could not send the reply to the member’s DMs.' };
         }
 
         const timestamp = dmMessage.createdAt instanceof Date
@@ -5142,7 +5164,7 @@ async function createRuntime({
             try {
               await dmMessage.edit({ content: previousDmContent });
             } catch (rollbackError) {
-              console.error('Could not restore the customer DM after a partial ticket reply edit:', rollbackError);
+              console.error('Could not restore the member DM after a partial ticket reply edit:', rollbackError);
               return {
                 ok: false,
                 partial: true,
@@ -5365,8 +5387,8 @@ async function createRuntime({
           try {
             await recipient.send('📩 Your support ticket has been closed.');
           } catch (error) {
-            console.error('Ticket was archived, but the customer closure notice could not be sent:', error);
-            warning = 'The ticket was closed, but the customer could not be notified.';
+            console.error('Ticket was archived, but the member closure notice could not be sent:', error);
+            warning = 'The ticket was closed, but the member could not be notified.';
           }
         }
 

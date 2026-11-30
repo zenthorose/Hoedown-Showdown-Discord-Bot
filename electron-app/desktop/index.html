@@ -482,68 +482,100 @@
                     Delete selected custom sound
                   </button>
                 </div>
-                <fieldset class="notification-event-list">
-                  <legend>Play sound for</legend>
-                  <label><input type="checkbox" data-notification-event="alarm" data-notification-control> Time alarms</label>
-                  <label><input type="checkbox" data-notification-event="newTicket" data-notification-control> New tickets</label>
-                  <label><input type="checkbox" data-notification-event="customerReply" data-notification-control> Customer ticket replies</label>
-                </fieldset>
                 <section class="notification-repeat-settings" aria-labelledby="notification-repeat-title">
                   <h3 id="notification-repeat-title">Sound repeat behavior</h3>
                   <p class="muted">Set repeats independently for each event. “Until dismissed” continues until you press Stop sound.</p>
                   <div class="notification-repeat-grid">
                     <section class="notification-repeat-card" aria-labelledby="alarm-repeat-title">
                       <h4 id="alarm-repeat-title">Time alarms</h4>
-                      <label class="notification-repeat-toggle"><input type="checkbox" data-repeat-event="alarm" data-repeat-setting="enabled" data-notification-control> Repeat sound</label>
-                      <label>Repeat mode
-                        <select data-repeat-event="alarm" data-repeat-setting="mode" data-notification-control>
-                          <option value="fixed_count">Fixed number of repeats</option>
-                          <option value="until_dismissed">Until dismissed</option>
-                        </select>
-                      </label>
-                      <div class="notification-repeat-count-controls" data-repeat-count-controls="alarm">
-                        <label>Additional plays
-                          <input type="number" min="1" max="10" data-repeat-event="alarm" data-repeat-setting="additionalPlays" data-notification-control>
+                      <div class="notification-toggle-row">
+                        <label class="notification-event-toggle">Play sound<input type="checkbox" data-notification-event="alarm" data-notification-control></label>
+                        <label class="notification-repeat-toggle">Repeat sound<input type="checkbox" data-repeat-event="alarm" data-repeat-setting="enabled" data-notification-control></label>
+                      </div>
+                      <div class="notification-repeat-options" data-repeat-options="alarm" hidden>
+                        <label>Repeat mode
+                          <select data-repeat-event="alarm" data-repeat-setting="mode" data-notification-control>
+                            <option value="fixed_count">Fixed number of repeats</option>
+                            <option value="until_dismissed">Until dismissed</option>
+                          </select>
                         </label>
-                        <label>Delay between plays (seconds)
-                          <input type="number" min="1" max="60" data-repeat-event="alarm" data-repeat-setting="intervalSeconds" data-notification-control>
-                        </label>
+                        <div class="notification-repeat-count-controls" data-repeat-count-controls="alarm" hidden>
+                          <label>Additional plays
+                            <input type="number" min="1" max="10" data-repeat-event="alarm" data-repeat-setting="additionalPlays" data-notification-control>
+                          </label>
+                          <label>Delay between plays (seconds)
+                            <input type="number" min="1" max="60" data-repeat-event="alarm" data-repeat-setting="intervalSeconds" data-notification-control>
+                          </label>
+                        </div>
                       </div>
                     </section>
                     <section class="notification-repeat-card" aria-labelledby="ticket-repeat-title">
                       <h4 id="ticket-repeat-title">New tickets</h4>
-                      <label class="notification-repeat-toggle"><input type="checkbox" data-repeat-event="newTicket" data-repeat-setting="enabled" data-notification-control> Repeat sound</label>
-                      <label>Repeat mode
-                        <select data-repeat-event="newTicket" data-repeat-setting="mode" data-notification-control>
-                          <option value="fixed_count">Fixed number of repeats</option>
-                          <option value="until_dismissed">Until dismissed</option>
-                        </select>
-                      </label>
-                      <div class="notification-repeat-count-controls" data-repeat-count-controls="newTicket">
-                        <label>Additional plays
-                          <input type="number" min="1" max="10" data-repeat-event="newTicket" data-repeat-setting="additionalPlays" data-notification-control>
+                      <div class="notification-toggle-row">
+                        <label class="notification-event-toggle">Play sound<input type="checkbox" data-notification-event="newTicket" data-notification-control></label>
+                        <label class="notification-repeat-toggle">Repeat sound<input type="checkbox" data-repeat-event="newTicket" data-repeat-setting="enabled" data-notification-control></label>
+                      </div>
+                      <div class="notification-repeat-options" data-repeat-options="newTicket" hidden>
+                        <label>Repeat mode
+                          <select data-repeat-event="newTicket" data-repeat-setting="mode" data-notification-control>
+                            <option value="fixed_count">Fixed number of repeats</option>
+                            <option value="until_dismissed">Until dismissed</option>
+                          </select>
                         </label>
-                        <label>Delay between plays (seconds)
-                          <input type="number" min="1" max="60" data-repeat-event="newTicket" data-repeat-setting="intervalSeconds" data-notification-control>
-                        </label>
+                        <div class="notification-repeat-count-controls" data-repeat-count-controls="newTicket" hidden>
+                          <label>Additional plays
+                            <input type="number" min="1" max="10" data-repeat-event="newTicket" data-repeat-setting="additionalPlays" data-notification-control>
+                          </label>
+                          <label>Delay between plays (seconds)
+                            <input type="number" min="1" max="60" data-repeat-event="newTicket" data-repeat-setting="intervalSeconds" data-notification-control>
+                          </label>
+                        </div>
                       </div>
                     </section>
                     <section class="notification-repeat-card" aria-labelledby="reply-repeat-title">
-                      <h4 id="reply-repeat-title">Customer replies</h4>
-                      <label class="notification-repeat-toggle"><input type="checkbox" data-repeat-event="customerReply" data-repeat-setting="enabled" data-notification-control> Repeat sound</label>
-                      <label>Repeat mode
-                        <select data-repeat-event="customerReply" data-repeat-setting="mode" data-notification-control>
-                          <option value="fixed_count">Fixed number of repeats</option>
-                          <option value="until_dismissed">Until dismissed</option>
-                        </select>
-                      </label>
-                      <div class="notification-repeat-count-controls" data-repeat-count-controls="customerReply">
-                        <label>Additional plays
-                          <input type="number" min="1" max="10" data-repeat-event="customerReply" data-repeat-setting="additionalPlays" data-notification-control>
+                      <h4 id="reply-repeat-title">Member replies</h4>
+                      <div class="notification-toggle-row">
+                        <label class="notification-event-toggle">Play sound<input type="checkbox" data-notification-event="customerReply" data-notification-control></label>
+                        <label class="notification-repeat-toggle">Repeat sound<input type="checkbox" data-repeat-event="customerReply" data-repeat-setting="enabled" data-notification-control></label>
+                      </div>
+                      <div class="notification-repeat-options" data-repeat-options="customerReply" hidden>
+                        <label>Repeat mode
+                          <select data-repeat-event="customerReply" data-repeat-setting="mode" data-notification-control>
+                            <option value="fixed_count">Fixed number of repeats</option>
+                            <option value="until_dismissed">Until dismissed</option>
+                          </select>
                         </label>
-                        <label>Delay between plays (seconds)
-                          <input type="number" min="1" max="60" data-repeat-event="customerReply" data-repeat-setting="intervalSeconds" data-notification-control>
+                        <div class="notification-repeat-count-controls" data-repeat-count-controls="customerReply" hidden>
+                          <label>Additional plays
+                            <input type="number" min="1" max="10" data-repeat-event="customerReply" data-repeat-setting="additionalPlays" data-notification-control>
+                          </label>
+                          <label>Delay between plays (seconds)
+                            <input type="number" min="1" max="60" data-repeat-event="customerReply" data-repeat-setting="intervalSeconds" data-notification-control>
+                          </label>
+                        </div>
+                      </div>
+                    </section>
+                    <section class="notification-repeat-card" aria-labelledby="staff-reply-repeat-title">
+                      <h4 id="staff-reply-repeat-title">Staff replies</h4>
+                      <div class="notification-toggle-row">
+                        <label class="notification-event-toggle">Play sound<input type="checkbox" data-notification-event="staffReply" data-notification-control></label>
+                        <label class="notification-repeat-toggle">Repeat sound<input type="checkbox" data-repeat-event="staffReply" data-repeat-setting="enabled" data-notification-control></label>
+                      </div>
+                      <div class="notification-repeat-options" data-repeat-options="staffReply" hidden>
+                        <label>Repeat mode
+                          <select data-repeat-event="staffReply" data-repeat-setting="mode" data-notification-control>
+                            <option value="fixed_count">Fixed number of repeats</option>
+                            <option value="until_dismissed">Until dismissed</option>
+                          </select>
                         </label>
+                        <div class="notification-repeat-count-controls" data-repeat-count-controls="staffReply" hidden>
+                          <label>Additional plays
+                            <input type="number" min="1" max="10" data-repeat-event="staffReply" data-repeat-setting="additionalPlays" data-notification-control>
+                          </label>
+                          <label>Delay between plays (seconds)
+                            <input type="number" min="1" max="60" data-repeat-event="staffReply" data-repeat-setting="intervalSeconds" data-notification-control>
+                          </label>
+                        </div>
                       </div>
                     </section>
                   </div>

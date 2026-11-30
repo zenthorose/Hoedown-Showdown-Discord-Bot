@@ -27,9 +27,10 @@ function findElementAncestors(html, targetId) {
 }
 
 test('renderer DOM references and member invite relationship UI are wired', async () => {
-  const [renderer, html] = await Promise.all([
+  const [renderer, html, styles] = await Promise.all([
     fs.readFile(path.join(__dirname, 'renderer.js'), 'utf8'),
-    fs.readFile(path.join(__dirname, 'index.html'), 'utf8')
+    fs.readFile(path.join(__dirname, 'index.html'), 'utf8'),
+    fs.readFile(path.join(__dirname, 'styles.css'), 'utf8')
   ]);
   const pageIds = new Set([...html.matchAll(/\bid=["']([^"']+)["']/g)].map((match) => match[1]));
   const rendererIds = new Set(
@@ -52,8 +53,21 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   assert.match(renderer, /button\[data-member-link\]/);
   assert.match(renderer, /'Joined Discord'/);
   assert.ok(html.includes('id="notification-sound"'));
+  assert.doesNotMatch(html, /class="notification-event-list"/);
+  assert.equal((html.match(/class="notification-toggle-row"/g) || []).length, 4);
+  assert.equal((html.match(/class="notification-event-toggle"/g) || []).length, 4);
+  assert.equal((html.match(/class="notification-repeat-toggle"/g) || []).length, 4);
+  assert.equal((html.match(/data-repeat-options="[^"]+" hidden/g) || []).length, 4);
+  assert.equal((html.match(/data-repeat-count-controls="[^"]+" hidden/g) || []).length, 4);
+  assert.match(renderer, /options\.hidden = repeat\.enabled !== true/);
+  assert.match(styles, /\.notification-repeat-grid\s*\{[^}]*align-items:\s*start;/);
+  assert.match(html, /class="notification-toggle-row">\s*<label class="notification-event-toggle">Play sound<input type="checkbox" data-notification-event="alarm"[\s\S]*?<\/label>\s*<label class="notification-repeat-toggle">Repeat sound<input type="checkbox" data-repeat-event="alarm"/);
   assert.ok(html.includes('data-notification-event="newTicket"'));
   assert.ok(html.includes('data-notification-event="customerReply"'));
+  assert.ok(html.includes('data-notification-event="staffReply"'));
+  assert.ok(html.includes('Member replies'));
+  assert.ok(html.includes('Staff replies'));
+  assert.ok(html.includes('id="staff-reply-repeat-title">Staff replies'));
   assert.ok(html.includes('id="notification-alarm-date"'));
   assert.ok(html.includes('id="notification-alarm-time"'));
   assert.ok(html.includes('id="save-notification-settings"'));
@@ -64,9 +78,12 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   assert.ok(html.includes('id="dismiss-notification-repeat"'));
   assert.ok(html.includes('id="snooze-notification-repeat"'));
   assert.ok(html.includes('Snooze 5 minutes'));
+  assert.match(renderer, /data-dismiss-snoozed-event/);
+  assert.match(renderer, /Snoozed — \$\{eventLabel\} · resumes \$\{resumesAt\}/);
   assert.ok(html.indexOf('src="notification-repeat.js"') < html.indexOf('src="renderer.js"'));
   assert.match(renderer, /window\.hoedown\.onNotificationAlarm\(handleNotificationAlarm\)/);
   assert.match(renderer, /window\.hoedown\.onTicketCreated\(\(\) => playNotificationEvent\('newTicket'\)\)/);
-  assert.match(renderer, /window\.hoedown\.onTicketCustomerReply\(\(\) => playNotificationEvent\('customerReply'\)\)/);
+  assert.match(renderer, /window\.hoedown\.onTicketMemberReply\(\(\) => playNotificationEvent\('customerReply'\)\)/);
+  assert.match(renderer, /window\.hoedown\.onTicketStaffReply\(\(\) => playNotificationEvent\('staffReply'\)\)/);
   assert.doesNotMatch(renderer, /\bactiveNotificationAudio\b/);
 });

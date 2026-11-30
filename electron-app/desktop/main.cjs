@@ -204,6 +204,8 @@ function startMembersLiveUpdates() {
       eventName === 'tickets-resync' ||
       eventName === 'ticket-message' ||
       eventName === 'ticket-created' ||
+      eventName === 'ticket-member-reply' ||
+      eventName === 'ticket-staff-reply' ||
       eventName === 'ticket-customer-reply'
     ) {
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -212,6 +214,12 @@ function startMembersLiveUpdates() {
         else if (eventName === 'tickets-resync') mainWindow.webContents.send('tickets:resync', data);
         else if (eventName === 'ticket-message') mainWindow.webContents.send('tickets:message', data);
         else if (eventName === 'ticket-created') mainWindow.webContents.send('notifications:ticket-created', data);
+        else if (eventName === 'ticket-member-reply') {
+          mainWindow.webContents.send('notifications:ticket-member-reply', data);
+        }
+        else if (eventName === 'ticket-staff-reply') {
+          mainWindow.webContents.send('notifications:ticket-staff-reply', data);
+        }
         else if (eventName === 'ticket-customer-reply') {
           mainWindow.webContents.send('notifications:ticket-customer-reply', data);
         }

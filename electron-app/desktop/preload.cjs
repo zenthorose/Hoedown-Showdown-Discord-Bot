@@ -103,8 +103,20 @@ contextBridge.exposeInMainWorld('hoedown', {
     ipcRenderer.on('notifications:ticket-created', listener);
     return () => ipcRenderer.removeListener('notifications:ticket-created', listener);
   },
+  onTicketMemberReply: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('Ticket member reply callback must be a function.');
+    const listener = (_event, update) => callback(update);
+    ipcRenderer.on('notifications:ticket-member-reply', listener);
+    return () => ipcRenderer.removeListener('notifications:ticket-member-reply', listener);
+  },
+  onTicketStaffReply: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('Ticket staff reply callback must be a function.');
+    const listener = (_event, update) => callback(update);
+    ipcRenderer.on('notifications:ticket-staff-reply', listener);
+    return () => ipcRenderer.removeListener('notifications:ticket-staff-reply', listener);
+  },
   onTicketCustomerReply: (callback) => {
-    if (typeof callback !== 'function') throw new TypeError('Ticket customer reply callback must be a function.');
+    if (typeof callback !== 'function') throw new TypeError('Ticket member reply callback must be a function.');
     const listener = (_event, update) => callback(update);
     ipcRenderer.on('notifications:ticket-customer-reply', listener);
     return () => ipcRenderer.removeListener('notifications:ticket-customer-reply', listener);

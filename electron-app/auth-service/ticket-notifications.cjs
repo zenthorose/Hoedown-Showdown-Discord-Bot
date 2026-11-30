@@ -19,11 +19,24 @@ function getAddedMessages(change) {
     : [];
 }
 
-function isCustomerReply(change) {
+function isMemberReply(change) {
   const ticket = change.fullDocument;
   if (!ticket || typeof ticket.userID !== 'string') return false;
   return getAddedMessages(change).some((message) =>
     message && message.authorID === ticket.userID && message.messageType !== 'staff-chat'
+  );
+}
+
+function isStaffReply(change) {
+  const ticket = change.fullDocument;
+  if (!ticket || typeof ticket.userID !== 'string') return false;
+  const staffIDs = Array.isArray(ticket.staffIDs) ? ticket.staffIDs : [];
+  return getAddedMessages(change).some((message) =>
+    message &&
+    typeof message.authorID === 'string' &&
+    message.authorID !== ticket.userID &&
+    message.messageType !== 'staff-chat' &&
+    (staffIDs.includes(message.authorID) || message.authorID.startsWith('app:'))
   );
 }
 
@@ -44,7 +57,8 @@ function classifyTicketChange(change) {
     return {
       type: 'ticket-message',
       collectionName,
-      customerReply: isCustomerReply(change),
+      memberReply: isMemberReply(change),
+      staffReply: isStaffReply(change),
       ticketKey: change.documentKey?._id === undefined
         ? ''
         : `${collectionName}:${String(change.documentKey._id)}`

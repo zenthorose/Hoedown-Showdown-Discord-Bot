@@ -820,16 +820,17 @@ footer { margin-top: 20px; font-size: 12px; }
 .notification-sound-controls > button { min-height: 36px; }
 .notification-upload-control { display: grid; gap: 6px; color: var(--theme-muted); font-size: 12px; }
 .notification-upload-control input { max-width: 280px; color: var(--theme-muted); font: inherit; }
-.notification-event-list { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 0; padding: 12px; border: 1px solid var(--theme-border); border-radius: 7px; }
-.notification-event-list legend { padding: 0 5px; color: var(--theme-muted); font-size: 12px; }
-.notification-event-list label { display: flex; align-items: center; gap: 7px; font-size: 12px; }
 .notification-repeat-settings { display: grid; gap: 10px; }
 .notification-repeat-settings h3, .notification-repeat-card h4 { margin: 0; font-size: 14px; }
 .notification-repeat-settings > p { margin: 0; font-size: 12px; }
-.notification-repeat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.notification-repeat-grid { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
 .notification-repeat-card { display: grid; align-content: start; gap: 9px; padding: 12px; border: 1px solid var(--theme-border); border-radius: 7px; background: var(--theme-background); }
 .notification-repeat-card label { display: grid; gap: 5px; color: var(--theme-muted); font-size: 12px; }
-.notification-repeat-card .notification-repeat-toggle { display: flex; align-items: center; gap: 7px; }
+.notification-toggle-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.notification-repeat-card .notification-toggle-row label { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.notification-repeat-options { display: grid; gap: 9px; }
+.notification-repeat-options[hidden],
+.notification-repeat-count-controls[hidden] { display: none; }
 .notification-repeat-card select, .notification-repeat-card input[type="number"] { width: 100%; padding: 7px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-surface); color: var(--theme-text); font: inherit; }
 .notification-repeat-count-controls { display: grid; gap: 9px; }
 .notification-repeat-dialog { width: min(420px, calc(100vw - 32px)); }

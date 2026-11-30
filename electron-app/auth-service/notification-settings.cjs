@@ -2,7 +2,8 @@ const DEFAULT_NOTIFICATION_SETTINGS = Object.freeze({
   events: Object.freeze({
     alarm: true,
     newTicket: true,
-    customerReply: true
+    customerReply: true,
+    staffReply: false
   }),
   repeats: Object.freeze({
     alarm: Object.freeze({
@@ -22,13 +23,21 @@ const DEFAULT_NOTIFICATION_SETTINGS = Object.freeze({
       mode: 'fixed_count',
       additionalPlays: 2,
       intervalSeconds: 5
+    }),
+    staffReply: Object.freeze({
+      enabled: false,
+      mode: 'fixed_count',
+      additionalPlays: 2,
+      intervalSeconds: 5
     })
   }),
   alarms: Object.freeze([])
 });
 
 const EVENT_KEYS = Object.keys(DEFAULT_NOTIFICATION_SETTINGS.events);
+const LEGACY_EVENT_KEYS = ['alarm', 'newTicket', 'customerReply'];
 const REPEAT_KEYS = Object.keys(DEFAULT_NOTIFICATION_SETTINGS.repeats);
+const LEGACY_REPEAT_KEYS = ['alarm', 'newTicket', 'customerReply'];
 const REPEAT_SETTING_KEYS = ['enabled', 'mode', 'additionalPlays', 'intervalSeconds'];
 const ALARM_KEYS = ['id', 'at', 'timeZone'];
 const ALARM_ID_PATTERN =
@@ -72,18 +81,23 @@ function normalizeNotificationSettings(value) {
     Object.hasOwn(value, 'repeats');
   if ((!hasExactKeys(value, ['events', 'alarms']) &&
        !hasExactKeys(value, ['events', 'alarms', 'repeats'])) ||
-      !hasExactKeys(value.events, EVENT_KEYS) ||
-      EVENT_KEYS.some((key) => typeof value.events[key] !== 'boolean') ||
+      (!hasExactKeys(value.events, EVENT_KEYS) &&
+       !hasExactKeys(value.events, LEGACY_EVENT_KEYS)) ||
+      Object.values(value.events).some((enabled) => typeof enabled !== 'boolean') ||
       !Array.isArray(value.alarms)) {
     throw new TypeError('Notification settings are invalid.');
   }
 
   const repeatSource = includesRepeatSettings ? value.repeats : getDefaultNotificationSettings().repeats;
-  if (!hasExactKeys(repeatSource, REPEAT_KEYS)) {
+  const legacyRepeats = hasExactKeys(repeatSource, LEGACY_REPEAT_KEYS);
+  if (!hasExactKeys(repeatSource, REPEAT_KEYS) && !legacyRepeats) {
     throw new TypeError('Notification repeat settings are invalid.');
   }
   const repeats = Object.fromEntries(REPEAT_KEYS.map((key) => {
-    const repeat = repeatSource[key];
+    const repeat = repeatSource[key] ||
+      (key === 'staffReply' && legacyRepeats
+        ? DEFAULT_NOTIFICATION_SETTINGS.repeats.staffReply
+        : undefined);
     if (!hasExactKeys(repeat, REPEAT_SETTING_KEYS) ||
         typeof repeat.enabled !== 'boolean' ||
         !['fixed_count', 'until_dismissed'].includes(repeat.mode) ||
@@ -120,7 +134,12 @@ function normalizeNotificationSettings(value) {
   });
 
   return {
-    events: Object.fromEntries(EVENT_KEYS.map((key) => [key, value.events[key]])),
+    events: Object.fromEntries(EVENT_KEYS.map((key) => [
+      key,
+      key === 'staffReply' && !Object.hasOwn(value.events, key)
+        ? DEFAULT_NOTIFICATION_SETTINGS.events.staffReply
+        : value.events[key]
+    ])),
     repeats,
     alarms
   };

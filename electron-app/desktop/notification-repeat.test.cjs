@@ -152,12 +152,14 @@ test('stopping an active sound cancels playback without scheduling another repea
 test('snoozes an until-dismissed sound and resumes it after the requested delay', async () => {
   const timers = createTimers();
   let plays = 0;
+  const now = 1_800_000_000_000;
   const states = [];
   const controller = createNotificationRepeatController({
     playSound: async () => { plays += 1; },
     onStateChange: (state) => states.push(state),
     setTimer: timers.setTimer,
-    clearTimer: timers.clearTimer
+    clearTimer: timers.clearTimer,
+    now: () => now
   });
 
   controller.start({
@@ -178,11 +180,13 @@ test('snoozes an until-dismissed sound and resumes it after the requested delay'
   assert.equal(repeatTimer.cleared, true);
   assert.equal(timers.timers[1].delay, 5 * 60 * 1000);
   assert.equal(states.at(-1)[0].state, 'snoozed');
+  assert.equal(states.at(-1)[0].snoozedUntil, now + 5 * 60 * 1000);
 
   timers.timers[1].callback();
   await flush();
   assert.equal(plays, 2);
   assert.equal(states.at(-1)[0].state, 'waiting');
+  assert.equal(states.at(-1)[0].snoozedUntil, null);
   assert.equal(controller.stop('newTicket'), true);
 });
 

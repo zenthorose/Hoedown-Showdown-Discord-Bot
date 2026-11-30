@@ -1652,7 +1652,7 @@ test('notification event toggles and timezone-aware alarms are authenticated acc
     assert.deepEqual(defaults.notifications, getDefaultNotificationSettings());
 
     const notifications = {
-      events: { alarm: true, newTicket: false, customerReply: true },
+      events: { alarm: true, newTicket: false, customerReply: true, staffReply: true },
       repeats: {
         alarm: {
           enabled: true,
@@ -1671,6 +1671,12 @@ test('notification event toggles and timezone-aware alarms are authenticated acc
           mode: 'fixed_count',
           additionalPlays: 1,
           intervalSeconds: 10
+        },
+        staffReply: {
+          enabled: true,
+          mode: 'until_dismissed',
+          additionalPlays: 2,
+          intervalSeconds: 5
         }
       },
       alarms: [{
@@ -1712,7 +1718,13 @@ test('notification event toggles and timezone-aware alarms are authenticated acc
     });
     assert.equal(legacyClientSave.status, 200);
     assert.deepEqual(user.settings.notifications, {
+      events: { ...legacyClientSettings.events, staffReply: true },
+      alarms: [],
+      repeats: notifications.repeats
+    });
+    assert.deepEqual((await legacyClientSave.json()).notifications, {
       ...legacyClientSettings,
+      events: { ...legacyClientSettings.events, staffReply: true },
       repeats: notifications.repeats
     });
   });
@@ -3627,9 +3639,10 @@ test('authenticated event stream publishes member, Team Check, Avoids and Ticket
       },
       fullDocument: { userID: 'customer-1' }
     });
-    const customerReply = await readUntil(/event: ticket-customer-reply/);
-    assert.match(customerReply, /event: ticket-message/);
-    assert.match(customerReply, /event: ticket-customer-reply/);
+    const memberReply = await readUntil(/event: ticket-customer-reply/);
+    assert.match(memberReply, /event: ticket-message/);
+    assert.match(memberReply, /event: ticket-member-reply/);
+    assert.match(memberReply, /event: ticket-customer-reply/);
 
     ticketChangeStream.emit('change', {
       operationType: 'update',
@@ -3645,10 +3658,29 @@ test('authenticated event stream publishes member, Team Check, Avoids and Ticket
           'staffIDs.0': 'staff-1'
         }
       },
-      fullDocument: { userID: 'customer-1' }
+      fullDocument: { userID: 'customer-1', staffIDs: ['staff-1'] }
     });
     const staffMessage = await readUntil(/event: ticket-message/);
     assert.doesNotMatch(staffMessage, /event: ticket-customer-reply/);
+    assert.doesNotMatch(staffMessage, /event: ticket-staff-reply/);
+
+    ticketChangeStream.emit('change', {
+      operationType: 'update',
+      ns: { coll: 'player_Tickets' },
+      documentKey: { _id: 'new-ticket' },
+      updateDescription: {
+        updatedFields: {
+          'messages.3': {
+            authorID: 'staff-1',
+            content: 'A public staff response.'
+          },
+          'staffIDs.0': 'staff-1'
+        }
+      },
+      fullDocument: { userID: 'customer-1', staffIDs: ['staff-1'] }
+    });
+    const publicStaffReply = await readUntil(/event: ticket-staff-reply/);
+    assert.match(publicStaffReply, /event: ticket-staff-reply/);
 
     ticketChangeStream.emit('close');
     await new Promise((resolve) => setTimeout(resolve, 1500));
