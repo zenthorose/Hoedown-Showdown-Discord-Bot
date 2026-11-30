@@ -588,10 +588,15 @@
         <button id="install-update" type="button" hidden>Install and restart</button>
       </section>
       <p id="status" class="status" role="status" aria-live="polite"></p>
-      <div id="active-notification-repeat" class="notification-repeat-active" role="status" aria-live="polite" hidden>
-        <span id="active-notification-repeat-status"></span>
-        <button id="stop-notification-repeat" class="secondary" type="button">Stop sounds</button>
-      </div>
+      <dialog id="notification-repeat-dialog" class="ticket-dialog notification-repeat-dialog"
+        aria-labelledby="notification-repeat-dialog-title">
+        <h2 id="notification-repeat-dialog-title">Notification alert</h2>
+        <p id="notification-repeat-dialog-message"></p>
+        <div class="ticket-dialog-actions">
+          <button id="dismiss-notification-repeat" type="button">Dismiss</button>
+          <button id="snooze-notification-repeat" class="secondary" type="button">Snooze 5 minutes</button>
+        </div>
+      </dialog>
       <footer id="app-footer">Hoedown Showdown App Developed by Zenthorose 2026</footer>
     </main>
     <script src="notification-repeat.js"></script>

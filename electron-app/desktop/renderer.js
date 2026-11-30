@@ -89,6 +89,7 @@ let notificationAudioContext = null;
 let activeNotificationAudios = new Set();
 let notificationSaveQueue = Promise.resolve();
 let notificationRepeatController = null;
+let activeNotificationPromptEvent = null;
 let ticketCloseConfirmationResolver = null;
 let memberReplyConfirmationResolver = null;
 let memberReplyConfirmationPromise = null;
@@ -607,30 +608,29 @@ function reportNotificationPlaybackError(error) {
 }
 
 function renderActiveNotificationRepeat(states = []) {
-  const container = document.getElementById('active-notification-repeat');
-  const status = document.getElementById('active-notification-repeat-status');
-  if (!states.length) {
-    container.hidden = true;
-    status.textContent = '';
+  const dialog = document.getElementById('notification-repeat-dialog');
+  const message = document.getElementById('notification-repeat-dialog-message');
+  const prompts = states.filter((state) =>
+    state.mode === 'until_dismissed' && state.state !== 'snoozed'
+  );
+  const currentPrompt = prompts.find((state) =>
+    state.eventName === activeNotificationPromptEvent
+  );
+  const prompt = currentPrompt || prompts[0];
+  if (!prompt) {
+    activeNotificationPromptEvent = null;
+    if (dialog.open) dialog.close();
     return;
   }
+  activeNotificationPromptEvent = prompt.eventName;
   const labels = {
     alarm: 'Time alarm',
     newTicket: 'New ticket',
     customerReply: 'Customer reply'
   };
-  status.textContent = states.map((state) => {
-    const eventLabel = (labels[state.eventName] || 'Notification').toLowerCase();
-    if (state.mode === 'until_dismissed') {
-      return state.state === 'waiting'
-        ? `Repeating ${eventLabel} sound; next play in ${state.intervalSeconds} seconds.`
-        : `Repeating ${eventLabel} sound until dismissed.`;
-    }
-    return state.state === 'waiting'
-      ? `Repeating ${eventLabel} sound: play ${state.playNumber} of ${state.totalPlays} in ${state.intervalSeconds} seconds.`
-      : `Repeating ${eventLabel} sound: play ${state.playNumber} of ${state.totalPlays}.`;
-  }).join(' ');
-  container.hidden = false;
+  const eventLabel = labels[prompt.eventName] || 'Notification';
+  message.textContent = `${eventLabel}: sound will continue until dismissed. Snoozing pauses it for 5 minutes.`;
+  if (!dialog.open) dialog.showModal();
 }
 
 notificationRepeatController = window.hoedownNotificationRepeat.createNotificationRepeatController({
@@ -2180,8 +2180,18 @@ document.getElementById('notification-alarms').addEventListener('click', (event)
 document.getElementById('save-notification-settings').addEventListener('click', () => {
   void persistNotificationSettings();
 });
-document.getElementById('stop-notification-repeat').addEventListener('click', () => {
-  notificationRepeatController.stop();
+document.getElementById('notification-repeat-dialog').addEventListener('cancel', (event) => {
+  event.preventDefault();
+});
+document.getElementById('dismiss-notification-repeat').addEventListener('click', () => {
+  if (activeNotificationPromptEvent) {
+    notificationRepeatController.stop(activeNotificationPromptEvent);
+  }
+});
+document.getElementById('snooze-notification-repeat').addEventListener('click', () => {
+  if (activeNotificationPromptEvent) {
+    notificationRepeatController.snooze(activeNotificationPromptEvent, 5 * 60 * 1000);
+  }
 });
 
 function createMemberDetail(fieldName, label, value) {

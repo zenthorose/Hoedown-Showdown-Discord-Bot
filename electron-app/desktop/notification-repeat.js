@@ -41,6 +41,7 @@
       for (const session of sessions) {
         activeSessions.delete(session.eventName);
         session.cancelled = true;
+        session.playGeneration += 1;
         if (session.timer !== null) clearTimer(session.timer);
         if (typeof session.stopPlayback === 'function') session.stopPlayback();
       }
@@ -52,8 +53,30 @@
       if (activeSessions.get(session.eventName) !== session) return false;
       activeSessions.delete(session.eventName);
       session.cancelled = true;
+      session.playGeneration += 1;
       if (session.timer !== null) clearTimer(session.timer);
       session.stopPlayback = null;
+      publishState();
+      return true;
+    }
+
+    function snooze(eventName, delayMs) {
+      if (!Number.isInteger(delayMs) || delayMs < 1 || delayMs > 24 * 60 * 60 * 1000) {
+        throw new TypeError('Notification snooze duration is invalid.');
+      }
+      const session = activeSessions.get(eventName);
+      if (!session || session.mode !== 'until_dismissed') return false;
+      if (session.timer !== null) clearTimer(session.timer);
+      session.timer = null;
+      session.playGeneration += 1;
+      if (typeof session.stopPlayback === 'function') session.stopPlayback();
+      session.state = 'snoozed';
+      session.plays = 0;
+      session.timer = setTimer(() => {
+        session.timer = null;
+        if (activeSessions.get(session.eventName) !== session || session.cancelled) return;
+        void session.playNext();
+      }, delayMs);
       publishState();
       return true;
     }
@@ -81,15 +104,18 @@
         intervalSeconds: repeat.intervalSeconds,
         soundId,
         plays: 0,
+        playGeneration: 0,
         state: 'playing',
         timer: null,
         stopPlayback: null,
+        playNext: null,
         cancelled: false
       };
       activeSessions.set(eventName, session);
 
       const playNext = async () => {
         if (activeSessions.get(session.eventName) !== session || session.cancelled) return;
+        const playGeneration = ++session.playGeneration;
         session.state = 'playing';
         publishState();
         try {
@@ -101,7 +127,8 @@
           }
           return;
         }
-        if (activeSessions.get(session.eventName) !== session || session.cancelled) return;
+        if (activeSessions.get(session.eventName) !== session || session.cancelled ||
+            session.playGeneration !== playGeneration) return;
         session.stopPlayback = null;
         session.plays += 1;
         if (!session.enabled ||
@@ -118,11 +145,12 @@
         }, session.intervalSeconds * 1000);
       };
 
+      session.playNext = playNext;
       void playNext();
       return session;
     }
 
-    return { start, stop };
+    return { start, stop, snooze };
   }
 
   return { createNotificationRepeatController };

@@ -60,7 +60,10 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   assert.ok(html.includes('data-repeat-setting="enabled"'));
   assert.ok(html.includes('value="fixed_count"'));
   assert.ok(html.includes('value="until_dismissed"'));
-  assert.ok(html.includes('id="stop-notification-repeat"'));
+  assert.ok(html.includes('id="notification-repeat-dialog"'));
+  assert.ok(html.includes('id="dismiss-notification-repeat"'));
+  assert.ok(html.includes('id="snooze-notification-repeat"'));
+  assert.ok(html.includes('Snooze 5 minutes'));
   assert.ok(html.indexOf('src="notification-repeat.js"') < html.indexOf('src="renderer.js"'));
   assert.match(renderer, /window\.hoedown\.onNotificationAlarm\(handleNotificationAlarm\)/);
   assert.match(renderer, /window\.hoedown\.onTicketCreated\(\(\) => playNotificationEvent\('newTicket'\)\)/);

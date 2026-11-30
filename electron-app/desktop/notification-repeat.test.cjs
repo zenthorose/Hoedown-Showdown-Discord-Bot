@@ -148,3 +148,59 @@ test('stopping an active sound cancels playback without scheduling another repea
   assert.equal(stopped, true);
   assert.equal(timers.timers.length, 0);
 });
+
+test('snoozes an until-dismissed sound and resumes it after the requested delay', async () => {
+  const timers = createTimers();
+  let plays = 0;
+  const states = [];
+  const controller = createNotificationRepeatController({
+    playSound: async () => { plays += 1; },
+    onStateChange: (state) => states.push(state),
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer
+  });
+
+  controller.start({
+    eventName: 'newTicket',
+    soundId: 'builtin:classic-chime',
+    repeat: {
+      enabled: true,
+      mode: 'until_dismissed',
+      additionalPlays: 2,
+      intervalSeconds: 3
+    }
+  });
+  await flush();
+  assert.equal(plays, 1);
+  const repeatTimer = timers.timers[0];
+
+  assert.equal(controller.snooze('newTicket', 5 * 60 * 1000), true);
+  assert.equal(repeatTimer.cleared, true);
+  assert.equal(timers.timers[1].delay, 5 * 60 * 1000);
+  assert.equal(states.at(-1)[0].state, 'snoozed');
+
+  timers.timers[1].callback();
+  await flush();
+  assert.equal(plays, 2);
+  assert.equal(states.at(-1)[0].state, 'waiting');
+  assert.equal(controller.stop('newTicket'), true);
+});
+
+test('only until-dismissed notifications can be snoozed', async () => {
+  const controller = createNotificationRepeatController({
+    playSound: async () => {}
+  });
+  controller.start({
+    eventName: 'alarm',
+    soundId: 'alarm-sound',
+    repeat: {
+      enabled: true,
+      mode: 'fixed_count',
+      additionalPlays: 1,
+      intervalSeconds: 1
+    }
+  });
+  await flush();
+  assert.equal(controller.snooze('alarm', 5 * 60 * 1000), false);
+  controller.stop();
+});
