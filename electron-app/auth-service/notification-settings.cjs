@@ -4,10 +4,32 @@ const DEFAULT_NOTIFICATION_SETTINGS = Object.freeze({
     newTicket: true,
     customerReply: true
   }),
+  repeats: Object.freeze({
+    alarm: Object.freeze({
+      enabled: false,
+      mode: 'fixed_count',
+      additionalPlays: 2,
+      intervalSeconds: 5
+    }),
+    newTicket: Object.freeze({
+      enabled: false,
+      mode: 'fixed_count',
+      additionalPlays: 2,
+      intervalSeconds: 5
+    }),
+    customerReply: Object.freeze({
+      enabled: false,
+      mode: 'fixed_count',
+      additionalPlays: 2,
+      intervalSeconds: 5
+    })
+  }),
   alarms: Object.freeze([])
 });
 
 const EVENT_KEYS = Object.keys(DEFAULT_NOTIFICATION_SETTINGS.events);
+const REPEAT_KEYS = Object.keys(DEFAULT_NOTIFICATION_SETTINGS.repeats);
+const REPEAT_SETTING_KEYS = ['enabled', 'mode', 'additionalPlays', 'intervalSeconds'];
 const ALARM_KEYS = ['id', 'at', 'timeZone'];
 const ALARM_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -36,18 +58,48 @@ function isValidTimeZone(value) {
 function getDefaultNotificationSettings() {
   return {
     events: { ...DEFAULT_NOTIFICATION_SETTINGS.events },
+    repeats: Object.fromEntries(REPEAT_KEYS.map((key) => [
+      key,
+      { ...DEFAULT_NOTIFICATION_SETTINGS.repeats[key] }
+    ])),
     alarms: []
   };
 }
 
 function normalizeNotificationSettings(value) {
   if (value === undefined || value === null) return getDefaultNotificationSettings();
-  if (!hasExactKeys(value, ['events', 'alarms']) ||
+  const includesRepeatSettings = isPlainObject(value) &&
+    Object.hasOwn(value, 'repeats');
+  if ((!hasExactKeys(value, ['events', 'alarms']) &&
+       !hasExactKeys(value, ['events', 'alarms', 'repeats'])) ||
       !hasExactKeys(value.events, EVENT_KEYS) ||
       EVENT_KEYS.some((key) => typeof value.events[key] !== 'boolean') ||
       !Array.isArray(value.alarms)) {
     throw new TypeError('Notification settings are invalid.');
   }
+
+  const repeatSource = includesRepeatSettings ? value.repeats : getDefaultNotificationSettings().repeats;
+  if (!hasExactKeys(repeatSource, REPEAT_KEYS)) {
+    throw new TypeError('Notification repeat settings are invalid.');
+  }
+  const repeats = Object.fromEntries(REPEAT_KEYS.map((key) => {
+    const repeat = repeatSource[key];
+    if (!hasExactKeys(repeat, REPEAT_SETTING_KEYS) ||
+        typeof repeat.enabled !== 'boolean' ||
+        !['fixed_count', 'until_dismissed'].includes(repeat.mode) ||
+        !Number.isInteger(repeat.additionalPlays) ||
+        repeat.additionalPlays < 1 || repeat.additionalPlays > 10 ||
+        !Number.isInteger(repeat.intervalSeconds) ||
+        repeat.intervalSeconds < 1 || repeat.intervalSeconds > 60) {
+      throw new TypeError('A notification repeat setting is invalid.');
+    }
+    return [key, {
+      enabled: repeat.enabled,
+      mode: repeat.mode,
+      additionalPlays: repeat.additionalPlays,
+      intervalSeconds: repeat.intervalSeconds
+    }];
+  }));
 
   const seenIds = new Set();
   const alarms = value.alarms.map((alarm) => {
@@ -69,6 +121,7 @@ function normalizeNotificationSettings(value) {
 
   return {
     events: Object.fromEntries(EVENT_KEYS.map((key) => [key, value.events[key]])),
+    repeats,
     alarms
   };
 }

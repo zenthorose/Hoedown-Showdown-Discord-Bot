@@ -16,7 +16,10 @@ const {
 } = require('@simplewebauthn/server');
 const { generatePassword } = require('./password.cjs');
 const { createUpdateFeed } = require('./update-feed.cjs');
-const { normalizeNotificationSettings } = require('./notification-settings.cjs');
+const {
+  getDefaultNotificationSettings,
+  normalizeNotificationSettings
+} = require('./notification-settings.cjs');
 const { classifyTicketChange } = require('./ticket-notifications.cjs');
 const {
   ensureAuditPermanence,
@@ -2856,7 +2859,17 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       if (!session) return;
       let notifications;
       try {
-        notifications = normalizeNotificationSettings(req.body?.notifications);
+        const input = req.body?.notifications;
+        const preservesExistingRepeats = input && typeof input === 'object' &&
+          !Array.isArray(input) && !Object.hasOwn(input, 'repeats');
+        const compatibleInput = preservesExistingRepeats
+          ? {
+            ...input,
+            repeats: session.user.settings?.notifications?.repeats ||
+              getDefaultNotificationSettings().repeats
+          }
+          : input;
+        notifications = normalizeNotificationSettings(compatibleInput);
       } catch (error) {
         return res.status(400).json({ error: error.message });
       }

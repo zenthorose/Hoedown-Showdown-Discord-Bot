@@ -11,17 +11,73 @@ const alarm = {
   timeZone: 'America/Los_Angeles'
 };
 
-test('notification settings default event toggles on with no alarms', () => {
-  assert.deepEqual(normalizeNotificationSettings(undefined), getDefaultNotificationSettings());
+test('notification settings default event toggles on, repeats off, and no alarms', () => {
+  const defaults = getDefaultNotificationSettings();
+  assert.deepEqual(normalizeNotificationSettings(undefined), defaults);
+  assert.equal(defaults.repeats.alarm.enabled, false);
+  assert.equal(defaults.repeats.newTicket.enabled, false);
+  assert.equal(defaults.repeats.customerReply.enabled, false);
 });
 
 test('normalizes valid event toggles and one-time alarms', () => {
   const value = {
     events: { alarm: false, newTicket: true, customerReply: false },
+    repeats: {
+      alarm: {
+        enabled: true,
+        mode: 'until_dismissed',
+        additionalPlays: 2,
+        intervalSeconds: 5
+      },
+      newTicket: {
+        enabled: true,
+        mode: 'fixed_count',
+        additionalPlays: 3,
+        intervalSeconds: 2
+      },
+      customerReply: {
+        enabled: false,
+        mode: 'fixed_count',
+        additionalPlays: 1,
+        intervalSeconds: 10
+      }
+    },
     alarms: [alarm]
   };
 
   assert.deepEqual(normalizeNotificationSettings(value), value);
+});
+
+test('defaults repeat settings for older saved notification preferences', () => {
+  const legacy = {
+    events: { alarm: true, newTicket: false, customerReply: true },
+    alarms: []
+  };
+  const normalized = normalizeNotificationSettings(legacy);
+  assert.deepEqual(normalized.events, legacy.events);
+  assert.deepEqual(normalized.alarms, []);
+  assert.deepEqual(normalized.repeats, getDefaultNotificationSettings().repeats);
+});
+
+test('rejects invalid repeat modes, counts, intervals and event keys', () => {
+  const defaults = getDefaultNotificationSettings();
+  for (const repeat of [
+    { ...defaults.repeats.alarm, mode: 'forever' },
+    { ...defaults.repeats.alarm, additionalPlays: 0 },
+    { ...defaults.repeats.alarm, additionalPlays: 11 },
+    { ...defaults.repeats.alarm, intervalSeconds: 0 },
+    { ...defaults.repeats.alarm, intervalSeconds: 61 },
+    { ...defaults.repeats.alarm, enabled: 'yes' }
+  ]) {
+    assert.throws(() => normalizeNotificationSettings({
+      ...defaults,
+      repeats: { ...defaults.repeats, alarm: repeat }
+    }), /repeat setting is invalid/);
+  }
+  assert.throws(() => normalizeNotificationSettings({
+    ...defaults,
+    repeats: { ...defaults.repeats, staffChat: defaults.repeats.alarm }
+  }), /repeat settings are invalid/);
 });
 
 test('rejects invalid alarm IDs, times, timezones and duplicate IDs', () => {

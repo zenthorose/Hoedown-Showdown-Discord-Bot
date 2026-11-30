@@ -454,7 +454,7 @@
                   <div>
                     <button id="reset-theme-colors" class="secondary" type="button">Reset to defaults</button>
                     <button id="save-theme-colors" type="button">Save colors</button>
-                  </div>
+                  </section>
                 </div>
               </section>
               <section class="settings-section" aria-labelledby="notification-settings-title">
@@ -488,6 +488,66 @@
                   <label><input type="checkbox" data-notification-event="newTicket" data-notification-control> New tickets</label>
                   <label><input type="checkbox" data-notification-event="customerReply" data-notification-control> Customer ticket replies</label>
                 </fieldset>
+                <section class="notification-repeat-settings" aria-labelledby="notification-repeat-title">
+                  <h3 id="notification-repeat-title">Sound repeat behavior</h3>
+                  <p class="muted">Set repeats independently for each event. “Until dismissed” continues until you press Stop sound.</p>
+                  <div class="notification-repeat-grid">
+                    <section class="notification-repeat-card" aria-labelledby="alarm-repeat-title">
+                      <h4 id="alarm-repeat-title">Time alarms</h4>
+                      <label class="notification-repeat-toggle"><input type="checkbox" data-repeat-event="alarm" data-repeat-setting="enabled" data-notification-control> Repeat sound</label>
+                      <label>Repeat mode
+                        <select data-repeat-event="alarm" data-repeat-setting="mode" data-notification-control>
+                          <option value="fixed_count">Fixed number of repeats</option>
+                          <option value="until_dismissed">Until dismissed</option>
+                        </select>
+                      </label>
+                      <div class="notification-repeat-count-controls" data-repeat-count-controls="alarm">
+                        <label>Additional plays
+                          <input type="number" min="1" max="10" data-repeat-event="alarm" data-repeat-setting="additionalPlays" data-notification-control>
+                        </label>
+                        <label>Delay between plays (seconds)
+                          <input type="number" min="1" max="60" data-repeat-event="alarm" data-repeat-setting="intervalSeconds" data-notification-control>
+                        </label>
+                      </div>
+                    </section>
+                    <section class="notification-repeat-card" aria-labelledby="ticket-repeat-title">
+                      <h4 id="ticket-repeat-title">New tickets</h4>
+                      <label class="notification-repeat-toggle"><input type="checkbox" data-repeat-event="newTicket" data-repeat-setting="enabled" data-notification-control> Repeat sound</label>
+                      <label>Repeat mode
+                        <select data-repeat-event="newTicket" data-repeat-setting="mode" data-notification-control>
+                          <option value="fixed_count">Fixed number of repeats</option>
+                          <option value="until_dismissed">Until dismissed</option>
+                        </select>
+                      </label>
+                      <div class="notification-repeat-count-controls" data-repeat-count-controls="newTicket">
+                        <label>Additional plays
+                          <input type="number" min="1" max="10" data-repeat-event="newTicket" data-repeat-setting="additionalPlays" data-notification-control>
+                        </label>
+                        <label>Delay between plays (seconds)
+                          <input type="number" min="1" max="60" data-repeat-event="newTicket" data-repeat-setting="intervalSeconds" data-notification-control>
+                        </label>
+                      </div>
+                    </section>
+                    <section class="notification-repeat-card" aria-labelledby="reply-repeat-title">
+                      <h4 id="reply-repeat-title">Customer replies</h4>
+                      <label class="notification-repeat-toggle"><input type="checkbox" data-repeat-event="customerReply" data-repeat-setting="enabled" data-notification-control> Repeat sound</label>
+                      <label>Repeat mode
+                        <select data-repeat-event="customerReply" data-repeat-setting="mode" data-notification-control>
+                          <option value="fixed_count">Fixed number of repeats</option>
+                          <option value="until_dismissed">Until dismissed</option>
+                        </select>
+                      </label>
+                      <div class="notification-repeat-count-controls" data-repeat-count-controls="customerReply">
+                        <label>Additional plays
+                          <input type="number" min="1" max="10" data-repeat-event="customerReply" data-repeat-setting="additionalPlays" data-notification-control>
+                        </label>
+                        <label>Delay between plays (seconds)
+                          <input type="number" min="1" max="60" data-repeat-event="customerReply" data-repeat-setting="intervalSeconds" data-notification-control>
+                        </label>
+                      </div>
+                    </section>
+                  </div>
+                </section>
                 <section class="notification-alarm-section" aria-labelledby="notification-alarms-title">
                   <h3 id="notification-alarms-title">Time alarms</h3>
                   <p id="notification-timezone" class="muted"></p>
@@ -528,8 +588,13 @@
         <button id="install-update" type="button" hidden>Install and restart</button>
       </section>
       <p id="status" class="status" role="status" aria-live="polite"></p>
+      <div id="active-notification-repeat" class="notification-repeat-active" role="status" aria-live="polite" hidden>
+        <span id="active-notification-repeat-status"></span>
+        <button id="stop-notification-repeat" class="secondary" type="button">Stop sounds</button>
+      </div>
       <footer id="app-footer">Hoedown Showdown App Developed by Zenthorose 2026</footer>
     </main>
+    <script src="notification-repeat.js"></script>
     <script src="renderer.js"></script>
   </body>
 </html>

@@ -19,6 +19,7 @@ const {
   createOneTimeDownloadLink
 } = require('../one-time-downloads.cjs');
 const { DEFAULT_BOT_SETTINGS } = require('../../../database/botSettings');
+const { getDefaultNotificationSettings } = require('../notification-settings.cjs');
 const config = require('../../../config.json');
 
 class MemoryCollection {
@@ -1648,13 +1649,30 @@ test('notification event toggles and timezone-aware alarms are authenticated acc
 
     const defaultsResponse = await fetch(`${baseUrl}/api/settings`, { headers });
     const defaults = await defaultsResponse.json();
-    assert.deepEqual(defaults.notifications, {
-      events: { alarm: true, newTicket: true, customerReply: true },
-      alarms: []
-    });
+    assert.deepEqual(defaults.notifications, getDefaultNotificationSettings());
 
     const notifications = {
       events: { alarm: true, newTicket: false, customerReply: true },
+      repeats: {
+        alarm: {
+          enabled: true,
+          mode: 'until_dismissed',
+          additionalPlays: 2,
+          intervalSeconds: 5
+        },
+        newTicket: {
+          enabled: true,
+          mode: 'fixed_count',
+          additionalPlays: 3,
+          intervalSeconds: 2
+        },
+        customerReply: {
+          enabled: false,
+          mode: 'fixed_count',
+          additionalPlays: 1,
+          intervalSeconds: 10
+        }
+      },
       alarms: [{
         id: '01234567-89ab-42cd-8abc-0123456789ab',
         at: '2026-12-01T18:30:00.000Z',
@@ -1682,6 +1700,21 @@ test('notification event toggles and timezone-aware alarms are authenticated acc
     });
     assert.equal(invalid.status, 400);
     assert.deepEqual(user.settings.notifications, notifications);
+
+    const legacyClientSettings = {
+      events: { alarm: false, newTicket: true, customerReply: true },
+      alarms: []
+    };
+    const legacyClientSave = await fetch(`${baseUrl}/api/settings/notifications`, {
+      method: 'PUT',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ notifications: legacyClientSettings })
+    });
+    assert.equal(legacyClientSave.status, 200);
+    assert.deepEqual(user.settings.notifications, {
+      ...legacyClientSettings,
+      repeats: notifications.repeats
+    });
   });
 });
 

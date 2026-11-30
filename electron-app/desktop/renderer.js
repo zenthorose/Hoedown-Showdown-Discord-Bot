@@ -65,15 +65,30 @@ let settingsLoaded = false;
 let settingsLoading = false;
 let settingsBusy = false;
 let settingsGeneration = 0;
-let notificationSettings = {
-  events: { alarm: true, newTicket: true, customerReply: true },
-  alarms: []
-};
+function createDefaultNotificationSettings() {
+  const repeat = () => ({
+    enabled: false,
+    mode: 'fixed_count',
+    additionalPlays: 2,
+    intervalSeconds: 5
+  });
+  return {
+    events: { alarm: true, newTicket: true, customerReply: true },
+    repeats: {
+      alarm: repeat(),
+      newTicket: repeat(),
+      customerReply: repeat()
+    },
+    alarms: []
+  };
+}
+let notificationSettings = createDefaultNotificationSettings();
 let selectedNotificationSoundId = 'builtin:classic-chime';
 let customNotificationSounds = [];
 let notificationAudioContext = null;
-let activeNotificationAudio = null;
+let activeNotificationAudios = new Set();
 let notificationSaveQueue = Promise.resolve();
+let notificationRepeatController = null;
 let ticketCloseConfirmationResolver = null;
 let memberReplyConfirmationResolver = null;
 let memberReplyConfirmationPromise = null;
@@ -226,6 +241,23 @@ function normalizeClientNotificationSettings(value) {
   if (eventKeys.some((key) => typeof value.events[key] !== 'boolean')) {
     throw new Error('The service returned invalid notification event settings.');
   }
+  const defaultRepeats = createDefaultNotificationSettings().repeats;
+  const repeats = value.repeats === undefined ? defaultRepeats : value.repeats;
+  if (!repeats || typeof repeats !== 'object' ||
+      eventKeys.some((key) => !repeats[key] || typeof repeats[key] !== 'object')) {
+    throw new Error('The service returned invalid notification repeat settings.');
+  }
+  for (const key of eventKeys) {
+    const repeat = repeats[key];
+    if (typeof repeat.enabled !== 'boolean' ||
+        !['fixed_count', 'until_dismissed'].includes(repeat.mode) ||
+        !Number.isInteger(repeat.additionalPlays) ||
+        repeat.additionalPlays < 1 || repeat.additionalPlays > 10 ||
+        !Number.isInteger(repeat.intervalSeconds) ||
+        repeat.intervalSeconds < 1 || repeat.intervalSeconds > 60) {
+      throw new Error('The service returned invalid notification repeat settings.');
+    }
+  }
   const seen = new Set();
   const alarms = value.alarms.map((alarm) => {
     if (!alarm || typeof alarm.id !== 'string' ||
@@ -239,6 +271,12 @@ function normalizeClientNotificationSettings(value) {
   });
   return {
     events: Object.fromEntries(eventKeys.map((key) => [key, value.events[key]])),
+    repeats: Object.fromEntries(eventKeys.map((key) => [key, {
+      enabled: repeats[key].enabled,
+      mode: repeats[key].mode,
+      additionalPlays: repeats[key].additionalPlays,
+      intervalSeconds: repeats[key].intervalSeconds
+    }])),
     alarms
   };
 }
@@ -260,6 +298,15 @@ function renderNotificationSettings() {
     !customNotificationSounds.some((sound) => sound.id === selectedNotificationSoundId);
   document.querySelectorAll('[data-notification-event]').forEach((input) => {
     input.checked = notificationSettings.events[input.dataset.notificationEvent] === true;
+  });
+  document.querySelectorAll('[data-repeat-event][data-repeat-setting]').forEach((input) => {
+    const repeat = notificationSettings.repeats[input.dataset.repeatEvent];
+    const setting = input.dataset.repeatSetting;
+    input[setting === 'enabled' ? 'checked' : 'value'] = repeat[setting];
+  });
+  document.querySelectorAll('[data-repeat-count-controls]').forEach((controls) => {
+    controls.hidden = notificationSettings.repeats[controls.dataset.repeatCountControls].mode !==
+      'fixed_count';
   });
 
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -467,7 +514,7 @@ function getNotificationAudioContext() {
   return notificationAudioContext;
 }
 
-async function playNotificationSound(soundId = selectedNotificationSoundId) {
+async function playNotificationSound(soundId = selectedNotificationSoundId, session = null) {
   const patterns = {
     'builtin:classic-chime': { type: 'sine', notes: [659.25, 830.61, 987.77] },
     'builtin:soft-bell': { type: 'sine', notes: [523.25, 659.25, 783.99] },
@@ -478,6 +525,20 @@ async function playNotificationSound(soundId = selectedNotificationSoundId) {
     const context = getNotificationAudioContext();
     if (context.state === 'suspended') await context.resume();
     const start = context.currentTime + 0.02;
+    const oscillators = [];
+    let timer;
+    let resolvePlayback;
+    const playback = new Promise((resolve) => { resolvePlayback = resolve; });
+    const stopPlayback = () => {
+      clearTimeout(timer);
+      for (const oscillator of oscillators) {
+        try {
+          oscillator.stop();
+        } catch {}
+      }
+      if (session?.stopPlayback === stopPlayback) session.stopPlayback = null;
+      resolvePlayback();
+    };
     pattern.notes.forEach((frequency, index) => {
       const oscillator = context.createOscillator();
       const gain = context.createGain();
@@ -492,21 +553,50 @@ async function playNotificationSound(soundId = selectedNotificationSoundId) {
       gain.connect(context.destination);
       oscillator.start(noteStart);
       oscillator.stop(noteEnd);
+      oscillators.push(oscillator);
     });
+    if (session) session.stopPlayback = stopPlayback;
+    timer = setTimeout(stopPlayback, 700);
+    await playback;
     return;
   }
 
   const result = await window.hoedown.readNotificationSound(soundId);
   if (!result.ok) throw new Error(result.error || 'Could not load the selected custom sound.');
-  if (activeNotificationAudio) activeNotificationAudio.pause();
   const audio = new Audio(result.sound.dataUrl);
   audio.loop = false;
   audio.volume = 0.8;
-  activeNotificationAudio = audio;
-  audio.addEventListener('ended', () => {
-    if (activeNotificationAudio === audio) activeNotificationAudio = null;
+  activeNotificationAudios.add(audio);
+  let resolvePlayback;
+  let playbackError = null;
+  let playbackFinished = false;
+  const playback = new Promise((resolve) => { resolvePlayback = resolve; });
+  const finishPlayback = (error = null) => {
+    if (playbackFinished) return;
+    playbackFinished = true;
+    playbackError = error;
+    resolvePlayback();
+  };
+  const stopPlayback = () => {
+    audio.pause();
+    finishPlayback();
+  };
+  audio.addEventListener('ended', () => finishPlayback(), { once: true });
+  audio.addEventListener('error', () => {
+    finishPlayback(new Error('The selected custom sound could not be played.'));
   }, { once: true });
-  await audio.play();
+  if (session) session.stopPlayback = stopPlayback;
+  try {
+    await audio.play();
+    await playback;
+    if (playbackError) throw playbackError;
+  } catch (error) {
+    finishPlayback();
+    throw error;
+  } finally {
+    activeNotificationAudios.delete(audio);
+    if (session?.stopPlayback === stopPlayback) session.stopPlayback = null;
+  }
 }
 
 function reportNotificationPlaybackError(error) {
@@ -516,9 +606,47 @@ function reportNotificationPlaybackError(error) {
   }
 }
 
+function renderActiveNotificationRepeat(states = []) {
+  const container = document.getElementById('active-notification-repeat');
+  const status = document.getElementById('active-notification-repeat-status');
+  if (!states.length) {
+    container.hidden = true;
+    status.textContent = '';
+    return;
+  }
+  const labels = {
+    alarm: 'Time alarm',
+    newTicket: 'New ticket',
+    customerReply: 'Customer reply'
+  };
+  status.textContent = states.map((state) => {
+    const eventLabel = (labels[state.eventName] || 'Notification').toLowerCase();
+    if (state.mode === 'until_dismissed') {
+      return state.state === 'waiting'
+        ? `Repeating ${eventLabel} sound; next play in ${state.intervalSeconds} seconds.`
+        : `Repeating ${eventLabel} sound until dismissed.`;
+    }
+    return state.state === 'waiting'
+      ? `Repeating ${eventLabel} sound: play ${state.playNumber} of ${state.totalPlays} in ${state.intervalSeconds} seconds.`
+      : `Repeating ${eventLabel} sound: play ${state.playNumber} of ${state.totalPlays}.`;
+  }).join(' ');
+  container.hidden = false;
+}
+
+notificationRepeatController = window.hoedownNotificationRepeat.createNotificationRepeatController({
+  playSound: playNotificationSound,
+  onStateChange: renderActiveNotificationRepeat,
+  onError: reportNotificationPlaybackError
+});
+
 function playNotificationEvent(eventName) {
   if (!settingsLoaded || notificationSettings.events[eventName] !== true) return;
-  void playNotificationSound().catch(reportNotificationPlaybackError);
+  notificationRepeatController.stop('preview');
+  notificationRepeatController.start({
+    eventName,
+    soundId: selectedNotificationSoundId,
+    repeat: notificationSettings.repeats[eventName]
+  });
 }
 
 function handleNotificationAlarm({ alarmId } = {}) {
@@ -645,10 +773,10 @@ function showSignedOut(profileSelected = true) {
   settingsLoaded = false;
   settingsLoading = false;
   settingsBusy = false;
-  notificationSettings = {
-    events: { alarm: true, newTicket: true, customerReply: true },
-    alarms: []
-  };
+  notificationRepeatController?.stop();
+  for (const audio of activeNotificationAudios) audio.pause();
+  activeNotificationAudios.clear();
+  notificationSettings = createDefaultNotificationSettings();
   customNotificationSounds = [];
   selectedNotificationSoundId = 'builtin:classic-chime';
   notificationSaveQueue = Promise.resolve();
@@ -1992,7 +2120,12 @@ document.getElementById('notification-sound').addEventListener('change', (event)
   void selectNotificationSound(event.currentTarget.value);
 });
 document.getElementById('preview-notification-sound').addEventListener('click', () => {
-  void playNotificationSound().catch(reportNotificationPlaybackError);
+  notificationRepeatController.stop();
+  notificationRepeatController.start({
+    eventName: 'preview',
+    soundId: selectedNotificationSoundId,
+    repeat: { ...notificationSettings.repeats.alarm, enabled: false }
+  });
 });
 document.getElementById('notification-sound-upload').addEventListener('change', (event) => {
   void uploadNotificationSound(event.currentTarget.files?.[0]);
@@ -2003,6 +2136,36 @@ document.getElementById('delete-notification-sound').addEventListener('click', (
 document.querySelectorAll('[data-notification-event]').forEach((input) => {
   input.addEventListener('change', () => {
     notificationSettings.events[input.dataset.notificationEvent] = input.checked;
+    setNotificationFeedback('Unsaved changes. Save notification settings to keep them.');
+  });
+});
+document.querySelectorAll('[data-repeat-event][data-repeat-setting]').forEach((input) => {
+  input.addEventListener('change', () => {
+    const eventName = input.dataset.repeatEvent;
+    const setting = input.dataset.repeatSetting;
+    let value;
+    if (setting === 'enabled') {
+      value = input.checked;
+    } else if (setting === 'mode') {
+      value = input.value;
+    } else {
+      value = Number(input.value);
+      const inRange = setting === 'additionalPlays'
+        ? Number.isInteger(value) && value >= 1 && value <= 10
+        : Number.isInteger(value) && value >= 1 && value <= 60;
+      if (!inRange) {
+        setNotificationFeedback(
+          setting === 'additionalPlays'
+            ? 'Additional plays must be between 1 and 10.'
+            : 'The delay must be between 1 and 60 seconds.',
+          true
+        );
+        renderNotificationSettings();
+        return;
+      }
+    }
+    notificationSettings.repeats[eventName][setting] = value;
+    renderNotificationSettings();
     setNotificationFeedback('Unsaved changes. Save notification settings to keep them.');
   });
 });
@@ -2018,6 +2181,9 @@ document.getElementById('notification-alarms').addEventListener('click', (event)
 });
 document.getElementById('save-notification-settings').addEventListener('click', () => {
   void persistNotificationSettings();
+});
+document.getElementById('stop-notification-repeat').addEventListener('click', () => {
+  notificationRepeatController.stop();
 });
 
 function createMemberDetail(fieldName, label, value) {

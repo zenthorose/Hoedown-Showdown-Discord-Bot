@@ -5,7 +5,7 @@
   "main": "desktop/main.cjs",
   "scripts": {
     "start": "electron .",
-    "test": "node --test desktop/profile-store.test.cjs desktop/renderer-dom.test.cjs desktop/notification-sound-store.test.cjs desktop/alarm-scheduler.test.cjs && npm --prefix auth-service test && npm --prefix account-manager test",
+    "test": "node --test desktop/profile-store.test.cjs desktop/renderer-dom.test.cjs desktop/notification-sound-store.test.cjs desktop/alarm-scheduler.test.cjs desktop/notification-repeat.test.cjs && npm --prefix auth-service test && npm --prefix account-manager test",
     "build:win": "node scripts/validate-build-config.cjs && electron-builder --win nsis --publish never",
     "build:portable": "node scripts/validate-build-config.cjs && electron-builder --win portable --publish never",
     "account-manager": "npm --prefix account-manager start"
