@@ -329,6 +329,7 @@ async function withServer(run, options = {}) {
     syncTicketStaffChat: options.syncTicketStaffChat,
     editTicketReply: options.editTicketReply,
     closeTicket: options.closeTicket,
+    createStaffTicket: options.createStaffTicket,
     syncRoundDraftPreview: options.syncRoundDraftPreview,
     grabRoundReactions: options.grabRoundReactions,
     canGrabRoundReactions: options.canGrabRoundReactions,
@@ -2861,6 +2862,73 @@ test('round action status restores its last clicker from the saved Team Check dr
         startedAt: generatedAt
       }
     }])
+  });
+});
+
+test('opening a ticket requires staff access and a registered member', async () => {
+  let canOpenTickets = false;
+  let creationRequest = null;
+  await withServer(async ({ baseUrl, password }) => {
+    const request = (targetDiscordId, headers = {}) => fetch(`${baseUrl}/api/tickets/open`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ targetDiscordId })
+    });
+    assert.equal((await request('234567890123456789')).status, 401);
+
+    const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo(
+          '41234567-89ab-42cd-8abc-0123456789ab',
+          '51234567-89ab-42cd-8abc-0123456789ab'
+        )
+      })
+    });
+    const { token } = await loginResponse.json();
+    const headers = { authorization: `Bearer ${token}` };
+
+    canOpenTickets = true;
+    assert.equal((await request('invalid', headers)).status, 400);
+    canOpenTickets = false;
+    assert.equal((await request('234567890123456789', headers)).status, 403);
+    canOpenTickets = true;
+    assert.equal((await request('345678901234567890', headers)).status, 404);
+
+    const response = await request('234567890123456789', headers);
+    assert.equal(response.status, 201);
+    const result = await response.json();
+    assert.deepEqual(result.ticket, {
+      collectionName: 'member.one_Tickets',
+      ticketId: '0123456789abcdef01234567'
+    });
+    assert.equal(result.warning, 'The member could not be notified by DM.');
+    assert.deepEqual(creationRequest, {
+      targetDiscordId: '234567890123456789',
+      staffDiscordId: '123456789012345678'
+    });
+  }, {
+    discordId: '123456789012345678',
+    memberRecords: [{
+      _id: '234567890123456789',
+      discordId: '234567890123456789',
+      username: 'member.one'
+    }],
+    canGrabRoundReactions: async () => canOpenTickets,
+    createStaffTicket: async (input) => {
+      creationRequest = input;
+      return {
+        ok: true,
+        ticket: {
+          collectionName: 'member.one_Tickets',
+          ticketId: '0123456789abcdef01234567'
+        },
+        warning: 'The member could not be notified by DM.'
+      };
+    }
   });
 });
 

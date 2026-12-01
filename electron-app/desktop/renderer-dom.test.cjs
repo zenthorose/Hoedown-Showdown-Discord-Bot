@@ -62,6 +62,13 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   assert.ok(html.includes('id="confirm-round-unoptin"'));
   assert.ok(html.includes('id="cancel-round-unoptin"'));
   assert.ok(html.indexOf('id="round-unoptin-submit"') < html.indexOf('id="grab-round-reactions"'));
+  assert.ok(html.includes('id="ticket-create-member"'));
+  assert.ok(html.includes('id="ticket-create-options"'));
+  assert.ok(html.includes('id="ticket-create-submit"'));
+  assert.ok(html.includes('id="ticket-create-confirmation"'));
+  assert.ok(html.includes('id="ticket-create-confirmation-message"'));
+  assert.ok(html.includes('id="confirm-ticket-create"'));
+  assert.ok(html.includes('id="cancel-ticket-create"'));
   assert.doesNotMatch(html, /class="notification-event-list"/);
   assert.equal((html.match(/class="notification-toggle-row"/g) || []).length, 4);
   assert.equal((html.match(/class="notification-event-toggle"/g) || []).length, 4);
@@ -96,5 +103,7 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   assert.match(renderer, /window\.hoedown\.onTicketStaffReply\(\(\) => playNotificationEvent\('staffReply'\)\)/);
   assert.match(renderer, /window\.hoedown\.unoptInRoundMember\(target\.discordId\)/);
   assert.match(renderer, /if \(!await confirmRoundUnoptIn\(targetName\)\) return/);
+  assert.match(renderer, /window\.hoedown\.createSupportTicket\(target\.discordId\)/);
+  assert.match(renderer, /if \(!await confirmTicketCreate\(targetName\)\) return/);
   assert.doesNotMatch(renderer, /\bactiveNotificationAudio\b/);
 });

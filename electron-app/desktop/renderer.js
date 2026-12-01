@@ -62,6 +62,7 @@ let personTicketsError = '';
 let selectedPersonSummary = null;
 let selectedTicketSummary = null;
 let ticketActionInProgress = false;
+let ticketCreatePending = false;
 let settingsLoaded = false;
 let settingsLoading = false;
 let settingsBusy = false;
@@ -847,6 +848,11 @@ function showSignedOut(profileSelected = true) {
   document.getElementById('ticket-search').value = '';
   document.getElementById('ticket-from').value = '';
   document.getElementById('ticket-to').value = '';
+  document.getElementById('ticket-create-member').value = '';
+  document.getElementById('ticket-create-status').hidden = true;
+  document.getElementById('ticket-create-status').textContent = '';
+  ticketCreatePending = false;
+  updateTicketCreateButton();
   document.getElementById('person-tickets-view').hidden = true;
   document.getElementById('ticket-list-view').hidden = false;
   document.getElementById('ticket-person-summary').textContent = '';
@@ -2734,6 +2740,7 @@ async function loadMembers(options = {}) {
     updateAvoidMemberOptions();
     renderMembers();
     renderRoundReplacementMembers();
+    updateTicketCreateOptions();
     if (result.truncated) {
       document.getElementById('members-summary').textContent += ' Only the first 5,000 records are shown.';
     }
@@ -2751,6 +2758,7 @@ async function loadMembers(options = {}) {
       !membersLoaded || !memberRecords.some((member) => member.username);
     updateRoundDraftControls();
     renderRoundReplacementMembers();
+    updateTicketCreateButton();
     if (memberResyncPending) {
       memberResyncPending = false;
       void loadMembers({ preserveEdits: true });
@@ -3530,6 +3538,53 @@ function memberPickerLabel(member) {
   return `${name} — ${account}`;
 }
 
+function getSelectedTicketCreateMember() {
+  const value = document.getElementById('ticket-create-member').value.trim();
+  return memberRecords.find((member) =>
+    /^\d{17,20}$/.test(member.discordId || '') &&
+    member.username &&
+    memberPickerLabel(member) === value
+  ) || null;
+}
+
+function updateTicketCreateOptions() {
+  const datalist = document.getElementById('ticket-create-options');
+  if (!datalist) return;
+  const options = memberRecords
+    .filter((member) => /^\d{17,20}$/.test(member.discordId || '') && member.username)
+    .map((member) => {
+      const option = document.createElement('option');
+      option.value = memberPickerLabel(member);
+      return option;
+    });
+  datalist.replaceChildren(...options);
+  updateTicketCreateButton();
+}
+
+function updateTicketCreateButton() {
+  const button = document.getElementById('ticket-create-submit');
+  if (button) {
+    button.disabled = !membersLoaded || ticketCreatePending || !getSelectedTicketCreateMember();
+  }
+}
+
+function confirmTicketCreate(memberName) {
+  const dialog = document.getElementById('ticket-create-confirmation');
+  document.getElementById('ticket-create-confirmation-message').textContent =
+    `Open a new support ticket for ${memberName}? This creates a private staff channel and sends the member a DM that support has contacted them.`;
+  dialog.returnValue = '';
+  return new Promise((resolve, reject) => {
+    const onClose = () => resolve(dialog.returnValue === 'open');
+    dialog.addEventListener('close', onClose, { once: true });
+    try {
+      dialog.showModal();
+    } catch (error) {
+      dialog.removeEventListener('close', onClose);
+      reject(error);
+    }
+  });
+}
+
 function getSelectedRoundUnoptInMember() {
   const value = document.getElementById('round-unoptin-member').value.trim();
   return memberRecords.find((member) =>
@@ -4125,6 +4180,53 @@ document.getElementById('grab-round-reactions').addEventListener('click', async 
     applyRoundActionState(roundActionState);
     void refreshRoundActionStatus();
   }
+});
+document.getElementById('ticket-create-member').addEventListener('focus', () => {
+  if (!membersLoaded && !membersLoading) void loadMembers();
+});
+document.getElementById('ticket-create-member').addEventListener('input', () => {
+  document.getElementById('ticket-create-status').hidden = true;
+  updateTicketCreateButton();
+});
+document.getElementById('ticket-create-submit').addEventListener('click', async () => {
+  const target = getSelectedTicketCreateMember();
+  if (!target || ticketCreatePending) return;
+  const input = document.getElementById('ticket-create-member');
+  const status = document.getElementById('ticket-create-status');
+  const targetName = target.nickname || target.username;
+  ticketCreatePending = true;
+  updateTicketCreateButton();
+  try {
+    if (!await confirmTicketCreate(targetName)) return;
+    status.hidden = false;
+    status.textContent = `Opening a support ticket for ${targetName}…`;
+    const result = await window.hoedown.createSupportTicket(target.discordId);
+    if (!result.ok) {
+      const partialWarning = result.partial
+        ? ' The ticket may have been partially created; do not retry.'
+        : '';
+      throw new Error(`${result.error || 'Could not open a support ticket.'}${partialWarning}`);
+    }
+
+    status.textContent = result.warning
+      ? `Opened a support ticket for ${targetName}. ${result.warning}`
+      : `Opened a support ticket for ${targetName}.`;
+    input.value = '';
+    ticketsLoaded = false;
+    void loadTickets(1);
+  } catch (error) {
+    status.hidden = false;
+    status.textContent = error.message || 'Could not open a support ticket.';
+  } finally {
+    ticketCreatePending = false;
+    updateTicketCreateButton();
+  }
+});
+document.getElementById('confirm-ticket-create').addEventListener('click', () => {
+  document.getElementById('ticket-create-confirmation').close('open');
+});
+document.getElementById('cancel-ticket-create').addEventListener('click', () => {
+  document.getElementById('ticket-create-confirmation').close('cancel');
 });
 document.getElementById('ticket-filters').addEventListener('submit', (event) => {
   event.preventDefault();

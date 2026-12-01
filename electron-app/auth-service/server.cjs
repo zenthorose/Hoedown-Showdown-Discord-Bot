@@ -8,6 +8,7 @@ const rateLimit = require('express-rate-limit');
 const helmet = require('helmet');
 const { BSON, MongoClient, ObjectId } = require('mongodb');
 const bcrypt = require('bcryptjs');
+const { ChannelType, EmbedBuilder, PermissionFlagsBits } = require('discord.js');
 const {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -610,6 +611,7 @@ function createApp({
   syncTicketStaffChat: syncTicketStaffChatCallback,
   editTicketReply: editTicketReplyCallback,
   closeTicket: closeTicketCallback,
+  createStaffTicket: createStaffTicketCallback,
   saveAvoidRelationships,
   roundDraftCollection,
   roundAvoidsCollection,
@@ -3225,6 +3227,61 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.post('/api/tickets/open', limited(10), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!MEMBER_ID_PATTERN.test(session.user.discordId || '')) {
+        return res.status(403).json({ error: 'Link your Discord account before opening a ticket.' });
+      }
+      if (typeof createStaffTicketCallback !== 'function') {
+        return res.status(503).json({ error: 'Staff ticket creation is not available right now.' });
+      }
+      if (typeof canGrabRoundReactions !== 'function' ||
+          !await canGrabRoundReactions(session.user.discordId)) {
+        return res.status(403).json({ error: 'Your linked Discord account does not have an allowed staff role.' });
+      }
+
+      const targetDiscordId = typeof req.body?.targetDiscordId === 'string'
+        ? req.body.targetDiscordId.trim()
+        : '';
+      if (!MEMBER_ID_PATTERN.test(targetDiscordId)) {
+        return res.status(400).json({ error: 'Select a valid member to open a ticket with.' });
+      }
+      if (!members) return res.status(503).json({ error: 'The member directory is not configured.' });
+      const member = await members.findOne({ _id: targetDiscordId }, { projection: { _id: 1 } });
+      if (!member) return res.status(404).json({ error: 'That member is not in the member directory.' });
+
+      const result = await createStaffTicketCallback({
+        targetDiscordId,
+        staffDiscordId: session.user.discordId
+      });
+      if (!result || result.ok !== true) {
+        const statusCode = Number.isInteger(result?.statusCode)
+          ? result.statusCode
+          : result?.partial
+            ? 502
+            : 503;
+        return res.status(statusCode).json({
+          error: result?.error || 'Could not open a ticket for this member.',
+          partial: result?.partial === true
+        });
+      }
+      if (!result.ticket || typeof result.ticket.collectionName !== 'string' ||
+          typeof result.ticket.ticketId !== 'string') {
+        throw new Error('Ticket creation returned an invalid ticket reference.');
+      }
+
+      broadcastTicketsResync();
+      return res.status(201).json({
+        ticket: result.ticket,
+        warning: typeof result.warning === 'string' ? result.warning : ''
+      });
+    } catch (error) {
+      return sendError(res, error, 'Staff ticket creation failed:');
+    }
+  });
+
   app.get('/api/ticket-people', limited(30), async (req, res) => {
     try {
       const session = await readSession(req, res);
@@ -5264,6 +5321,141 @@ async function createRuntime({
     const ticketManager = discordClient && ticketDatabase
       ? require('../../database/ticketManager')
       : null;
+    const createStaffTicket = ticketManager && typeof ticketManager.ensureTicketOpen === 'function' &&
+      discordClient && discordGuildId && ticketDatabase
+      ? async ({ targetDiscordId, staffDiscordId }) => {
+        if (!discordClient.isReady()) {
+          return { ok: false, statusCode: 503, error: 'The Discord bot is not ready to open tickets.' };
+        }
+
+        let guild;
+        let target;
+        let staff;
+        try {
+          guild = discordClient.guilds.cache.get(discordGuildId)
+            || await discordClient.guilds.fetch(discordGuildId);
+          [target, staff] = await Promise.all([
+            discordClient.users.fetch(targetDiscordId),
+            discordClient.users.fetch(staffDiscordId)
+          ]);
+        } catch (error) {
+          console.error('Could not load a Discord account for ticket creation:', error);
+          return { ok: false, error: 'Could not access the selected member or your linked Discord account.' };
+        }
+        if (!target || !staff || typeof target.username !== 'string' || !target.username) {
+          return { ok: false, error: 'The selected member or your linked Discord account is unavailable.' };
+        }
+
+        const collectionName = `${target.username}_Tickets`;
+        if (!isTicketCollectionName(collectionName)) {
+          return { ok: false, error: 'The selected Discord username cannot be used for a ticket archive.' };
+        }
+        const ticketCollection = ticketDatabase.collection(collectionName);
+        const existingTicket = await ticketCollection.findOne({
+          userID: target.id,
+          status: 'Open'
+        });
+        if (existingTicket) {
+          return {
+            ok: false,
+            statusCode: 409,
+            error: 'This member already has an open ticket. Select them from ticket history to open it.'
+          };
+        }
+
+        const categoryName = 'Support Tickets';
+        const category = guild.channels.cache.find((channel) =>
+          channel.name === categoryName && channel.type === ChannelType.GuildCategory
+        ) || await guild.channels.create({
+          name: categoryName,
+          type: ChannelType.GuildCategory
+        });
+        const channelName = target.username.toLowerCase()
+          .replace(/[^a-z0-9-_]/g, '-')
+          .replace(/-+/g, '-')
+          .slice(0, 90) || `ticket-${target.id.slice(-6)}`;
+        const existingChannel = guild.channels.cache.find((channel) =>
+          channel.name === channelName && channel.parentId === category.id
+        );
+        if (existingChannel) {
+          return {
+            ok: false,
+            statusCode: 409,
+            error: 'A ticket channel already exists for this member. Open their existing ticket from ticket history.'
+          };
+        }
+
+        const staffRoleIds = [...new Set((Array.isArray(config.allowedRoles) ? config.allowedRoles : [])
+          .filter((roleId) => MEMBER_ID_PATTERN.test(roleId)))];
+        const channel = await guild.channels.create({
+          name: channelName,
+          type: ChannelType.GuildText,
+          parent: category.id,
+          topic: `Ticket for ${target.tag} (${target.id})`,
+          permissionOverwrites: [
+            { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+            ...staffRoleIds.map((roleId) => ({
+              id: roleId,
+              allow: [
+                PermissionFlagsBits.ViewChannel,
+                PermissionFlagsBits.SendMessages,
+                PermissionFlagsBits.ReadMessageHistory
+              ]
+            }))
+          ]
+        });
+
+        try {
+          await ticketManager.ensureTicketOpen(channel, target, staffDiscordId);
+        } catch (error) {
+          console.error('Ticket channel was created but the ticket archive could not be saved:', error);
+          return {
+            ok: false,
+            partial: true,
+            statusCode: 502,
+            error: 'The ticket channel was created, but its archive could not be saved. Do not retry; contact an administrator.'
+          };
+        }
+
+        const ticket = await ticketCollection.findOne({ ticketChannelID: channel.id });
+        if (!ticket) {
+          return {
+            ok: false,
+            partial: true,
+            statusCode: 502,
+            error: 'The ticket channel was created, but its archive could not be loaded. Do not retry; contact an administrator.'
+          };
+        }
+
+        let warning = '';
+        try {
+          const embed = new EmbedBuilder()
+            .setColor('Green')
+            .setAuthor({ name: staff.tag, iconURL: staff.displayAvatarURL() })
+            .setDescription(`Ticket manually created for **${target.tag}** by staff.`)
+            .setTimestamp();
+          await channel.send({
+            content: `🎟️ **New Support Ticket (Created by Staff)**\nFor: **${target.tag}**\nID: ${target.id}`,
+            embeds: [embed]
+          });
+        } catch (error) {
+          console.error('Ticket was created, but its channel welcome message could not be posted:', error);
+          warning = 'The ticket was opened, but its staff-channel welcome message could not be posted.';
+        }
+        try {
+          await target.send('📩 A support ticket has been created for you by staff.');
+        } catch (error) {
+          console.error('Ticket was created, but the member could not be notified by DM:', error);
+          warning = [warning, 'The member could not be notified by DM.'].filter(Boolean).join(' ');
+        }
+
+        return {
+          ok: true,
+          ticket: serializeTicketSummary(ticket, collectionName),
+          warning
+        };
+      }
+      : null;
     const closeTicketAndSave = ticketManager && ticketManager.closeTicketAndSave;
     const recordTicketMessage = ticketManager && ticketManager.recordTicketMessage;
     const staffChatSyncs = new Map();
@@ -5815,6 +6007,7 @@ async function createRuntime({
       syncTicketStaffChat,
       editTicketReply,
       closeTicket,
+      createStaffTicket,
       grabRoundReactions,
       canGrabRoundReactions,
       unoptInPlayer,

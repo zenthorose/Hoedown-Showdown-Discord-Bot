@@ -1394,6 +1394,52 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.handle('tickets:create', async (event, input) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted ticket creation request.');
+    }
+    if (!input || typeof input.targetDiscordId !== 'string' ||
+        !/^\d{17,20}$/.test(input.targetDiscordId.trim())) {
+      return { ok: false, error: 'Select a valid member to open a ticket with.' };
+    }
+    try {
+      if (!sessionToken) sessionToken = await readToken();
+      if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
+      const { response, data } = await requestApi('/api/tickets/open', {
+        method: 'POST',
+        token: sessionToken,
+        body: { targetDiscordId: input.targetDiscordId.trim() },
+        timeoutMs: 60000
+      });
+      if (response.status === 401) {
+        await clearToken();
+        sendStatus({ signedIn: false, error: data.error || 'Your session expired. Sign in again.' });
+        return { ok: false, error: data.error || 'Your session expired. Sign in again.' };
+      }
+      if (!response.ok) {
+        return {
+          ok: false,
+          error: data.error || 'Could not open a ticket for this member.',
+          partial: data.partial === true
+        };
+      }
+      if (!data.ticket || typeof data.ticket.ticketId !== 'string' ||
+          typeof data.ticket.collectionName !== 'string' || typeof data.warning !== 'string') {
+        throw new Error('The service returned an invalid ticket creation result.');
+      }
+      return { ok: true, warning: data.warning };
+    } catch (error) {
+      if (error.name === 'AbortError') {
+        return {
+          ok: false,
+          partial: true,
+          error: 'Ticket creation timed out. The server may still finish; refresh ticket history before retrying.'
+        };
+      }
+      return { ok: false, error: error.message || 'Could not reach the ticket service.' };
+    }
+  });
+
   ipcMain.handle('tickets:get', async (event, input) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
       throw new Error('Untrusted ticket transcript request.');

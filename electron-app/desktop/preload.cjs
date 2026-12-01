@@ -61,6 +61,8 @@ contextBridge.exposeInMainWorld('hoedown', {
   getTicketsForPerson: (personId) => ipcRenderer.invoke('tickets:person', personId),
   getTicket: (collectionName, ticketId, options) =>
     ipcRenderer.invoke('tickets:get', { collectionName, ticketId, ...options }),
+  createSupportTicket: (targetDiscordId) =>
+    ipcRenderer.invoke('tickets:create', { targetDiscordId }),
   sendTicketReply: (input) => ipcRenderer.invoke('tickets:reply', input),
   sendTicketStaffMessage: (input) => ipcRenderer.invoke('tickets:staff-chat', input),
   editTicketReply: (input) => ipcRenderer.invoke('tickets:edit-reply', input),
