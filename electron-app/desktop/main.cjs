@@ -1446,6 +1446,63 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.handle('tickets:clear-bot-messages', async (event, input) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted ticket message-clear request.');
+    }
+    if (!input || typeof input.collectionName !== 'string' ||
+        !input.collectionName.endsWith('_Tickets') ||
+        Buffer.byteLength(input.collectionName, 'utf8') > 120 ||
+        input.collectionName.includes('\0') ||
+        input.collectionName.includes('$') ||
+        input.collectionName.startsWith('system.') ||
+        typeof input.ticketId !== 'string' || !/^[a-f\d]{24}$/i.test(input.ticketId)) {
+      return { ok: false, error: 'Select a valid open ticket.' };
+    }
+    try {
+      if (!sessionToken) sessionToken = await readToken();
+      if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
+      const route = `/api/tickets/${encodeURIComponent(input.collectionName)}/${encodeURIComponent(input.ticketId)}/clear-bot-messages`;
+      const { response, data } = await requestApi(route, {
+        method: 'POST',
+        token: sessionToken,
+        timeoutMs: 120000
+      });
+      if (response.status === 401) {
+        await clearToken();
+        sendStatus({ signedIn: false, error: data.error || 'Your session expired. Sign in again.' });
+        return { ok: false, error: data.error || 'Your session expired. Sign in again.' };
+      }
+      if (!response.ok) {
+        return {
+          ok: false,
+          error: data.error || 'Could not clear the bot messages.',
+          partial: data.partial === true
+        };
+      }
+      if (!Number.isSafeInteger(data.deletedCount) || data.deletedCount < 0 ||
+          !Number.isSafeInteger(data.failedCount) || data.failedCount < 0) {
+        throw new Error('The service returned an invalid message-clear result.');
+      }
+      return { ok: true, deletedCount: data.deletedCount, failedCount: data.failedCount };
+    } catch (error) {
+      if (error.name === 'AbortError') {
+        return {
+          ok: false,
+          partial: true,
+          error: 'Clearing timed out; some messages may already have been deleted. Check the member’s DMs before retrying.'
+        };
+      }
+      if (error.message === 'fetch failed' && typeof error.cause?.code === 'string') {
+        return {
+          ok: false,
+          error: `Could not reach the ticket service (${error.cause.code}). Check your connection and try again.`
+        };
+      }
+      return { ok: false, error: error.message || 'Could not reach the ticket service.' };
+    }
+  });
+
   ipcMain.handle('tickets:get', async (event, input) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
       throw new Error('Untrusted ticket transcript request.');

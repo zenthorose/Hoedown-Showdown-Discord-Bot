@@ -329,6 +329,7 @@ async function withServer(run, options = {}) {
     syncTicketStaffChat: options.syncTicketStaffChat,
     editTicketReply: options.editTicketReply,
     closeTicket: options.closeTicket,
+    clearTicketBotMessages: options.clearTicketBotMessages,
     createStaffTicket: options.createStaffTicket,
     syncRoundDraftPreview: options.syncRoundDraftPreview,
     grabRoundReactions: options.grabRoundReactions,
@@ -3401,6 +3402,110 @@ test('open tickets can be closed normally or silently by linked staff', async ()
       closeCalls.push({ ticket, collectionName, mode, closedByID });
       ticket.status = 'Closed';
       return { ok: true };
+    }
+  });
+});
+
+test('clearing ticket bot DMs requires linked staff and leaves the saved ticket intact', async () => {
+  const openTicketId = new ObjectId();
+  const closedTicketId = new ObjectId();
+  const ticketDatabase = new MemoryTicketDatabase({
+    player_Tickets: [
+      {
+        _id: openTicketId,
+        username: 'player',
+        userID: '234567890123456789',
+        ticketChannelID: '345678901234567890',
+        status: 'Open',
+        messages: [{ mirrorMessageID: '456789012345678901', content: 'Keep this transcript.' }]
+      },
+      {
+        _id: closedTicketId,
+        username: 'player',
+        userID: '234567890123456789',
+        ticketChannelID: '567890123456789012',
+        status: 'Closed'
+      }
+    ]
+  });
+  const originalMessages = JSON.parse(JSON.stringify(
+    ticketDatabase.collection('player_Tickets').items[0].messages
+  ));
+  const clearCalls = [];
+  await withServer(async ({ baseUrl, password }) => {
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab')
+      })
+    });
+    const { token } = await login.json();
+    const route = (ticketId) =>
+      `${baseUrl}/api/tickets/player_Tickets/${ticketId.toHexString()}/clear-bot-messages`;
+
+    const unauthorized = await fetch(route(openTicketId), { method: 'POST' });
+    assert.equal(unauthorized.status, 401);
+
+    const headers = { authorization: `Bearer ${token}` };
+    const cleared = await fetch(route(openTicketId), { method: 'POST', headers });
+    assert.equal(cleared.status, 200);
+    assert.deepEqual(await cleared.json(), { deletedCount: 4, failedCount: 1 });
+    assert.equal(clearCalls.length, 1);
+    assert.equal(clearCalls[0].ticket._id.toHexString(), openTicketId.toHexString());
+    assert.equal(clearCalls[0].collectionName, 'player_Tickets');
+    assert.equal(clearCalls[0].staffDiscordId, '123456789012345678');
+    assert.deepEqual(ticketDatabase.collection('player_Tickets').items[0].messages, originalMessages);
+
+    const closed = await fetch(route(closedTicketId), { method: 'POST', headers });
+    assert.equal(closed.status, 409);
+    assert.equal(clearCalls.length, 1);
+  }, {
+    ticketDatabase,
+    discordId: '123456789012345678',
+    clearTicketBotMessages: async (input) => {
+      clearCalls.push(input);
+      return { ok: true, deletedCount: 4, failedCount: 1 };
+    }
+  });
+});
+
+test('ticket bot DM clearing requires a linked Discord account', async () => {
+  const ticketId = new ObjectId();
+  const ticketDatabase = new MemoryTicketDatabase({
+    player_Tickets: [{
+      _id: ticketId,
+      userID: '234567890123456789',
+      ticketChannelID: '345678901234567890',
+      status: 'Open'
+    }]
+  });
+  let clearCalls = 0;
+  await withServer(async ({ baseUrl, password }) => {
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab')
+      })
+    });
+    const { token } = await login.json();
+    const response = await fetch(
+      `${baseUrl}/api/tickets/player_Tickets/${ticketId.toHexString()}/clear-bot-messages`,
+      { method: 'POST', headers: { authorization: `Bearer ${token}` } }
+    );
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /administrator must link/i);
+    assert.equal(clearCalls, 0);
+  }, {
+    ticketDatabase,
+    clearTicketBotMessages: async () => {
+      clearCalls += 1;
+      return { ok: true, deletedCount: 0, failedCount: 0 };
     }
   });
 });

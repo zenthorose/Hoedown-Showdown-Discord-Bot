@@ -425,11 +425,21 @@
                     <p id="ticket-reply-status" class="ticket-reply-status" role="status" aria-live="polite"></p>
                     <div class="ticket-reply-buttons">
                       <button id="ticket-message-submit" type="submit">Send reply</button>
+                      <button id="clear-ticket-bot-messages" class="danger" type="button">Clear bot DMs</button>
                       <button id="close-ticket-button" class="danger" type="button">Close ticket</button>
                     </div>
                   </div>
                 </form>
+                <p id="ticket-clear-status" class="ticket-clear-status" role="status" aria-live="polite" hidden></p>
                 <p id="ticket-close-status" class="ticket-close-status" role="status" aria-live="polite" hidden></p>
+                <dialog id="ticket-clear-confirmation" class="ticket-dialog">
+                  <h2>Clear bot messages?</h2>
+                  <p>This removes up to the 100 most recent messages sent by this bot in the member’s DMs, across all tickets. Staff and member messages are left alone, and the saved ticket transcript is not changed.</p>
+                  <div class="ticket-dialog-actions">
+                    <button id="confirm-ticket-clear" class="danger" type="button">Clear bot DMs</button>
+                    <button id="cancel-ticket-clear" class="secondary" type="button" autofocus>Cancel</button>
+                  </div>
+                </dialog>
                 <dialog id="ticket-close-options" class="ticket-dialog">
                   <h2>Close ticket</h2>
                   <p>Choose how this ticket should be closed.</p>

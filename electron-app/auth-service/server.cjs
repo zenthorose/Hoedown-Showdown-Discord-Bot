@@ -611,6 +611,7 @@ function createApp({
   syncTicketStaffChat: syncTicketStaffChatCallback,
   editTicketReply: editTicketReplyCallback,
   closeTicket: closeTicketCallback,
+  clearTicketBotMessages: clearTicketBotMessagesCallback,
   createStaffTicket: createStaffTicketCallback,
   saveAvoidRelationships,
   roundDraftCollection,
@@ -3823,6 +3824,62 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.post('/api/tickets/:collectionName/:ticketId/clear-bot-messages', limited(10), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!ticketDatabase) return res.status(503).json({ error: 'Ticket data is not configured.' });
+      if (typeof clearTicketBotMessagesCallback !== 'function') {
+        return res.status(503).json({ error: 'Clearing ticket bot messages is not available.' });
+      }
+
+      const { collectionName, ticketId } = req.params;
+      if (!isTicketCollectionName(collectionName) || !/^[a-f\d]{24}$/i.test(ticketId)) {
+        return res.status(400).json({ error: 'A valid ticket reference is required.' });
+      }
+      if (!MEMBER_ID_PATTERN.test(session.user.discordId || '')) {
+        return res.status(409).json({ error: 'An administrator must link a Discord account before clearing ticket messages.' });
+      }
+
+      const ticket = await ticketDatabase.collection(collectionName).findOne({
+        _id: new ObjectId(ticketId)
+      });
+      if (!ticket) return res.status(404).json({ error: 'Ticket not found.' });
+      if (typeof ticket.status !== 'string' || ticket.status.toLocaleLowerCase('en') !== 'open') {
+        return res.status(409).json({ error: 'Bot messages can only be cleared from an open ticket.' });
+      }
+      if (!MEMBER_ID_PATTERN.test(ticket.userID || '') ||
+          typeof ticket.ticketChannelID !== 'string' || !ticket.ticketChannelID) {
+        return res.status(409).json({ error: 'This ticket is missing its Discord recipient or channel.' });
+      }
+
+      const result = await clearTicketBotMessagesCallback({
+        ticket,
+        collectionName,
+        staffDiscordId: session.user.discordId
+      });
+      if (!result || result.ok !== true) {
+        return res.status(result?.partial ? 502 : 503).json({
+          error: result?.error || 'The bot messages could not be cleared.',
+          partial: result?.partial === true
+        });
+      }
+      if (!Number.isSafeInteger(result.deletedCount) || result.deletedCount < 0 ||
+          !Number.isSafeInteger(result.failedCount) || result.failedCount < 0) {
+        return res.status(502).json({
+          error: 'The clear operation completed, but its result could not be verified.',
+          partial: true
+        });
+      }
+      return res.status(200).json({
+        deletedCount: result.deletedCount,
+        failedCount: result.failedCount
+      });
+    } catch (error) {
+      return sendError(res, error, 'Ticket bot-message clearing failed:');
+    }
+  });
+
   app.patch('/api/tickets/:collectionName/:ticketId/messages/:mirrorMessageID', limited(30), async (req, res) => {
     try {
       const session = await readSession(req, res);
@@ -5620,6 +5677,58 @@ async function createRuntime({
         return { ok: true, authorName: staffProfile.tag };
       }
       : null;
+    const clearTicketBotMessages = discordClient && ticketDatabase
+      ? async ({ ticket }) => {
+        if (!discordClient.isReady()) {
+          return { ok: false, error: 'The Discord bot is not ready to clear ticket messages.' };
+        }
+
+        let recipient;
+        try {
+          recipient = await discordClient.users.fetch(ticket.userID);
+        } catch (error) {
+          console.error('Could not load the member account for ticket message clearing:', error);
+          return { ok: false, error: 'Could not access the ticket recipient.' };
+        }
+        if (!recipient || typeof recipient.createDM !== 'function') {
+          return { ok: false, error: 'The ticket recipient is unavailable.' };
+        }
+
+        let dmChannel;
+        let recentMessages;
+        try {
+          dmChannel = await recipient.createDM();
+          recentMessages = await dmChannel.messages.fetch({ limit: 100 });
+        } catch (error) {
+          console.error('Could not load recent member DM messages for ticket clearing:', error);
+          return { ok: false, error: 'Could not access the member’s recent DMs.' };
+        }
+        const botUserId = discordClient.user?.id;
+        if (typeof botUserId !== 'string' || typeof recentMessages?.values !== 'function') {
+          return { ok: false, error: 'The bot or member DM history is unavailable.' };
+        }
+
+        const botMessages = [...recentMessages.values()]
+          .filter((message) => message.author?.id === botUserId);
+        const deleteResults = await Promise.allSettled(
+          botMessages.map((message) => message.delete())
+        );
+        let deletedCount = 0;
+        let failedCount = 0;
+        deleteResults.forEach((result, index) => {
+          if (result.status === 'fulfilled') {
+            deletedCount += 1;
+            return;
+          }
+          failedCount += 1;
+          console.error(
+            `Could not delete bot DM ${botMessages[index].id} for ticket ${ticket.ticketChannelID}:`,
+            result.reason
+          );
+        });
+        return { ok: true, deletedCount, failedCount };
+      }
+      : null;
     const closeTicket = typeof closeTicketAndSave === 'function'
       ? async ({ ticket, collectionName, mode, closedByID }) => {
         if (!discordClient.isReady()) {
@@ -6007,6 +6116,7 @@ async function createRuntime({
       syncTicketStaffChat,
       editTicketReply,
       closeTicket,
+      clearTicketBotMessages,
       createStaffTicket,
       grabRoundReactions,
       canGrabRoundReactions,

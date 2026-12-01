@@ -62,6 +62,7 @@ let personTicketsError = '';
 let selectedPersonSummary = null;
 let selectedTicketSummary = null;
 let ticketActionInProgress = false;
+let ticketClearConfirmationResolver = null;
 let ticketCreatePending = false;
 let settingsLoaded = false;
 let settingsLoading = false;
@@ -3293,6 +3294,7 @@ async function openTicket(ticketSummary, { preserveScroll = false } = {}) {
   const replyForm = document.getElementById('ticket-reply-form');
   const replyUnavailable = document.getElementById('ticket-reply-unavailable');
   const replyStatus = document.getElementById('ticket-reply-status');
+  const clearStatus = document.getElementById('ticket-clear-status');
   const closeStatus = document.getElementById('ticket-close-status');
   document.getElementById('ticket-list-view').hidden = true;
   document.getElementById('person-tickets-view').hidden = true;
@@ -3310,6 +3312,9 @@ async function openTicket(ticketSummary, { preserveScroll = false } = {}) {
     replyStatus.dataset.error = 'false';
     chatSyncWarning.hidden = true;
     chatSyncWarning.textContent = '';
+    clearStatus.hidden = true;
+    clearStatus.textContent = '';
+    clearStatus.dataset.error = 'false';
     closeStatus.hidden = true;
     closeStatus.textContent = '';
     closeStatus.dataset.error = 'false';
@@ -4346,6 +4351,82 @@ document.getElementById('ticket-close-confirmation').addEventListener('cancel', 
   event.preventDefault();
   finishTicketCloseConfirmation(false);
 });
+function confirmTicketClearBotMessages() {
+  const dialog = document.getElementById('ticket-clear-confirmation');
+  dialog.showModal();
+  return new Promise((resolve) => {
+    ticketClearConfirmationResolver = resolve;
+  });
+}
+function finishTicketClearConfirmation(confirmed) {
+  const resolve = ticketClearConfirmationResolver;
+  ticketClearConfirmationResolver = null;
+  const dialog = document.getElementById('ticket-clear-confirmation');
+  if (dialog.open) dialog.close();
+  if (resolve) resolve(confirmed);
+}
+document.getElementById('confirm-ticket-clear').addEventListener('click', () => {
+  finishTicketClearConfirmation(true);
+});
+document.getElementById('cancel-ticket-clear').addEventListener('click', () => {
+  finishTicketClearConfirmation(false);
+});
+document.getElementById('ticket-clear-confirmation').addEventListener('cancel', (event) => {
+  event.preventDefault();
+  finishTicketClearConfirmation(false);
+});
+document.getElementById('clear-ticket-bot-messages').addEventListener('click', async () => {
+  const ticket = selectedTicketSummary;
+  const clearButton = document.getElementById('clear-ticket-bot-messages');
+  const closeButton = document.getElementById('close-ticket-button');
+  const submitButton = document.getElementById('ticket-message-submit');
+  const input = document.getElementById('ticket-reply-input');
+  const modeSelect = document.getElementById('ticket-message-mode');
+  const status = document.getElementById('ticket-clear-status');
+  if (!ticket || ticketActionInProgress || !await confirmTicketClearBotMessages()) return;
+
+  ticketActionInProgress = true;
+  clearButton.disabled = true;
+  closeButton.disabled = true;
+  submitButton.disabled = true;
+  input.disabled = true;
+  modeSelect.disabled = true;
+  status.hidden = false;
+  status.dataset.error = 'false';
+  status.textContent = 'Clearing recent bot messages from the member’s DMs…';
+  try {
+    const result = await window.hoedown.clearTicketBotMessages({
+      collectionName: ticket.collectionName,
+      ticketId: ticket.ticketId
+    });
+    if (!result.ok) {
+      status.dataset.error = 'true';
+      status.textContent = result.partial
+        ? `${result.error || 'The clear operation may be incomplete.'} Check the member’s DMs before retrying.`
+        : result.error || 'Could not clear the bot messages.';
+      return;
+    }
+
+    const deletedLabel = `${result.deletedCount} bot message${result.deletedCount === 1 ? '' : 's'} removed`;
+    const failedLabel = result.failedCount
+      ? `; ${result.failedCount} could not be removed`
+      : '';
+    status.dataset.error = result.failedCount > 0 ? 'true' : 'false';
+    status.textContent = result.deletedCount || result.failedCount
+      ? `${deletedLabel}${failedLabel}. The saved ticket transcript is unchanged.`
+      : 'No recent bot messages were found. The saved ticket transcript is unchanged.';
+  } catch (error) {
+    status.dataset.error = 'true';
+    status.textContent = error.message || 'Could not clear the bot messages.';
+  } finally {
+    ticketActionInProgress = false;
+    clearButton.disabled = false;
+    closeButton.disabled = false;
+    submitButton.disabled = false;
+    input.disabled = false;
+    modeSelect.disabled = false;
+  }
+});
 document.querySelectorAll('[data-close-mode]').forEach((button) => {
   button.addEventListener('click', async () => {
     const mode = button.dataset.closeMode;
@@ -4359,9 +4440,11 @@ document.querySelectorAll('[data-close-mode]').forEach((button) => {
     const input = document.getElementById('ticket-reply-input');
     const modeSelect = document.getElementById('ticket-message-mode');
     const submitButton = document.getElementById('ticket-message-submit');
+    const clearButton = document.getElementById('clear-ticket-bot-messages');
     if (!ticket || ticketActionInProgress) return;
     ticketActionInProgress = true;
     closeButton.disabled = true;
+    clearButton.disabled = true;
     submitButton.disabled = true;
     input.disabled = true;
     modeSelect.disabled = true;
@@ -4399,6 +4482,7 @@ document.querySelectorAll('[data-close-mode]').forEach((button) => {
     } finally {
       ticketActionInProgress = false;
       closeButton.disabled = false;
+      clearButton.disabled = false;
       submitButton.disabled = false;
       input.disabled = false;
       modeSelect.disabled = false;
@@ -4413,6 +4497,7 @@ document.getElementById('ticket-reply-form').addEventListener('submit', async (e
   const input = document.getElementById('ticket-reply-input');
   const status = document.getElementById('ticket-reply-status');
   const button = form.querySelector('button[type="submit"]');
+  const clearButton = document.getElementById('clear-ticket-bot-messages');
   const closeButton = document.getElementById('close-ticket-button');
   const modeSelect = document.getElementById('ticket-message-mode');
   const ticket = selectedTicketSummary;
@@ -4423,6 +4508,7 @@ document.getElementById('ticket-reply-form').addEventListener('submit', async (e
 
   ticketActionInProgress = true;
   button.disabled = true;
+  clearButton.disabled = true;
   closeButton.disabled = true;
   modeSelect.disabled = true;
   input.disabled = true;
@@ -4461,6 +4547,7 @@ document.getElementById('ticket-reply-form').addEventListener('submit', async (e
   } finally {
     ticketActionInProgress = false;
     button.disabled = false;
+    clearButton.disabled = false;
     closeButton.disabled = false;
     modeSelect.disabled = false;
     input.disabled = false;

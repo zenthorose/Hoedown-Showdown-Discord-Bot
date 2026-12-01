@@ -728,6 +728,8 @@ footer { margin-top: 20px; font-size: 12px; }
 .ticket-reply-buttons { display: flex; flex: 0 0 auto; gap: 8px; }
 .ticket-reply-status { min-height: 1em; margin: 0; color: #9dc79d; font-size: 11px; }
 .ticket-reply-status[data-error="true"] { color: #e99b9b; }
+.ticket-clear-status { margin: 10px 0; color: #9dc79d; font-size: 11px; }
+.ticket-clear-status[data-error="true"] { color: #e99b9b; }
 .ticket-close-status { margin: 10px 0; color: #9dc79d; font-size: 11px; }
 .ticket-close-status[data-error="true"] { color: #e99b9b; }
 .ticket-dialog { width: min(360px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--theme-border); border-radius: 10px; background: var(--theme-surface); color: var(--theme-text); }

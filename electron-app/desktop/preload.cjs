@@ -66,6 +66,7 @@ contextBridge.exposeInMainWorld('hoedown', {
   sendTicketReply: (input) => ipcRenderer.invoke('tickets:reply', input),
   sendTicketStaffMessage: (input) => ipcRenderer.invoke('tickets:staff-chat', input),
   editTicketReply: (input) => ipcRenderer.invoke('tickets:edit-reply', input),
+  clearTicketBotMessages: (input) => ipcRenderer.invoke('tickets:clear-bot-messages', input),
   closeTicket: (input) => ipcRenderer.invoke('tickets:close', input),
   updateMember: (discordId, fields) =>
     ipcRenderer.invoke('members:update', { discordId, fields }),
