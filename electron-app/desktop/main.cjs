@@ -1436,6 +1436,12 @@ app.whenReady().then(async () => {
           error: 'Ticket creation timed out. The server may still finish; refresh ticket history before retrying.'
         };
       }
+      if (error.message === 'fetch failed' && typeof error.cause?.code === 'string') {
+        return {
+          ok: false,
+          error: `Could not reach the ticket service (${error.cause.code}). Check your connection and try again.`
+        };
+      }
       return { ok: false, error: error.message || 'Could not reach the ticket service.' };
     }
   });
