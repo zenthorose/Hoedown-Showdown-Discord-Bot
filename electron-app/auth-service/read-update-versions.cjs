@@ -31,13 +31,29 @@ async function main() {
       throw error;
     }
   };
-  const [beta, stable, accountManagerBeta, accountManagerStable] = await Promise.all([
+  const [
+    beta,
+    stable,
+    accountManagerBeta,
+    accountManagerStable,
+    memberAppBeta,
+    memberAppStable
+  ] = await Promise.all([
     readChannel('desktop', 'beta'),
     readChannel('desktop', 'stable'),
     readChannel('account-manager', 'beta'),
-    readChannel('account-manager', 'stable')
+    readChannel('account-manager', 'stable'),
+    readChannel('member-app', 'beta'),
+    readChannel('member-app', 'stable')
   ]);
-  process.stdout.write(`${JSON.stringify({ beta, stable, accountManagerBeta, accountManagerStable })}\n`);
+  process.stdout.write(`${JSON.stringify({
+    beta,
+    stable,
+    accountManagerBeta,
+    accountManagerStable,
+    memberAppBeta,
+    memberAppStable
+  })}\n`);
 }
 
 main().catch((error) => {

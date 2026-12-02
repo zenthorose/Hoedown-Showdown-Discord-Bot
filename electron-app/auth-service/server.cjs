@@ -253,6 +253,21 @@ function serializeMember(profile) {
   };
 }
 
+function serializeMemberAccount(account) {
+  const discordId = typeof account.discordId === 'string' ? account.discordId : '';
+  const username = typeof account.discordUsername === 'string'
+    ? account.discordUsername.trim()
+    : '';
+  if (!MEMBER_ID_PATTERN.test(discordId) || !username || username.length > 64) {
+    throw new Error('The saved Member App profile is invalid.');
+  }
+  return {
+    discordId,
+    username,
+    avatarUrl: validDiscordAvatarUrl(account.discordAvatarUrl) ? account.discordAvatarUrl : ''
+  };
+}
+
 function serializeMemberChange(change) {
   if (change.operationType === 'delete') {
     const discordId = typeof change.documentKey?._id === 'string'
@@ -387,8 +402,10 @@ function readToken(token, secret, now = Math.floor(Date.now() / 1000)) {
     if (parsedHeader.alg !== 'HS256' || parsedHeader.typ !== 'JWT' ||
         typeof payload.sub !== 'string' || !ObjectId.isValid(payload.sub) ||
         !Number.isSafeInteger(payload.ver) || !Number.isSafeInteger(payload.exp) || payload.exp <= now ||
-        !DEVICE_ID_PATTERN.test(payload.deviceId || '') ||
-        !['session', 'password-change'].includes(payload.purpose)) return null;
+        !['session', 'password-change', 'member-session', 'member-password-change'].includes(payload.purpose) ||
+        (['session', 'password-change'].includes(payload.purpose) &&
+          !DEVICE_ID_PATTERN.test(payload.deviceId || '')) ||
+        (payload.deviceId !== undefined && !DEVICE_ID_PATTERN.test(payload.deviceId))) return null;
     return payload;
   } catch {
     return null;
@@ -579,6 +596,7 @@ function normalizeAdminCeremonyContext(body) {
 
 function createApp({
   users,
+  memberAccounts,
   devices,
   audit,
   members,
@@ -1923,7 +1941,9 @@ function createApp({
   });
   const readSession = async (req, res, allowPasswordChange = false) => {
     const payload = readToken(bearerToken(req), jwtSecret);
-    if (!payload || (!allowPasswordChange && payload.purpose !== 'session')) {
+    const validPurpose = payload && (payload.purpose === 'session' ||
+      allowPasswordChange && payload.purpose === 'password-change');
+    if (!validPurpose) {
       res.status(401).json({ error: 'Session expired. Please sign in again.' });
       return null;
     }
@@ -1934,6 +1954,20 @@ function createApp({
       return null;
     }
     return { payload, user };
+  };
+  const readMemberSession = async (req, res) => {
+    const payload = readToken(bearerToken(req), jwtSecret);
+    if (!payload || payload.purpose !== 'member-session') {
+      res.status(401).json({ error: 'Member session expired. Please sign in again.' });
+      return null;
+    }
+    const account = await memberAccounts.findOne({ _id: new ObjectId(payload.sub) });
+    if (!account || account.active === false || account.tokenVersion !== payload.ver ||
+        account.mustChangePassword === true) {
+      res.status(401).json({ error: 'Member session expired. Please sign in again.' });
+      return null;
+    }
+    return { payload, account };
   };
   const memberStreams = new Set();
   let roundDraftMutationRunning = false;
@@ -2390,6 +2424,19 @@ function createApp({
     }
   });
 
+  app.get('/api/member-app-updates/:channel/latest.yml', limited(60), async (req, res) => {
+    try {
+      if (!updateFeed || req.params.channel !== appUpdateChannel) {
+        return res.status(404).json({ error: 'No Member App update is available on this channel.' });
+      }
+      const manifest = await updateFeed.latestMemberManifest(req.params.channel);
+      res.set('Cache-Control', 'public, no-store');
+      return res.type('application/yaml').status(200).send(manifest);
+    } catch (error) {
+      return sendError(res, error, 'Member App update manifest lookup failed:');
+    }
+  });
+
   app.get('/api/admin/app-updates/:channel/latest.yml', limited(60), async (req, res) => {
     if (!authorizeAdmin(req, res)) return;
     try {
@@ -2439,7 +2486,7 @@ function createApp({
   app.post('/api/admin/app-download-links', limited(10), async (req, res) => {
     if (!authorizeAdmin(req, res)) return;
     const { application, channel } = req.body || {};
-    if (!['desktop', 'account-manager'].includes(application) ||
+    if (!['desktop', 'account-manager', 'member-app'].includes(application) ||
         !['beta', 'stable'].includes(channel)) {
       return res.status(400).json({ error: 'Choose a supported app and release channel.' });
     }
@@ -2506,6 +2553,8 @@ function createApp({
         ? 'Hoedown Showdown Team App'
         : link.application === 'account-manager'
           ? 'Hoedown Showdown Admin App'
+          : link.application === 'member-app'
+            ? 'Hoedown Showdown Member App'
           : null;
       if (!appName || typeof link.fileName !== 'string' ||
           !/^[A-Za-z0-9][A-Za-z0-9 .()_-]{0,180}\.exe$/i.test(link.fileName)) {
@@ -2595,6 +2644,149 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       }
     } catch (error) {
       return sendError(res, error, 'One-time app download failed:');
+    }
+  });
+
+  app.post('/api/member/auth/login', limited(10), async (req, res) => {
+    const username = normalizeUsername(req.body && req.body.username);
+    const password = req.body && req.body.password;
+    if (!USERNAME_PATTERN.test(username) || typeof password !== 'string' ||
+        password.length < 1 || Buffer.byteLength(password, 'utf8') > 72) {
+      return res.status(400).json({ error: 'Enter a valid username and password.' });
+    }
+    try {
+      const account = await memberAccounts.findOne({ username });
+      const passwordMatches = await bcrypt.compare(
+        password,
+        account && typeof account.passwordHash === 'string' ? account.passwordHash : dummyPasswordHash
+      );
+      if (!account || account.active === false || !passwordMatches) {
+        return res.status(401).json({ error: 'Username or password is incorrect.' });
+      }
+
+      const profile = serializeMemberAccount(account);
+      const nextVersion = (Number.isSafeInteger(account.tokenVersion) ? account.tokenVersion : 0) + 1;
+      const now = new Date();
+      const forcedChange = account.mustChangePassword === true;
+      const update = {
+        $set: { tokenVersion: nextVersion, lastLoginAt: now }
+      };
+      const changed = await memberAccounts.updateOne({
+        _id: account._id,
+        tokenVersion: Number.isSafeInteger(account.tokenVersion) ? account.tokenVersion : 0,
+        passwordHash: account.passwordHash,
+        active: { $ne: false }
+      }, update);
+      if (!changed.matchedCount) {
+        return res.status(401).json({ error: 'Sign-in could not be completed. Please try again.' });
+      }
+
+      if (forcedChange) {
+        const resetToken = makeToken({
+          sub: account._id.toString(),
+          ver: nextVersion,
+          purpose: 'member-password-change'
+        }, jwtSecret, Math.floor(now.getTime() / 1000), RESET_TTL_SECONDS);
+        noStore(res);
+        return res.status(200).json({ passwordChangeRequired: true, resetToken });
+      }
+      const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000);
+      const token = makeToken({
+        sub: account._id.toString(),
+        ver: nextVersion,
+        purpose: 'member-session'
+      }, jwtSecret, Math.floor(now.getTime() / 1000));
+      noStore(res);
+      return res.status(200).json({ token, profile, expiresAt: expiresAt.toISOString() });
+    } catch (error) {
+      return sendError(res, error, 'Member authentication failed:');
+    }
+  });
+
+  app.post('/api/member/auth/change-password', limited(10), async (req, res) => {
+    const payload = readToken(bearerToken(req), jwtSecret);
+    if (!payload || payload.purpose !== 'member-password-change') {
+      return res.status(401).json({ error: 'Password-change request expired. Please sign in again.' });
+    }
+    const password = req.body && req.body.password;
+    if (!validPassword(password)) {
+      return res.status(400).json({ error: 'New password must be at least 12 characters and no more than 72 UTF-8 bytes.' });
+    }
+    try {
+      const account = await memberAccounts.findOne({ _id: new ObjectId(payload.sub) });
+      if (!account || account.active === false || account.tokenVersion !== payload.ver ||
+          account.mustChangePassword !== true) {
+        return res.status(401).json({ error: 'Password-change request expired. Please sign in again.' });
+      }
+      if (await bcrypt.compare(password, account.passwordHash)) {
+        return res.status(400).json({ error: 'Choose a password different from your temporary password.' });
+      }
+      const nextVersion = payload.ver + 1;
+      const now = new Date();
+      const result = await memberAccounts.updateOne({
+        _id: account._id,
+        tokenVersion: payload.ver,
+        passwordHash: account.passwordHash,
+        mustChangePassword: true,
+        active: { $ne: false }
+      }, {
+        $set: {
+          passwordHash: await bcrypt.hash(password, 12),
+          mustChangePassword: false,
+          tokenVersion: nextVersion,
+          passwordChangedAt: now
+        }
+      });
+      if (!result.matchedCount) {
+        return res.status(401).json({ error: 'Password-change request expired. Please sign in again.' });
+      }
+      const profile = serializeMemberAccount(account);
+      const token = makeToken({
+        sub: account._id.toString(),
+        ver: nextVersion,
+        purpose: 'member-session'
+      }, jwtSecret, Math.floor(now.getTime() / 1000));
+      noStore(res);
+      return res.status(200).json({
+        passwordChanged: true,
+        token,
+        profile,
+        expiresAt: new Date(now.getTime() + SESSION_TTL_SECONDS * 1000).toISOString()
+      });
+    } catch (error) {
+      return sendError(res, error, 'Member password change failed:');
+    }
+  });
+
+  app.get('/api/member/auth/profile', limited(60), async (req, res) => {
+    try {
+      const session = await readMemberSession(req, res);
+      if (!session) return;
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json({
+        profile: serializeMemberAccount(session.account),
+        expiresAt: new Date(session.payload.exp * 1000).toISOString()
+      });
+    } catch (error) {
+      return sendError(res, error, 'Member profile lookup failed:');
+    }
+  });
+
+  app.post('/api/member/auth/logout', limited(30), async (req, res) => {
+    try {
+      const session = await readMemberSession(req, res);
+      if (!session) return;
+      const result = await memberAccounts.updateOne({
+        _id: session.account._id,
+        tokenVersion: session.payload.ver,
+        active: { $ne: false }
+      }, { $inc: { tokenVersion: 1 } });
+      if (!result.matchedCount) {
+        return res.status(401).json({ error: 'Member session expired. Please sign in again.' });
+      }
+      return res.status(200).json({ signedOut: true });
+    } catch (error) {
+      return sendError(res, error, 'Member sign-out failed:');
     }
   });
 
@@ -5108,6 +5300,7 @@ async function createRuntime({
     await client.connect();
     const database = client.db(MONGODB_ADMIN);
     const users = database.collection('users');
+    const memberAccounts = database.collection('memberAccounts');
     const devices = database.collection('userDevices');
     const audit = database.collection('adminAudit');
     const adminPasskeyCredentials = database.collection('adminPasskeyCredentials');
@@ -5984,6 +6177,8 @@ async function createRuntime({
     };
     await users.createIndex({ username: 1 }, { unique: true });
     await users.createIndex({ discordId: 1 }, { unique: true, sparse: true });
+    await memberAccounts.createIndex({ username: 1 }, { unique: true });
+    await memberAccounts.createIndex({ discordId: 1 }, { unique: true });
     await devices.createIndex({ userId: 1, deviceId: 1 }, { unique: true });
     await devices.createIndex({ userId: 1, lastSeenAt: -1 });
     await ensureAuditPermanence(audit);
@@ -6082,6 +6277,7 @@ async function createRuntime({
       : null;
     const app = createApp({
       users,
+      memberAccounts,
       devices,
       audit,
       members,

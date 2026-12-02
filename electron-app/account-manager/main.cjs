@@ -1117,7 +1117,8 @@ app.whenReady().then(() => {
     return {
       ...workspace,
       suggestedDesktop: suggestNextVersion(workspace.channel, workspace.desktopVersion),
-      suggestedManager: suggestNextVersion(workspace.channel, workspace.managerVersion)
+      suggestedManager: suggestNextVersion(workspace.channel, workspace.managerVersion),
+      suggestedMemberApp: suggestNextVersion(workspace.channel, workspace.memberVersion)
     };
   });
 
@@ -1185,7 +1186,7 @@ app.whenReady().then(() => {
     requireTrusted(event);
     const data = await requestAdmin(await loadSettings(), '/api/admin/app-download-links');
     if (!Array.isArray(data.links) || data.links.some((link) =>
-      !['desktop', 'account-manager'].includes(link.application) ||
+      !['desktop', 'account-manager', 'member-app'].includes(link.application) ||
       !['beta', 'stable'].includes(link.channel) ||
       typeof link.version !== 'string' ||
       typeof link.fileName !== 'string' ||
@@ -1203,7 +1204,7 @@ app.whenReady().then(() => {
     requireTrusted(event);
     const application = input && input.application;
     const channel = input && input.channel;
-    if (!['desktop', 'account-manager'].includes(application) ||
+    if (!['desktop', 'account-manager', 'member-app'].includes(application) ||
         !['beta', 'stable'].includes(channel)) {
       throw new TypeError('Choose an app and a beta or stable channel.');
     }
@@ -1245,7 +1246,7 @@ app.whenReady().then(() => {
     const task = input && input.task;
     const channel = input && input.channel;
     const settings = await loadSettings();
-    if (task === 'publish' || task === 'publish-account-manager') {
+    if (task === 'publish' || task === 'publish-account-manager' || task === 'publish-member-app') {
       validateChannel(channel);
       const workspace = await inspectWorkspace(getSourceRoot(settings));
       const target = getPublishTarget(task, workspace);
@@ -1284,7 +1285,7 @@ app.whenReady().then(() => {
     }
     releaseTaskRunning = true;
     try {
-      if (['desktop-portable', 'desktop-installer'].includes(task)) {
+      if (['desktop-portable', 'desktop-installer', 'member-app'].includes(task)) {
         if (!settings) throw new Error('Configure the Render service URL before building.');
         await setChannel(getSourceRoot(settings), channel, settings.serviceUrl);
       }

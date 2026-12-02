@@ -24,6 +24,13 @@ test('keeps build timing histories separate for each build type', () => {
   assert.equal(estimateBuildDuration(history, 'desktop-installer'), null);
 });
 
+test('tracks Member App builds independently from other build types', () => {
+  const history = recordBuildDuration({}, 'member-app', 55000);
+  assert.equal(isBuildTask('member-app'), true);
+  assert.deepEqual(history, { 'member-app': [55000] });
+  assert.equal(estimateBuildDuration(history, 'member-app'), 55000);
+});
+
 test('estimates the median of recent valid successful builds', () => {
   const history = {
     'desktop-installer': [60000, 30000, 45000, -1, '120000', 24000]

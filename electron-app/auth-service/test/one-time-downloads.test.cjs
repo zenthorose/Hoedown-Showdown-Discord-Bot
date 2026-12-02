@@ -92,3 +92,18 @@ test('atomically allows only one valid redemption and rejects expired or malform
     null
   );
 });
+
+test('creates a one-time installer link for the Member App release identity', async () => {
+  const links = new MemoryDownloadLinks();
+  const created = await createOneTimeDownloadLink(links, {
+    application: 'member-app',
+    channel: 'beta',
+    version: '0.1.0-beta.1',
+    fileName: 'Hoedown Showdown Member App (0.1.0-beta.1).exe',
+    objectKey: 'Hoedown Showdown Member App/beta/Hoedown Showdown Member App (0.1.0-beta.1).exe'
+  });
+
+  assert.equal((await readOneTimeDownloadLink(links, created.token)).application, 'member-app');
+  assert.equal((await consumeOneTimeDownloadLink(links, created.token)).objectKey,
+    'Hoedown Showdown Member App/beta/Hoedown Showdown Member App (0.1.0-beta.1).exe');
+});

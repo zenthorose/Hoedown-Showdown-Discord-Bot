@@ -1,7 +1,8 @@
 const BUILD_TASKS = Object.freeze([
   'desktop-portable',
   'desktop-installer',
-  'account-manager'
+  'account-manager',
+  'member-app'
 ]);
 const MAX_SAMPLES = 5;
 const MAX_DURATION_MS = 24 * 60 * 60 * 1000;

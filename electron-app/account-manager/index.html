@@ -296,8 +296,10 @@
             <label>Channel<select id="release-channel"><option value="beta">Beta</option><option value="stable">Stable</option></select></label>
             <label>Desktop app version<input id="desktop-version"></label>
             <label>Account manager version<input id="manager-version"></label>
+            <label>Member App version<input id="member-app-version"></label>
             <label class="check"><input id="update-desktop" type="checkbox" checked> Update desktop version</label>
             <label class="check"><input id="update-manager" type="checkbox" checked> Update account manager version</label>
+            <label class="check"><input id="update-member-app" type="checkbox" checked> Update Member App version</label>
           </div>
           <div class="actions">
             <button id="suggest-versions" class="secondary" type="button">Suggest next versions</button>
@@ -325,8 +327,10 @@
             <button data-task="desktop-portable">Build desktop portable EXE</button>
             <button data-task="desktop-installer">Build desktop installer</button>
             <button data-task="account-manager" class="secondary">Build Account Manager installer</button>
+            <button data-task="member-app" class="secondary">Build Member App installer</button>
             <button data-task="publish" class="danger">Publish Team App update</button>
             <button data-task="publish-account-manager" class="danger">Publish Admin App update</button>
+            <button data-task="publish-member-app" class="danger">Publish Member App update</button>
           </div>
           <p id="build-eta" class="status" role="status" aria-live="polite"></p>
           <pre id="build-output" aria-live="polite"></pre>
@@ -337,6 +341,7 @@
           <div id="release-download-actions" class="actions wrap">
             <button data-download-app="desktop" type="button">Generate Team App link</button>
             <button data-download-app="account-manager" class="secondary" type="button">Generate Admin App link</button>
+            <button data-download-app="member-app" class="secondary" type="button">Generate Member App link</button>
           </div>
           <label>Temporary download link<input id="release-download-url" type="url" readonly placeholder="Generate a link after publishing an installer"></label>
           <div class="actions">
@@ -354,7 +359,7 @@
             <h3>Download link status</h3>
             <button id="refresh-release-download-links" class="secondary" type="button">Refresh statuses</button>
           </div>
-          <p class="muted">Shows generated Team App and Admin App links, including whether each was used. Status history is kept for 30 days after a link expires.</p>
+          <p class="muted">Shows generated Team, Admin, and Member App links, including whether each was used. Status history is kept for 30 days after a link expires.</p>
           <div class="table-wrap">
             <table>
               <thead><tr><th>Purpose</th><th>Generated</th><th>Time until expiry</th><th>Status</th></tr></thead>

@@ -8,8 +8,8 @@ async function main() {
   const channel = process.argv[2];
   const application = process.argv[3] || 'desktop';
   if (!['beta', 'stable'].includes(channel)) throw new Error('Choose beta or stable.');
-  if (!['desktop', 'account-manager'].includes(application)) {
-    throw new Error('Choose desktop or account-manager as the application.');
+  if (!['desktop', 'account-manager', 'member-app'].includes(application)) {
+    throw new Error('Choose desktop, account-manager, or member-app as the application.');
   }
   const { R2_ACCOUNT_ID, R2_BUCKET_NAME, R2_WRITE_ACCESS_KEY_ID, R2_WRITE_SECRET_ACCESS_KEY } = process.env;
   if (!R2_ACCOUNT_ID || !R2_BUCKET_NAME || !R2_WRITE_ACCESS_KEY_ID || !R2_WRITE_SECRET_ACCESS_KEY) {
@@ -20,15 +20,18 @@ async function main() {
   const outputRoot = process.env.RELEASE_OUTPUT_DIRECTORY || path.join(appRoot, 'dist');
   const appPackagePath = application === 'desktop'
     ? path.join(appRoot, 'package.json')
-    : path.join(appRoot, 'account-manager', 'package.json');
+    : path.join(appRoot, application, 'package.json');
   const appPackage = JSON.parse(await fs.readFile(appPackagePath, 'utf8'));
   const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
   if (typeof appPackage.version !== 'string' || !versionPattern.test(appPackage.version)) {
     throw new Error(`The built ${application} version in package.json is invalid.`);
   }
-  let outputFolderName = application === 'desktop' ? 'desktop' : 'account-manager';
+  let outputFolderName = application === 'desktop' ? 'desktop' : application;
   if (application === 'desktop' && process.env.RELEASE_OUTPUT_DIRECTORY) {
     outputFolderName = `Hoedown Showdown Team App (${appPackage.version})`;
+  }
+  if (application === 'member-app' && process.env.RELEASE_OUTPUT_DIRECTORY) {
+    outputFolderName = `Hoedown Showdown Member App (${appPackage.version})`;
   }
   const outputDirectory = path.join(outputRoot, outputFolderName);
   const manifestPath = path.join(outputDirectory, 'latest.yml');

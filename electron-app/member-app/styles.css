@@ -1,0 +1,130 @@
+:root {
+  color-scheme: dark;
+  font-family: "Segoe UI", sans-serif;
+  background: #171411;
+  color: #f5eee4;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+}
+
+main {
+  width: min(680px, calc(100% - 48px));
+  padding: 44px;
+  border: 1px solid #55432e;
+  border-radius: 18px;
+  background: #211c17;
+  box-shadow: 0 24px 70px #0008;
+}
+
+.eyebrow {
+  color: #e4a654;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+}
+
+h1 {
+  margin: 12px 0;
+  font-size: 42px;
+}
+
+.intro {
+  font-size: 20px;
+}
+
+.muted {
+  color: #b8aa99;
+}
+
+form {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+}
+
+label {
+  display: grid;
+  gap: 8px;
+  color: #d7c7b5;
+  font-size: 14px;
+}
+
+input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #55432e;
+  border-radius: 8px;
+  padding: 11px 12px;
+  color: #f5eee4;
+  background: #171411;
+  font: inherit;
+}
+
+.profile-panel {
+  margin-top: 28px;
+  padding: 22px;
+  border: 1px solid #493c30;
+  border-radius: 12px;
+  background: #191613;
+}
+
+.profile-identity {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.profile-identity img {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+}
+
+.profile-username {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.profile-panel .muted {
+  margin-bottom: 20px;
+}
+
+.updates {
+  margin-top: 40px;
+  padding-top: 24px;
+  border-top: 1px solid #493c30;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+button {
+  border: 0;
+  border-radius: 8px;
+  padding: 11px 16px;
+  color: #21170d;
+  background: #e4a654;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+button.secondary {
+  color: #f5eee4;
+  border: 1px solid #66513b;
+  background: transparent;
+}

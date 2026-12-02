@@ -1,0 +1,52 @@
+Hoedown Showdown Discord Bot - Official To-Do List
+
+This file is the source of truth for the project's open to-do items.
+Add tasks here when requested, including tasks scheduled for tomorrow, and mark
+them complete when finished.
+
+IN PROGRESS
+
+PENDING
+- [ ] Define the Member App password-recovery/support process before launch.
+- [ ] Plan and implement Member App Tic-Tac-Toe.
+- [ ] Plan and implement the custom bingo card game in the Member App.
+- [ ] Plan and implement browsing/searching Hoedown streamers who are live in
+  the Member App.
+
+- [ ] Move the desktop app's "Could not check for updates. Try again later."
+  message from the bottom-left area to a more appropriate location near the
+  update controls.
+- [ ] Add app support for /temp-vc, matching the existing bot command, with
+  configured voice-channel selection, up to three users, validation, and
+  feedback.
+- [ ] Add app support for /hoedown-reset, matching the existing bot command,
+  with clear impact details and explicit confirmation before resetting Hoedown
+  channels.
+- [ ] Add app support for /message, matching the existing bot command for
+  creating or editing bot embed messages, including its content, channel and
+  message selection, role mentions, and attachment options.
+COMPLETED
+- [x] Add the `/member-app` provisioning command. Allow only Discord IDs in the
+  existing Members database; create an account from the Discord username,
+  avatar, and ID; generate a temporary password and temporary installer link;
+  return them privately in an ephemeral response. If the account already exists,
+  do not change it and tell the member to contact the Hoedown bot for help.
+- [x] Add Member App sign-in and profile setup through the shared Render
+  service. Keep member accounts separate from staff accounts, link by Discord
+  ID, show only Discord username/avatar/ID in the initial profile, and require
+  members to change their temporary password at first sign-in.
+- [x] Add a separate Windows Member App installer, product identity, version
+  management, and update feed using the existing Render service.
+- [x] Plan the separate Windows desktop Member App's initial account/profile
+  milestone: Discord-ID-based eligibility from the existing Members database,
+  `/member-app` provisioning, private temporary credentials, duplicate-account
+  behavior, Discord-identity-only profiles, and a shared Render service with
+  isolated member accounts.
+- [x] Add authorized database export API: stream selected operational, backup,
+  and Admin database collections as a compressed Extended JSON export while
+  preserving indexes and metadata.
+- [x] Add the desktop backup download flow: let an Account Manager user save an
+  export to a chosen local file and warn that the export is unencrypted and
+  contains sensitive data.
+- [x] Test and document database exports: cover authorization and configured
+  database selection, update export instructions, and run related test suites.

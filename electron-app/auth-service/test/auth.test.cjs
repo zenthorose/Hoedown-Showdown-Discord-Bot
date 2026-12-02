@@ -226,6 +226,23 @@ const deviceInfo = (deviceId, launchId) => ({
   deviceName: 'Test device',
   platform: 'win32'
 });
+const memberTemporaryPassword = 'MemberTemporaryPass!2026';
+async function memberAccount(overrides = {}) {
+  return {
+    _id: new ObjectId(),
+    username: 'member.player',
+    passwordHash: await bcrypt.hash(memberTemporaryPassword, 4),
+    active: true,
+    tokenVersion: 0,
+    mustChangePassword: false,
+    discordId: '123456789012345678',
+    discordUsername: 'Hoedown Player',
+    discordAvatarUrl: 'https://cdn.discordapp.com/avatars/123456789012345678/avatar.png',
+    region: 'East',
+    steamId: 'must-not-be-exposed',
+    ...overrides
+  };
+}
 
 async function withServer(run, options = {}) {
   const { memberChangeStream, avoidsChangeStream } = options;
@@ -242,6 +259,7 @@ async function withServer(run, options = {}) {
     ...(options.discordId ? { discordId: options.discordId } : {})
   };
   const users = new MemoryCollection([user]);
+  const memberAccounts = new MemoryCollection(options.memberAccountDocuments || []);
   const devices = new MemoryCollection();
   const audit = new MemoryCollection();
   const adminPasskeyCredentials = new MemoryCollection(options.passkeyCredentials || []);
@@ -288,6 +306,7 @@ async function withServer(run, options = {}) {
   const jwtSecret = 'test-secret-that-is-long-enough-to-sign-test-tokens';
   const app = createApp({
     users,
+    memberAccounts,
     devices,
     audit,
     members,
@@ -345,6 +364,7 @@ async function withServer(run, options = {}) {
       baseUrl: `http://127.0.0.1:${server.address().port}`,
       user,
       users,
+      memberAccounts,
       devices,
       adminSessions,
       adminPasskeyTickets,
@@ -855,6 +875,66 @@ test('Admin app update feed requires an Admin session and serves only the config
 
     const unavailable = await fetch(`${baseUrl}/api/admin/app-updates/stable/latest.yml`, { headers });
     assert.equal(unavailable.status, 404);
+  }, { updateFeed, appUpdateChannel: 'beta' });
+  assert.deepEqual(requestedChannels, ['beta']);
+});
+
+test('Member App updates are public and keep their download identity isolated', async () => {
+  const requestedChannels = [];
+  const updateFeed = {
+    latestMemberManifest: async (channel) => {
+      requestedChannels.push(channel);
+      return 'version: 0.1.0-beta.1\n';
+    },
+    installerDownloadLink: async (application, channel, links) => {
+      const fileName = 'Hoedown Showdown Member App (0.1.0-beta.1).exe';
+      const created = await createOneTimeDownloadLink(links, {
+        application,
+        channel,
+        version: '0.1.0-beta.1',
+        fileName,
+        objectKey: 'member-app/beta/member.exe'
+      });
+      return {
+        token: created.token,
+        fileName,
+        version: '0.1.0-beta.1',
+        expiresAt: created.expiresAt,
+        expiresInSeconds: created.expiresInSeconds
+      };
+    },
+    consumeInstallerDownloadLink: async (token, links) => {
+      const stored = await consumeOneTimeDownloadLink(links, token);
+      if (!stored) return null;
+      const body = 'member installer';
+      return {
+        fileName: stored.fileName,
+        body: Readable.from([body]),
+        contentLength: Buffer.byteLength(body)
+      };
+    }
+  };
+  await withServer(async ({ baseUrl }) => {
+    const manifest = await fetch(`${baseUrl}/api/member-app-updates/beta/latest.yml`);
+    assert.equal(manifest.status, 200);
+    assert.match(await manifest.text(), /version: 0\.1\.0-beta\.1/);
+
+    const unavailable = await fetch(`${baseUrl}/api/member-app-updates/stable/latest.yml`);
+    assert.equal(unavailable.status, 404);
+
+    const linkResponse = await fetch(`${baseUrl}/api/admin/app-download-links`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer test-admin-session-token-with-sufficient-randomness',
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ application: 'member-app', channel: 'beta' })
+    });
+    assert.equal(linkResponse.status, 200);
+    const link = await linkResponse.json();
+    const landingPage = await fetch(`${baseUrl}${new URL(link.url).pathname}`);
+    assert.equal(landingPage.status, 200);
+    assert.match(await landingPage.text(), /Hoedown Showdown Member App download/);
   }, { updateFeed, appUpdateChannel: 'beta' });
   assert.deepEqual(requestedChannels, ['beta']);
 });
@@ -1568,6 +1648,130 @@ test('sign-in and session responses expose only a validated linked Discord avata
     const invalidAvatarResponse = await fetch(`${baseUrl}/api/auth/session`, { headers: sessionHeaders });
     assert.equal((await invalidAvatarResponse.json()).avatarUrl, '');
   });
+});
+
+test('Member App sign-in uses isolated member accounts and exposes only Discord identity', async () => {
+  const account = await memberAccount();
+  await withServer(async ({ baseUrl, users, memberAccounts }) => {
+    const loginResponse = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: ' MEMBER.PLAYER ',
+        password: memberTemporaryPassword
+      })
+    });
+    assert.equal(loginResponse.status, 200);
+    assert.match(loginResponse.headers.get('cache-control'), /no-store/);
+    const login = await loginResponse.json();
+    assert.deepEqual(login.profile, {
+      discordId: '123456789012345678',
+      username: 'Hoedown Player',
+      avatarUrl: 'https://cdn.discordapp.com/avatars/123456789012345678/avatar.png'
+    });
+    assert.equal(typeof login.token, 'string');
+    assert.equal(Object.hasOwn(login.profile, 'region'), false);
+    assert.equal(Object.hasOwn(login.profile, 'steamId'), false);
+    assert.equal(memberAccounts.items[0].tokenVersion, 1);
+    assert.equal(users.items.some((user) => user.username === 'member.player'), false);
+
+    const profileResponse = await fetch(`${baseUrl}/api/member/auth/profile`, {
+      headers: { authorization: `Bearer ${login.token}` }
+    });
+    assert.equal(profileResponse.status, 200);
+    assert.deepEqual((await profileResponse.json()).profile, login.profile);
+
+    const teamApiResponse = await fetch(`${baseUrl}/api/auth/session`, {
+      headers: { authorization: `Bearer ${login.token}` }
+    });
+    assert.equal(teamApiResponse.status, 401);
+    const staffLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'member.player',
+        password: memberTemporaryPassword,
+        ...deviceInfo(
+          '01234567-89ab-42cd-8abc-0123456789ab',
+          '11234567-89ab-42cd-8abc-0123456789ab'
+        )
+      })
+    });
+    assert.equal(staffLogin.status, 401);
+
+    const logout = await fetch(`${baseUrl}/api/member/auth/logout`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${login.token}` }
+    });
+    assert.equal(logout.status, 200);
+    const expiredProfile = await fetch(`${baseUrl}/api/member/auth/profile`, {
+      headers: { authorization: `Bearer ${login.token}` }
+    });
+    assert.equal(expiredProfile.status, 401);
+  }, { memberAccountDocuments: [account] });
+});
+
+test('Member App forces temporary password changes before issuing a session', async () => {
+  const account = await memberAccount({ mustChangePassword: true });
+  await withServer(async ({ baseUrl }) => {
+    const loginResponse = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+    });
+    assert.equal(loginResponse.status, 200);
+    const login = await loginResponse.json();
+    assert.equal(login.passwordChangeRequired, true);
+    assert.equal(typeof login.resetToken, 'string');
+    assert.equal(Object.hasOwn(login, 'token'), false);
+
+    const blockedProfile = await fetch(`${baseUrl}/api/member/auth/profile`, {
+      headers: { authorization: `Bearer ${login.resetToken}` }
+    });
+    assert.equal(blockedProfile.status, 401);
+
+    const unchangedPassword = await fetch(`${baseUrl}/api/member/auth/change-password`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${login.resetToken}`,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ password: memberTemporaryPassword })
+    });
+    assert.equal(unchangedPassword.status, 400);
+
+    const newPassword = 'A-New-Member-Password-2026!';
+    const changed = await fetch(`${baseUrl}/api/member/auth/change-password`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${login.resetToken}`,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ password: newPassword })
+    });
+    assert.equal(changed.status, 200);
+    const session = await changed.json();
+    assert.equal(session.passwordChanged, true);
+    assert.equal(typeof session.token, 'string');
+    assert.equal(session.profile.discordId, account.discordId);
+
+    const profile = await fetch(`${baseUrl}/api/member/auth/profile`, {
+      headers: { authorization: `Bearer ${session.token}` }
+    });
+    assert.equal(profile.status, 200);
+    const oldPasswordLogin = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+    });
+    assert.equal(oldPasswordLogin.status, 401);
+    const newPasswordLogin = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: newPassword })
+    });
+    assert.equal(newPasswordLogin.status, 200);
+  }, { memberAccountDocuments: [account] });
 });
 
 test('theme colors are authenticated account settings and can be reset', async () => {

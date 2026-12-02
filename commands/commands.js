@@ -67,6 +67,7 @@ module.exports = {
         { name: '/team-info', description: 'Repost the approved team info for this channel (latest round).' },
         { name: '/register', description: 'Register your information for the first time.' },
         { name: '/update-info', description: 'Update your registered information.' },
+        { name: '/member-app', description: 'Create your Member App account and get the installer.' },
         { name: '/faq', description: 'Frequently asked questions about the community, event, and the bot.' },
       ];
 

@@ -26,7 +26,8 @@ let downloadLinkRefreshTimer = null;
 const BUILD_TASK_NAMES = {
   'desktop-portable': 'Desktop portable build',
   'desktop-installer': 'Desktop installer build',
-  'account-manager': 'Account Manager installer build'
+  'account-manager': 'Account Manager installer build',
+  'member-app': 'Member App installer build'
 };
 
 function showStatus(id, message) {
@@ -858,6 +859,7 @@ async function loadReleaseInfo() {
     byId('release-channel').value = info.channel;
     byId('desktop-version').value = info.desktopVersion;
     byId('manager-version').value = info.managerVersion;
+    byId('member-app-version').value = info.memberVersion;
     showStatus('release-status', `Current channel: ${info.channel}.`);
   } catch (error) {
     showStatus('release-status', error.message || 'Could not read release information.');
@@ -897,7 +899,9 @@ function renderReleaseDownloadLinkStatuses(links) {
   for (const link of links) {
     const row = document.createElement('tr');
     const purpose = document.createElement('td');
-    const appName = link.application === 'desktop' ? 'Team App' : 'Admin App';
+    const appName = link.application === 'desktop'
+      ? 'Team App'
+      : link.application === 'member-app' ? 'Member App' : 'Admin App';
     purpose.textContent = `${appName} · ${link.channel} · ${link.version}`;
     const fileName = document.createElement('div');
     fileName.className = 'muted';
@@ -1416,6 +1420,7 @@ byId('suggest-versions').addEventListener('click', () => {
   try {
     byId('desktop-version').value = next(desktop);
     byId('manager-version').value = next(manager);
+    byId('member-app-version').value = next(byId('member-app-version').value);
     showStatus('release-status', `Suggested next ${channel} versions.`);
   } catch (error) {
     showStatus('release-status', error.message);
@@ -1431,10 +1436,14 @@ byId('fetch-versions').addEventListener('click', async () => {
     byId('manager-version').value = byId('release-channel').value === 'beta'
       ? result.suggestedManagerBeta
       : result.suggestedManagerStable;
+    byId('member-app-version').value = byId('release-channel').value === 'beta'
+      ? result.suggestedMemberAppBeta
+      : result.suggestedMemberAppStable;
     showStatus(
       'release-status',
       `Latest published versions — desktop beta: ${result.beta || 'none'}, stable: ${result.stable || 'none'}; ` +
-      `Account Manager beta: ${result.accountManagerBeta || 'none'}, stable: ${result.accountManagerStable || 'none'}.`
+      `Account Manager beta: ${result.accountManagerBeta || 'none'}, stable: ${result.accountManagerStable || 'none'}; ` +
+      `Member App beta: ${result.memberAppBeta || 'none'}, stable: ${result.memberAppStable || 'none'}.`
     );
   } catch (error) {
     showStatus('release-status', error.message || 'Could not fetch published versions.');
@@ -1457,10 +1466,12 @@ byId('save-versions').addEventListener('click', async () => {
   try {
     const result = await window.admin.updateVersions({
       desktopVersion: byId('desktop-version').value,
-      managerVersion: byId('manager-version').value
+      managerVersion: byId('manager-version').value,
+      memberVersion: byId('member-app-version').value
     }, {
       desktop: byId('update-desktop').checked,
-      accountManager: byId('update-manager').checked
+      accountManager: byId('update-manager').checked,
+      memberApp: byId('update-member-app').checked
     });
     await loadReleaseInfo();
     showStatus('release-status', `Saved versions: ${JSON.stringify(result)}`);
@@ -1472,7 +1483,7 @@ byId('save-versions').addEventListener('click', async () => {
 byId('apply-channel').addEventListener('click', async () => {
   try {
     const channel = await window.admin.setChannel(byId('release-channel').value);
-    showStatus('release-status', `Applied ${channel} channel to both app configs.`);
+    showStatus('release-status', `Applied ${channel} channel to all app configs.`);
     await loadReleaseInfo();
   } catch (error) {
     showStatus('release-status', error.message || 'Could not apply channel.');

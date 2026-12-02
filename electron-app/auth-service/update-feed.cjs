@@ -96,6 +96,7 @@ function createUpdateFeed(env = process.env) {
   return {
     latestManifest: (channel) => latestManifestFromPrefix(channel, 'desktop'),
     latestAdminManifest: (channel) => latestManifestFromPrefix(channel, 'account-manager'),
+    latestMemberManifest: (channel) => latestManifestFromPrefix(channel, 'member-app'),
     installerDownloadLink,
     consumeInstallerDownloadLink
   };

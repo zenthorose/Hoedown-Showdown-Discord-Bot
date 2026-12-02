@@ -1,0 +1,57 @@
+{
+  "name": "hoedown-showdown-member-app",
+  "version": "0.1.0-beta.1",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.cjs",
+    "build:win": "electron-builder --win nsis --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.3.4",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.zenthorose.hoedownshowdown.member",
+    "productName": "Hoedown Showdown Member App",
+    "directories": {
+      "output": "../dist/member-app"
+    },
+    "files": [
+      "*.cjs",
+      "*.html",
+      "*.js",
+      "*.css",
+      "*.json",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "publish": {
+      "provider": "generic",
+      "channel": "latest",
+      "url": "https://the-hunt-hoedown-showdown-discord-bot.onrender.com/api/member-app-updates/"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "Hoedown Showdown Member App (${version}).${ext}"
+    }
+  }
+}

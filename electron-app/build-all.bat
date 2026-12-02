@@ -20,6 +20,12 @@ if not exist "account-manager\node_modules\electron-builder\package.json" (
   if errorlevel 1 goto failed
 )
 
+if not exist "member-app\node_modules\electron-builder\package.json" (
+  echo Installing Member App dependencies...
+  call npm --prefix member-app ci
+  if errorlevel 1 goto failed
+)
+
 echo.
 echo Building the desktop app portable executable...
 call npm run build:portable
@@ -33,6 +39,11 @@ if errorlevel 1 goto failed
 echo.
 echo Building the account manager...
 call npm --prefix account-manager run build:win
+if errorlevel 1 goto failed
+
+echo.
+echo Building the Member App...
+call npm --prefix member-app run build:win
 if errorlevel 1 goto failed
 
 echo.
