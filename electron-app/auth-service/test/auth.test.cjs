@@ -340,7 +340,6 @@ async function withServer(run, options = {}) {
     appDownloadLinks,
     dummyPasswordHash: await bcrypt.hash('not-a-real-password', 4),
     updateFeed: options.updateFeed,
-    appUpdateChannel: options.appUpdateChannel === undefined ? 'beta' : options.appUpdateChannel,
     updateDiscordNickname,
     getDiscordProfile: options.getDiscordProfile,
     sendTicketReply: options.sendTicketReply,
@@ -853,7 +852,7 @@ test('admin session revocation and expiry stop authorizing requests', async () =
   });
 });
 
-test('Admin app update feed requires an Admin session and serves only the configured channel', async () => {
+test('Admin app update feed requires an Admin session and serves only beta', async () => {
   const requestedChannels = [];
   const updateFeed = {
     latestAdminManifest: async (channel) => {
@@ -875,7 +874,7 @@ test('Admin app update feed requires an Admin session and serves only the config
 
     const unavailable = await fetch(`${baseUrl}/api/admin/app-updates/stable/latest.yml`, { headers });
     assert.equal(unavailable.status, 404);
-  }, { updateFeed, appUpdateChannel: 'beta' });
+  }, { updateFeed });
   assert.deepEqual(requestedChannels, ['beta']);
 });
 
@@ -935,7 +934,7 @@ test('Member App updates are public and keep their download identity isolated', 
     const landingPage = await fetch(`${baseUrl}${new URL(link.url).pathname}`);
     assert.equal(landingPage.status, 200);
     assert.match(await landingPage.text(), /Hoedown Showdown Member App download/);
-  }, { updateFeed, appUpdateChannel: 'beta' });
+  }, { updateFeed });
   assert.deepEqual(requestedChannels, ['beta']);
 });
 

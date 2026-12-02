@@ -17,6 +17,7 @@ const {
 } = require('@simplewebauthn/server');
 const { generatePassword } = require('./password.cjs');
 const { createUpdateFeed } = require('./update-feed.cjs');
+const { APP_UPDATE_CHANNEL } = require('./update-channel.cjs');
 const {
   getDefaultNotificationSettings,
   normalizeNotificationSettings
@@ -621,7 +622,6 @@ function createApp({
   appDownloadLinks,
   dummyPasswordHash,
   updateFeed,
-  appUpdateChannel = process.env.APP_UPDATE_CHANNEL,
   updateDiscordNickname,
   getDiscordProfile,
   sendTicketReply: sendTicketReplyCallback,
@@ -2413,7 +2413,7 @@ function createApp({
     try {
       const session = await readSession(req, res);
       if (!session) return;
-      if (!updateFeed || req.params.channel !== appUpdateChannel) {
+      if (!updateFeed || req.params.channel !== APP_UPDATE_CHANNEL) {
         return res.status(404).json({ error: 'No update is available on this channel.' });
       }
       const manifest = await updateFeed.latestManifest(req.params.channel);
@@ -2426,7 +2426,7 @@ function createApp({
 
   app.get('/api/member-app-updates/:channel/latest.yml', limited(60), async (req, res) => {
     try {
-      if (!updateFeed || req.params.channel !== appUpdateChannel) {
+      if (!updateFeed || req.params.channel !== APP_UPDATE_CHANNEL) {
         return res.status(404).json({ error: 'No Member App update is available on this channel.' });
       }
       const manifest = await updateFeed.latestMemberManifest(req.params.channel);
@@ -2440,7 +2440,7 @@ function createApp({
   app.get('/api/admin/app-updates/:channel/latest.yml', limited(60), async (req, res) => {
     if (!authorizeAdmin(req, res)) return;
     try {
-      if (!updateFeed || req.params.channel !== appUpdateChannel) {
+      if (!updateFeed || req.params.channel !== APP_UPDATE_CHANNEL) {
         return res.status(404).json({ error: 'No Admin app update is available on this channel.' });
       }
       const manifest = await updateFeed.latestAdminManifest(req.params.channel);

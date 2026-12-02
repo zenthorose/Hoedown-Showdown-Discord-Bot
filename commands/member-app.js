@@ -3,6 +3,7 @@ const { connectAdminDatabase, connectHoedownInfoDatabase } = require('../databas
 const { findMemberProfile } = require('../database/memberListImport');
 const { createMemberAccount } = require('../electron-app/auth-service/member-account-provisioning.cjs');
 const { createUpdateFeed } = require('../electron-app/auth-service/update-feed.cjs');
+const { APP_UPDATE_CHANNEL } = require('../electron-app/auth-service/update-channel.cjs');
 
 const MEMBER_APP_ALLOWED_DISCORD_ID = '144747826981765120';
 const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{1,64}$/;
@@ -74,11 +75,9 @@ async function executeMemberAppCommand(interaction, overrides = {}) {
       return interaction.editReply('Your Discord username is already associated with a Member App account. Please contact the Hoedown bot for help.');
     }
 
-    const channel = env.APP_UPDATE_CHANNEL;
     const serviceOrigin = getServiceOrigin(env.ADMIN_PUBLIC_ORIGIN);
-    if (!['beta', 'stable'].includes(channel) || !serviceOrigin) {
-      throw new Error('Member App download channel or public service origin is not configured.');
-    }
+    if (!serviceOrigin) throw new Error('Member App public service origin is not configured.');
+    const channel = APP_UPDATE_CHANNEL;
 
     const updateFeed = dependencies.createUpdateFeed(env);
     if (!updateFeed || typeof updateFeed.installerDownloadLink !== 'function') {

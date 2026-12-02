@@ -4,7 +4,6 @@ const command = require('./member-app');
 
 const OWNER_DISCORD_ID = '144747826981765120';
 const ENV = {
-  APP_UPDATE_CHANNEL: 'beta',
   ADMIN_PUBLIC_ORIGIN: 'https://bot.example.com'
 };
 
