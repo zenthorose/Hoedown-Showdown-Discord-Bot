@@ -1773,6 +1773,112 @@ test('Member App forces temporary password changes before issuing a session', as
   }, { memberAccountDocuments: [account] });
 });
 
+test('Member App appearance preferences are authenticated and account-synced', async () => {
+  const account = await memberAccount();
+  await withServer(async ({ baseUrl }) => {
+    const unauthorized = await fetch(`${baseUrl}/api/member/auth/settings`);
+    assert.equal(unauthorized.status, 401);
+
+    const loginResponse = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+    });
+    const { token } = await loginResponse.json();
+    const headers = { authorization: `Bearer ${token}` };
+    const defaults = await fetch(`${baseUrl}/api/member/auth/settings`, { headers });
+    assert.equal(defaults.status, 200);
+    assert.equal((await defaults.json()).themeColors, null);
+
+    const colors = {
+      background: '#101413',
+      surface: '#171d19',
+      accent: '#a8863b',
+      accentText: '#f0d58f',
+      text: '#f2f5ef',
+      muted: '#a5aea6',
+      border: '#536044'
+    };
+    const saved = await fetch(`${baseUrl}/api/member/auth/settings/theme-colors`, {
+      method: 'PUT',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ colors })
+    });
+    assert.equal(saved.status, 200);
+    assert.deepEqual((await saved.json()).themeColors, colors);
+    assert.deepEqual(account.settings.themeColors, colors);
+
+    const invalid = await fetch(`${baseUrl}/api/member/auth/settings/theme-colors`, {
+      method: 'PUT',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ colors: { ...colors, accent: 'gold' } })
+    });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(account.settings.themeColors, colors);
+
+    const reset = await fetch(`${baseUrl}/api/member/auth/settings/theme-colors`, {
+      method: 'DELETE',
+      headers
+    });
+    assert.equal(reset.status, 200);
+    assert.equal((await reset.json()).themeColors, null);
+    assert.equal(account.settings.themeColors, undefined);
+  }, { memberAccountDocuments: [account] });
+});
+
+test('Member App password updates verify the current password and rotate the session', async () => {
+  const account = await memberAccount();
+  await withServer(async ({ baseUrl }) => {
+    const loginResponse = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+    });
+    const { token: oldToken } = await loginResponse.json();
+    const wrongPassword = await fetch(`${baseUrl}/api/member/auth/update-password`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${oldToken}`,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({
+        currentPassword: 'Not-The-Current-Password',
+        password: 'A-New-Member-Password-2026!'
+      })
+    });
+    assert.equal(wrongPassword.status, 401);
+
+    const newPassword = 'A-New-Member-Password-2026!';
+    const changed = await fetch(`${baseUrl}/api/member/auth/update-password`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${oldToken}`,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ currentPassword: memberTemporaryPassword, password: newPassword })
+    });
+    assert.equal(changed.status, 200);
+    const result = await changed.json();
+    assert.equal(result.passwordChanged, true);
+    assert.equal(typeof result.token, 'string');
+
+    const oldSession = await fetch(`${baseUrl}/api/member/auth/profile`, {
+      headers: { authorization: `Bearer ${oldToken}` }
+    });
+    assert.equal(oldSession.status, 401);
+    const newSession = await fetch(`${baseUrl}/api/member/auth/profile`, {
+      headers: { authorization: `Bearer ${result.token}` }
+    });
+    assert.equal(newSession.status, 200);
+    const oldPasswordLogin = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+    });
+    assert.equal(oldPasswordLogin.status, 401);
+  }, { memberAccountDocuments: [account] });
+});
+
 test('theme colors are authenticated account settings and can be reset', async () => {
   await withServer(async ({ baseUrl, password, user }) => {
     const colors = {

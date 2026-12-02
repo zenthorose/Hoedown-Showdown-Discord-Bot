@@ -8,50 +8,172 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <main>
-    <p class="eyebrow">HOEDOWN SHOWDOWN</p>
-    <h1>Member App</h1>
-    <p class="intro">Sign in with the credentials provided by the Hoedown bot.</p>
-    <p id="auth-status" class="muted" role="status" aria-live="polite">Checking your saved session…</p>
-    <form id="login-form" hidden>
-      <label>Username
-        <input id="username" name="username" autocomplete="username" maxlength="64" required>
-      </label>
-      <label>Password
-        <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
-      </label>
-      <button type="submit">Sign in</button>
-    </form>
-    <form id="password-form" hidden>
-      <h2>Choose a new password</h2>
-      <p class="muted">You must replace your temporary password before continuing.</p>
-      <label>New password
-        <input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required>
-      </label>
-      <label>Confirm password
-        <input id="confirm-password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required>
-      </label>
-      <button type="submit">Change password</button>
-    </form>
-    <section id="profile-panel" class="profile-panel" hidden aria-labelledby="profile-title">
-      <h2 id="profile-title">Your Discord profile</h2>
-      <div class="profile-identity">
-        <img id="profile-avatar" alt="" referrerpolicy="no-referrer" hidden>
-        <div>
-          <p id="profile-username" class="profile-username"></p>
-          <p id="profile-discord-id" class="muted"></p>
-        </div>
-      </div>
-      <p class="muted">This profile displays your Discord identity and cannot be edited here.</p>
-      <button id="sign-out" class="secondary" type="button">Sign out</button>
+  <main id="app-container">
+    <section id="auth-view" class="auth-view">
+      <header id="auth-header">
+        <p class="eyebrow">HOEDOWN SHOWDOWN</p>
+        <h1>Member App</h1>
+        <p class="intro">Sign in with the credentials provided by the Hoedown bot.</p>
+      </header>
+      <p id="auth-status" class="muted" role="status" aria-live="polite">Checking your saved session…</p>
+      <form id="login-form" hidden>
+        <label>Username
+          <input id="username" name="username" autocomplete="username" maxlength="64" required>
+        </label>
+        <label>Password
+          <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+        </label>
+        <button type="submit">Sign in</button>
+      </form>
+      <form id="password-form" hidden>
+        <h2>Choose a new password</h2>
+        <p class="muted">You must replace your temporary password before continuing.</p>
+        <label>New password
+          <input id="temporary-new-password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required>
+        </label>
+        <label>Confirm password
+          <input id="temporary-confirm-password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required>
+        </label>
+        <button type="submit">Change password</button>
+      </form>
     </section>
-    <section class="updates" aria-labelledby="updates-title">
-      <h2 id="updates-title">App updates</h2>
-      <p id="update-status" role="status" aria-live="polite">Checking for updates…</p>
-      <div class="actions">
-        <button id="check-updates" type="button">Check for updates</button>
-        <button id="download-update" type="button" hidden>Download update</button>
-        <button id="install-update" type="button" hidden>Restart and install</button>
+
+    <section id="app-shell" class="app-shell" hidden>
+      <aside class="sidebar">
+        <div class="sidebar-brand">
+          <span class="brand-mark" aria-hidden="true">🤠</span>
+          <div>
+            <p class="eyebrow">HOEDOWN</p>
+            <p class="brand-name">Showdown</p>
+          </div>
+        </div>
+        <nav id="app-navigation" class="app-navigation" aria-label="Main menu">
+          <button class="nav-item active" type="button" data-page="home" aria-current="page">
+            <span class="nav-icon" aria-hidden="true">🏠</span><span>Home</span>
+          </button>
+          <button class="nav-item" type="button" data-page="tictactoe">
+            <span class="nav-icon tictactoe-icon" aria-hidden="true"><span class="tictactoe-x">X</span>/<span class="tictactoe-o">O</span></span><span>Tic-Tac-Toe</span>
+          </button>
+          <button class="nav-item" type="button" data-page="bingo">
+            <span class="nav-icon" aria-hidden="true">𝄜</span><span>Custom Bingo</span>
+          </button>
+          <button class="nav-item" type="button" data-page="streamers">
+            <span class="nav-icon" aria-hidden="true">📺</span><span>Live Streamers</span>
+          </button>
+          <button class="nav-item" type="button" data-page="settings">
+            <span class="nav-icon" aria-hidden="true">⚙️</span><span>Settings</span>
+          </button>
+        </nav>
+        <div class="sidebar-account">
+          <p class="account-label">YOUR ACCOUNT</p>
+          <div class="account-identity">
+            <img id="account-avatar" class="account-avatar" alt="" referrerpolicy="no-referrer" hidden>
+            <p id="account-name" class="account-name"></p>
+            <button id="open-account-settings" class="account-settings-trigger" type="button"
+              aria-label="Account settings" title="Account settings">⚙️</button>
+          </div>
+        </div>
+        <dialog id="account-settings-dialog" class="settings-dialog">
+          <h2 id="account-dialog-title">Account settings</h2>
+          <p class="muted">Manage your Member App account.</p>
+          <p id="account-dialog-status" class="dialog-status" role="status" aria-live="polite"></p>
+          <div id="account-settings-options" class="account-settings-options">
+            <button id="open-password-form" class="secondary" type="button">🔑 Change password</button>
+            <button id="sign-out" class="danger" type="button">↪ Sign out</button>
+          </div>
+          <form id="account-password-form" hidden>
+            <label>Current password
+              <input id="current-password" type="password" autocomplete="current-password" maxlength="128" required>
+            </label>
+            <label>New password
+              <input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required>
+            </label>
+            <label>Confirm new password
+              <input id="confirm-password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required>
+            </label>
+            <div class="dialog-actions">
+              <button id="submit-password-change" type="submit">Change password</button>
+              <button id="cancel-password-change" class="secondary" type="button">Cancel</button>
+            </div>
+          </form>
+          <div class="dialog-actions">
+            <button id="close-account-settings" class="secondary" type="button" autofocus>Close</button>
+          </div>
+        </dialog>
+      </aside>
+      <div class="workspace">
+        <header class="workspace-header">
+          <div>
+            <p class="eyebrow workspace-brand-line">HOEDOWN SHOWDOWN</p>
+            <h1 id="page-title">Home</h1>
+          </div>
+          <span class="welcome-chip">Welcome back, <strong id="welcome-name"></strong></span>
+        </header>
+        <div class="workspace-content">
+          <section id="home-view" class="home-view" aria-labelledby="home-heading">
+            <div class="welcome-card">
+              <span class="page-icon" aria-hidden="true">🤠</span>
+              <h2 id="home-heading">Your Hoedown hub</h2>
+              <p class="muted">Welcome to the Member App. Use the menu to explore games and live Hoedown streamers.</p>
+            </div>
+          </section>
+          <section id="feature-view" class="page-card" aria-live="polite" hidden>
+            <span id="feature-icon" class="page-icon" aria-hidden="true"></span>
+            <p class="eyebrow">MEMBER APP</p>
+            <h2 id="feature-heading"></h2>
+            <p id="feature-description" class="muted"></p>
+            <span class="coming-soon">Coming soon</span>
+          </section>
+          <section id="settings-view" class="settings-view" aria-label="Member App settings" hidden>
+            <section class="settings-section" aria-labelledby="appearance-heading">
+              <header class="settings-section-header">
+                <h2 id="appearance-heading">Appearance</h2>
+                <p class="muted">Choose colors for your account. Your theme follows you when you sign in on another device.</p>
+              </header>
+              <div class="theme-color-grid">
+                <label class="theme-color-control">App background
+                  <input type="color" data-theme-color="background" value="#101413">
+                </label>
+                <label class="theme-color-control">Panels and surfaces
+                  <input type="color" data-theme-color="surface" value="#171d19">
+                </label>
+                <label class="theme-color-control">Primary buttons
+                  <input type="color" data-theme-color="accent" value="#a8863b">
+                </label>
+                <label class="theme-color-control">Highlighted text
+                  <input type="color" data-theme-color="accentText" value="#f0d58f">
+                </label>
+                <label class="theme-color-control">Main text
+                  <input type="color" data-theme-color="text" value="#f2f5ef">
+                </label>
+                <label class="theme-color-control">Muted text
+                  <input type="color" data-theme-color="muted" value="#a5aea6">
+                </label>
+                <label class="theme-color-control">Borders
+                  <input type="color" data-theme-color="border" value="#536044">
+                </label>
+              </div>
+              <div class="settings-actions">
+                <p id="settings-feedback" class="settings-feedback" role="status" aria-live="polite"></p>
+                <div>
+                  <button id="reset-theme-colors" class="secondary" type="button">Reset to defaults</button>
+                  <button id="save-theme-colors" type="button">Save colors</button>
+                </div>
+              </div>
+            </section>
+            <section class="settings-section" aria-labelledby="updates-heading">
+              <header class="settings-section-header">
+                <h2 id="updates-heading">App updates</h2>
+                <p id="update-status" class="muted" role="status" aria-live="polite">Checking for updates…</p>
+              </header>
+              <div class="settings-actions update-settings-actions">
+                <button id="check-updates" type="button">Check for updates</button>
+                <button id="download-update" type="button" hidden>Download update</button>
+                <button id="install-update" type="button" hidden>Restart and install</button>
+              </div>
+            </section>
+          </section>
+        </div>
       </div>
     </section>
   </main>

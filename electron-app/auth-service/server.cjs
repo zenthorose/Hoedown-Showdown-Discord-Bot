@@ -2758,6 +2758,60 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.post('/api/member/auth/update-password', limited(10), async (req, res) => {
+    const newPassword = req.body && req.body.password;
+    const currentPassword = req.body && req.body.currentPassword;
+    if (typeof currentPassword !== 'string' || currentPassword.length < 1 ||
+        Buffer.byteLength(currentPassword, 'utf8') > 72) {
+      return res.status(400).json({ error: 'Enter your current password.' });
+    }
+    if (!validPassword(newPassword)) {
+      return res.status(400).json({ error: 'New password must be at least 12 characters and no more than 72 UTF-8 bytes.' });
+    }
+    try {
+      const session = await readMemberSession(req, res);
+      if (!session) return;
+      if (!await bcrypt.compare(currentPassword, session.account.passwordHash)) {
+        return res.status(401).json({ error: 'Current password is incorrect.' });
+      }
+      if (await bcrypt.compare(newPassword, session.account.passwordHash)) {
+        return res.status(400).json({ error: 'Choose a password different from your current password.' });
+      }
+      const nextVersion = session.payload.ver + 1;
+      const now = new Date();
+      const result = await memberAccounts.updateOne({
+        _id: session.account._id,
+        tokenVersion: session.payload.ver,
+        passwordHash: session.account.passwordHash,
+        active: { $ne: false },
+        mustChangePassword: { $ne: true }
+      }, {
+        $set: {
+          passwordHash: await bcrypt.hash(newPassword, 12),
+          tokenVersion: nextVersion,
+          passwordChangedAt: now
+        }
+      });
+      if (!result.matchedCount) {
+        return res.status(401).json({ error: 'Member session expired. Please sign in again.' });
+      }
+      const token = makeToken({
+        sub: session.account._id.toString(),
+        ver: nextVersion,
+        purpose: 'member-session'
+      }, jwtSecret, Math.floor(now.getTime() / 1000));
+      noStore(res);
+      return res.status(200).json({
+        passwordChanged: true,
+        token,
+        profile: serializeMemberAccount(session.account),
+        expiresAt: new Date(now.getTime() + SESSION_TTL_SECONDS * 1000).toISOString()
+      });
+    } catch (error) {
+      return sendError(res, error, 'Member password update failed:');
+    }
+  });
+
   app.get('/api/member/auth/profile', limited(60), async (req, res) => {
     try {
       const session = await readMemberSession(req, res);
@@ -2769,6 +2823,65 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       });
     } catch (error) {
       return sendError(res, error, 'Member profile lookup failed:');
+    }
+  });
+
+  app.get('/api/member/auth/settings', limited(30), async (req, res) => {
+    try {
+      const session = await readMemberSession(req, res);
+      if (!session) return;
+      noStore(res);
+      return res.status(200).json({
+        themeColors: readStoredThemeColors(session.account.settings?.themeColors)
+      });
+    } catch (error) {
+      return sendError(res, error, 'Member settings lookup failed:');
+    }
+  });
+
+  app.put('/api/member/auth/settings/theme-colors', limited(30), async (req, res) => {
+    try {
+      const session = await readMemberSession(req, res);
+      if (!session) return;
+      let colors;
+      try {
+        colors = normalizeThemeColors(req.body?.colors);
+      } catch (error) {
+        return res.status(400).json({ error: error.message });
+      }
+      const result = await memberAccounts.updateOne({
+        _id: session.account._id,
+        tokenVersion: session.payload.ver,
+        active: { $ne: false },
+        mustChangePassword: { $ne: true }
+      }, { $set: { 'settings.themeColors': colors } });
+      if (!result.matchedCount) {
+        return res.status(401).json({ error: 'Member session expired. Please sign in again.' });
+      }
+      noStore(res);
+      return res.status(200).json({ themeColors: colors });
+    } catch (error) {
+      return sendError(res, error, 'Member theme save failed:');
+    }
+  });
+
+  app.delete('/api/member/auth/settings/theme-colors', limited(30), async (req, res) => {
+    try {
+      const session = await readMemberSession(req, res);
+      if (!session) return;
+      const result = await memberAccounts.updateOne({
+        _id: session.account._id,
+        tokenVersion: session.payload.ver,
+        active: { $ne: false },
+        mustChangePassword: { $ne: true }
+      }, { $unset: { 'settings.themeColors': '' } });
+      if (!result.matchedCount) {
+        return res.status(401).json({ error: 'Member session expired. Please sign in again.' });
+      }
+      noStore(res);
+      return res.status(200).json({ themeColors: null });
+    } catch (error) {
+      return sendError(res, error, 'Member theme reset failed:');
     }
   });
 

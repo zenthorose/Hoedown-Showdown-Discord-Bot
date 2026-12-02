@@ -63,10 +63,14 @@ Member credentials are stored separately from staff credentials in `MONGODB_ADMI
 
 - `POST /api/member/auth/login` — JSON `{ username, password }`; returns a short-lived password-change token when the account still has a temporary password, otherwise a member session token and Discord-only profile.
 - `POST /api/member/auth/change-password` — bearer password-change token and JSON `{ password }`; enforces the password policy and issues a member session after a successful change.
+- `POST /api/member/auth/update-password` — bearer member session and JSON `{ currentPassword, password }`; verifies the current password, changes the password, and issues a replacement session while invalidating the old token.
 - `GET /api/member/auth/profile` — bearer member session; returns the Discord-only profile and session expiry.
+- `GET /api/member/auth/settings` — bearer member session; returns the saved account theme colors or `null`.
+- `PUT /api/member/auth/settings/theme-colors` — bearer member session and JSON `{ colors }`; validates and saves the seven supported hex colors to the member account.
+- `DELETE /api/member/auth/settings/theme-colors` — bearer member session; removes the saved theme so the app returns to its defaults.
 - `POST /api/member/auth/logout` — bearer member session; revokes the active member session.
 
-Member tokens cannot authorize Team or Admin endpoints. The Member App keeps its session token in Electron `safeStorage`; it is not exposed to renderer code. Successful sign-in, password change, and sign-out rotate the account token version to invalidate older tokens.
+Member tokens cannot authorize Team or Admin endpoints. The Member App keeps its session token in Electron `safeStorage`; it is not exposed to renderer code. Successful sign-in, password change, and sign-out rotate the account token version to invalidate older tokens. Appearance preferences are embedded in each member account so they follow the member across devices.
 
 Run `npm ci` and `npm test` here. Admin and login endpoints are rate-limited; all admin audit events are retained permanently. A single active session per staff user is enforced through a versioned signed token; admin passkey sessions are separate and do not alter staff sessions.
 

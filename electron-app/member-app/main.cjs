@@ -129,6 +129,23 @@ function validateProfile(profile) {
   };
 }
 
+const themeColorFields = ['background', 'surface', 'accent', 'accentText', 'text', 'muted', 'border'];
+
+function validateThemeColors(colors) {
+  if (!colors || typeof colors !== 'object' || Array.isArray(colors) ||
+      Object.keys(colors).length !== themeColorFields.length ||
+      Object.keys(colors).some((field) => !themeColorFields.includes(field)) ||
+      themeColorFields.some((field) => typeof colors[field] !== 'string' || !/^#[0-9a-f]{6}$/i.test(colors[field]))) {
+    throw new Error('The Member App service returned invalid theme colors.');
+  }
+  return Object.fromEntries(themeColorFields.map((field) => [field, colors[field].toLowerCase()]));
+}
+
+function requireSessionToken() {
+  if (!sessionToken) throw new Error('Sign in again to manage your account settings.');
+  return sessionToken;
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 900,
@@ -258,6 +275,57 @@ ipcMain.handle('member:change-password', async (event, password) => {
   sessionToken = data.token;
   passwordChangeToken = null;
   return { signedIn: true, profile };
+});
+
+ipcMain.handle('member:update-password', async (event, values) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App password-update request.');
+  if (!values || typeof values.currentPassword !== 'string' || typeof values.password !== 'string' ||
+      values.currentPassword.length > 128 || values.password.length > 128) {
+    throw new TypeError('Enter your current and new password.');
+  }
+  const data = requireSuccessfulResponse(await requestApi('/api/member/auth/update-password', {
+    method: 'POST',
+    token: requireSessionToken(),
+    body: { currentPassword: values.currentPassword, password: values.password }
+  }));
+  if (typeof data.token !== 'string' || data.token.split('.').length !== 3) {
+    throw new Error('The Member App service returned an invalid session.');
+  }
+  const profile = validateProfile(data.profile);
+  await saveSession(data.token);
+  sessionToken = data.token;
+  return { signedIn: true, profile };
+});
+
+ipcMain.handle('member:get-settings', async (event) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App settings request.');
+  const data = requireSuccessfulResponse(await requestApi('/api/member/auth/settings', {
+    token: requireSessionToken()
+  }));
+  return {
+    themeColors: data.themeColors === null ? null : validateThemeColors(data.themeColors)
+  };
+});
+
+ipcMain.handle('member:save-theme-colors', async (event, colors) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App theme update request.');
+  const validatedColors = validateThemeColors(colors);
+  const data = requireSuccessfulResponse(await requestApi('/api/member/auth/settings/theme-colors', {
+    method: 'PUT',
+    token: requireSessionToken(),
+    body: { colors: validatedColors }
+  }));
+  return { themeColors: validateThemeColors(data.themeColors) };
+});
+
+ipcMain.handle('member:reset-theme-colors', async (event) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App theme reset request.');
+  const data = requireSuccessfulResponse(await requestApi('/api/member/auth/settings/theme-colors', {
+    method: 'DELETE',
+    token: requireSessionToken()
+  }));
+  if (data.themeColors !== null) throw new Error('The Member App service returned an invalid theme reset.');
+  return { themeColors: null };
 });
 
 ipcMain.handle('member:logout', async (event) => {
