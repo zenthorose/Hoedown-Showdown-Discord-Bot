@@ -110,7 +110,15 @@ function setTicTacToeStatus(message, isError = false) {
 }
 
 function describeTicTacToeState(lobby) {
-  if (lobby.status === 'waiting') return 'Waiting for another player. Share the code to begin.';
+  if (lobby.status === 'waiting') {
+    const players = new Set(lobby.participants
+      .filter((participant) => participant.role === 'player')
+      .map((participant) => participant.mark));
+    const openMark = ['X', 'O'].find((mark) => !players.has(mark));
+    return openMark
+      ? `Waiting for someone to choose ${openMark}.`
+      : 'Waiting for both players to choose their spots.';
+  }
   if (lobby.status === 'finished') {
     return lobby.winner ? `${lobby.winner} wins!` : 'The game is a draw.';
   }
@@ -137,36 +145,46 @@ function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with
   document.getElementById('tictactoe-lobby-code').textContent = lobby.code;
   tictactoeParticipants.replaceChildren();
   const currentParticipant = lobby.participants.find((participant) => participant.isYou);
-  lobby.participants.forEach((participant) => {
+  const roles = [
+    { role: 'X', label: 'X', participants: lobby.participants.filter((participant) => participant.role === 'player' && participant.mark === 'X') },
+    { role: 'O', label: 'O', participants: lobby.participants.filter((participant) => participant.role === 'player' && participant.mark === 'O') },
+    { role: 'spectator', label: 'Spectator', participants: lobby.participants.filter((participant) => participant.role === 'spectator') }
+  ];
+  roles.forEach(({ role, label, participants }) => {
     const item = document.createElement('li');
-    item.className = 'lobby-participant';
-    const name = document.createElement('strong');
-    const identity = participant.role === 'spectator' ? 'Spectator' : `${participant.mark} · Player`;
-    name.textContent = `${identity} · ${participant.username}${participant.isYou ? ' (you)' : ''}`;
-    const role = document.createElement('span');
-    role.textContent = participant.isHost ? 'Lobby host' : 'In lobby';
-    item.append(name, role);
-    if (currentParticipant && participant.role !== currentParticipant.role) {
-      const swapButton = document.createElement('button');
-      swapButton.type = 'button';
-      swapButton.className = 'secondary role-swap-button';
-      swapButton.dataset.action = 'swap-roles';
-      swapButton.dataset.targetMark = participant.mark || '';
-      swapButton.textContent = currentParticipant.role === 'spectator'
-        ? `Swap with ${participant.mark} player`
-        : 'Swap with spectator';
-      item.append(swapButton);
-    }
+    item.className = 'lobby-participant role-slot';
+    const roleButton = document.createElement('button');
+    const youHaveRole = role === 'spectator'
+      ? currentParticipant && currentParticipant.role === 'spectator'
+      : currentParticipant && currentParticipant.role === 'player' && currentParticipant.mark === role;
+    const occupiedByOther = role !== 'spectator' && participants.length > 0 && !youHaveRole;
+    const spectatorsFull = role === 'spectator' && participants.length >= 3 && !youHaveRole;
+    roleButton.type = 'button';
+    roleButton.className = 'role-select-button';
+    roleButton.dataset.action = 'set-role';
+    roleButton.dataset.role = role;
+    roleButton.textContent = role === 'spectator'
+      ? `${label} · ${participants.length}/3`
+      : participants.length ? `${label} · Taken` : `${label} · Open`;
+    roleButton.disabled = !currentParticipant || youHaveRole || occupiedByOther || spectatorsFull;
+    roleButton.setAttribute('aria-pressed', String(Boolean(youHaveRole)));
+    roleButton.setAttribute('aria-label', youHaveRole
+      ? `Your current role is ${label}.`
+      : occupiedByOther
+        ? `${label} is occupied by ${participants[0].username}.`
+        : spectatorsFull
+          ? 'All three spectator spots are taken.'
+          : `Choose ${label}.`);
+    const roster = document.createElement('span');
+    roster.className = 'role-slot-roster';
+    roster.textContent = participants.length
+      ? participants.map((participant) =>
+        `${participant.username}${participant.isYou ? ' (you)' : ''}${participant.isHost ? ' · host' : ''}`
+      ).join(', ')
+      : 'Open spot';
+    item.append(roleButton, roster);
     tictactoeParticipants.append(item);
   });
-  let playerCount = lobby.participants.filter((participant) => participant.role === 'player').length;
-  for (let index = lobby.participants.length; index < 3; index += 1) {
-    const item = document.createElement('li');
-    item.className = 'lobby-participant open-slot';
-    item.textContent = playerCount < 2 ? 'Waiting for a player' : 'Open spectator spot';
-    tictactoeParticipants.append(item);
-    if (playerCount < 2) playerCount += 1;
-  }
 
   tictactoeTurn.textContent = describeTicTacToeState(lobby);
   document.querySelectorAll('.tictactoe-cell').forEach((button) => {
@@ -204,7 +222,7 @@ async function openTicTacToePage() {
   tictactoeRoom.hidden = true;
   tictactoeLobbyActions.hidden = false;
   try {
-    const result = await window.memberApp.getMyTicTacToeLobby();
+    const result = await window.memberApp.rejoinTicTacToeLobby();
     renderTicTacToeLobby(result.lobby);
   } catch (error) {
     setTicTacToeStatus(error.message || 'Could not load your active lobby.', true);
@@ -479,16 +497,20 @@ document.getElementById('reset-tictactoe-game').addEventListener('click', async 
 });
 
 tictactoeParticipants.addEventListener('click', async (event) => {
-  const button = event.target.closest('button[data-action="swap-roles"]');
+  const button = event.target.closest('button[data-action="set-role"]');
   if (!button || !currentTicTacToeLobby) return;
+  const code = currentTicTacToeLobby.code;
+  const role = button.dataset.role;
   button.disabled = true;
-  await runTicTacToeAction(
-    () => window.memberApp.swapTicTacToeRoles({
-      code: currentTicTacToeLobby.code,
-      targetMark: button.dataset.targetMark || null
-    }),
-    'Roles swapped. The board was reset.'
+  const completed = await runTicTacToeAction(
+    () => window.memberApp.setTicTacToeRole({ code, role }),
+    'Role updated. The board was reset.'
   );
+  if (!completed && currentTicTacToeLobby && currentTicTacToeLobby.code === code) {
+    const message = tictactoeStatus.textContent;
+    renderTicTacToeLobby(currentTicTacToeLobby);
+    setTicTacToeStatus(message, true);
+  }
 });
 
 document.getElementById('leave-tictactoe-lobby').addEventListener('click', async (event) => {

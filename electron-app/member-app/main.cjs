@@ -183,12 +183,23 @@ function normalizeTicTacToeLobbyCode(value) {
 }
 
 function validateTicTacToeLobby(lobby) {
+  const participants = lobby && Array.isArray(lobby.participants) ? lobby.participants : [];
+  const players = participants.filter((participant) => participant && participant.role === 'player');
+  const spectators = participants.filter((participant) => participant && participant.role === 'spectator');
+  const playerMarks = players.map((participant) => participant.mark);
+  const validParticipants = participants.every((participant) =>
+    participant && typeof participant.username === 'string' &&
+    typeof participant.isYou === 'boolean' && typeof participant.isHost === 'boolean' &&
+    (participant.role === 'player'
+      ? participant.mark === 'X' || participant.mark === 'O'
+      : participant.role === 'spectator' && participant.mark === null));
   if (!lobby || typeof lobby !== 'object' ||
       typeof lobby.code !== 'string' || !TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(lobby.code) ||
       !['waiting', 'playing', 'finished'].includes(lobby.status) ||
       !Array.isArray(lobby.board) || lobby.board.length !== 9 ||
       lobby.board.some((cell) => cell !== null && cell !== 'X' && cell !== 'O') ||
-      !Array.isArray(lobby.participants) || lobby.participants.length < 1 || lobby.participants.length > 3 ||
+      participants.length < 1 || participants.length > 3 ||
+      spectators.length > 3 || !validParticipants || new Set(playerMarks).size !== playerMarks.length ||
       !Number.isSafeInteger(lobby.version) ||
       !Array.isArray(lobby.winningLine) ||
       lobby.winningLine.some((cell) => !Number.isInteger(cell) || cell < 0 || cell > 8)) {
@@ -205,21 +216,13 @@ function validateTicTacToeLobby(lobby) {
     createdAt: lobby.createdAt,
     updatedAt: lobby.updatedAt,
     expiresAt: lobby.expiresAt,
-    participants: lobby.participants.map((participant) => {
-      if (!participant || typeof participant.username !== 'string' ||
-          !['player', 'spectator'].includes(participant.role) ||
-          (participant.mark !== null && participant.mark !== 'X' && participant.mark !== 'O') ||
-          typeof participant.isYou !== 'boolean' || typeof participant.isHost !== 'boolean') {
-        throw new Error('The Member App service returned invalid Tic-Tac-Toe participants.');
-      }
-      return {
-        username: participant.username,
-        role: participant.role,
-        mark: participant.mark,
-        isYou: participant.isYou,
-        isHost: participant.isHost
-      };
-    })
+    participants: lobby.participants.map((participant) => ({
+      username: participant.username,
+      role: participant.role,
+      mark: participant.mark,
+      isYou: participant.isYou,
+      isHost: participant.isHost
+    }))
   };
 }
 
@@ -505,9 +508,11 @@ ipcMain.handle('member:reset-theme-colors', async (event) => {
   return { themeColors: null };
 });
 
-ipcMain.handle('member:tictactoe-my-lobby', async (event) => {
+ipcMain.handle('member:tictactoe-rejoin-lobby', async (event) => {
   if (!isTrustedSender(event)) throw new Error('Untrusted Tic-Tac-Toe request.');
-  const data = await requestTicTacToeApi('/api/member/games/tictactoe/my-lobby', { notFoundAsNull: true });
+  const data = await requestTicTacToeApi('/api/member/games/tictactoe/my-lobby/rejoin', {
+    method: 'POST'
+  });
   return { lobby: data && data.lobby ? validateTicTacToeLobby(data.lobby) : null };
 });
 
@@ -555,15 +560,15 @@ ipcMain.handle('member:tictactoe-reset-game', async (event, rawCode) => {
   return { lobby: validateTicTacToeLobby(data.lobby) };
 });
 
-ipcMain.handle('member:tictactoe-swap-roles', async (event, values) => {
+ipcMain.handle('member:tictactoe-set-role', async (event, values) => {
   if (!isTrustedSender(event)) throw new Error('Untrusted Tic-Tac-Toe request.');
-  if (!values || (values.targetMark !== null && values.targetMark !== 'X' && values.targetMark !== 'O')) {
-    throw new TypeError('Choose a valid player to swap roles with.');
+  if (!values || !['X', 'O', 'spectator'].includes(values.role)) {
+    throw new TypeError('Choose X, O, or Spectator.');
   }
   const code = normalizeTicTacToeLobbyCode(values.code);
-  const data = await requestTicTacToeApi(`/api/member/games/tictactoe/lobbies/${code}/swap-roles`, {
+  const data = await requestTicTacToeApi(`/api/member/games/tictactoe/lobbies/${code}/role`, {
     method: 'POST',
-    body: { targetMark: values.targetMark }
+    body: { role: values.role }
   });
   return { lobby: validateTicTacToeLobby(data.lobby) };
 });

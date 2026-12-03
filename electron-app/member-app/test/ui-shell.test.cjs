@@ -78,20 +78,22 @@ test('Tic-Tac-Toe view supports creating, joining, reconnecting, and playing in 
   }
   assert.equal((html.match(/class="tictactoe-cell"/g) || []).length, 9);
   for (const api of [
-    'getMyTicTacToeLobby',
+    'rejoinTicTacToeLobby',
     'createTicTacToeLobby',
     'joinTicTacToeLobby',
     'getTicTacToeLobby',
     'makeTicTacToeMove',
     'resetTicTacToeGame',
-    'swapTicTacToeRoles',
+    'setTicTacToeRole',
     'leaveTicTacToeLobby'
   ]) {
     assert.match(preload, new RegExp(`${api}:`));
   }
   assert.match(renderer, /setInterval\(refreshTicTacToeLobby, 2000\)/);
   assert.match(renderer, /tictactoeResetButton\.hidden = lobby\.status !== 'finished'/);
-  assert.match(renderer, /dataset\.action = 'swap-roles'/);
+  assert.match(renderer, /dataset\.action = 'set-role'/);
+  assert.match(renderer, /dataset\.role = role/);
+  assert.match(html, /Everyone joins as a spectator/);
 });
 
 test('unfinished Custom Bingo and Live Streamers pages are marked as coming soon', () => {

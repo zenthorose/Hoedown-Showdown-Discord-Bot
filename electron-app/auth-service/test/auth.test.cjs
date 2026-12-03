@@ -1923,7 +1923,7 @@ test('Member App password updates verify the current password and rotate the ses
   }, { memberAccountDocuments: [account] });
 });
 
-test('Tic-Tac-Toe lobbies support two players, one spectator, reconnects, and empty-room cleanup', async () => {
+test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, and clean up empty rooms', async () => {
   const accounts = await Promise.all([
     memberAccount({ username: 'member.one', discordUsername: 'Player One' }),
     memberAccount({
@@ -1952,7 +1952,7 @@ test('Tic-Tac-Toe lobbies support two players, one spectator, reconnects, and em
       assert.equal(response.status, 200);
       return (await response.json()).token;
     };
-    const [hostToken, secondToken, spectatorToken, fourthToken] = await Promise.all(accounts.map(signIn));
+    const [hostToken, secondToken, thirdToken, fourthToken] = await Promise.all(accounts.map(signIn));
     const auth = (token, contentType = false) => ({
       authorization: `Bearer ${token}`,
       ...(contentType ? { 'content-type': 'application/json' } : {})
@@ -1970,7 +1970,8 @@ test('Tic-Tac-Toe lobbies support two players, one spectator, reconnects, and em
     const created = (await createdResponse.json()).lobby;
     assert.match(created.code, /^[A-HJ-NP-Z2-9]{6}$/);
     assert.equal(created.status, 'waiting');
-    assert.equal(created.participants[0].mark, 'X');
+    assert.equal(created.participants[0].role, 'spectator');
+    assert.equal(created.participants[0].mark, null);
     assert.equal(created.participants[0].isYou, true);
     assert.equal(Date.parse(created.expiresAt) - Date.parse(created.createdAt), 5 * 60 * 1000);
 
@@ -1980,9 +1981,40 @@ test('Tic-Tac-Toe lobbies support two players, one spectator, reconnects, and em
     );
     assert.equal(secondJoinedResponse.status, 200);
     const secondJoined = (await secondJoinedResponse.json()).lobby;
-    assert.equal(secondJoined.status, 'playing');
-    assert.equal(secondJoined.currentTurn, 'X');
-    assert.equal(secondJoined.participants[1].mark, 'O');
+    assert.equal(secondJoined.status, 'waiting');
+    assert.equal(secondJoined.participants[1].role, 'spectator');
+
+    const thirdJoinedResponse = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/join`,
+      { method: 'POST', headers: auth(thirdToken) }
+    );
+    assert.equal(thirdJoinedResponse.status, 200);
+    const thirdJoined = (await thirdJoinedResponse.json()).lobby;
+    assert.equal(thirdJoined.participants.length, 3);
+    assert.equal(thirdJoined.participants[2].role, 'spectator');
+
+    const setRole = async (token, role) => fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/role`,
+      { method: 'POST', headers: auth(token, true), body: JSON.stringify({ role }) }
+    );
+    const chooseX = await setRole(hostToken, 'X');
+    assert.equal(chooseX.status, 200);
+    const hostAsX = (await chooseX.json()).lobby;
+    assert.equal(hostAsX.status, 'waiting');
+    assert.equal(hostAsX.currentTurn, null);
+    assert.equal(hostAsX.participants[0].mark, 'X');
+
+    const chooseO = await setRole(secondToken, 'O');
+    assert.equal(chooseO.status, 200);
+    const gameStart = (await chooseO.json()).lobby;
+    assert.equal(gameStart.status, 'playing');
+    assert.equal(gameStart.currentTurn, 'X');
+    assert.equal(gameStart.participants[1].mark, 'O');
+
+    const occupiedMark = await setRole(thirdToken, 'X');
+    assert.equal(occupiedMark.status, 409);
+    const invalidRole = await setRole(hostToken, 'S');
+    assert.equal(invalidRole.status, 400);
 
     const resetBeforeFinish = await fetch(
       `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/reset`,
@@ -1990,27 +2022,11 @@ test('Tic-Tac-Toe lobbies support two players, one spectator, reconnects, and em
     );
     assert.equal(resetBeforeFinish.status, 409);
 
-    const spectatorJoinedResponse = await fetch(
-      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/join`,
-      { method: 'POST', headers: auth(spectatorToken) }
-    );
-    assert.equal(spectatorJoinedResponse.status, 200);
-    const spectatorJoined = (await spectatorJoinedResponse.json()).lobby;
-    assert.equal(spectatorJoined.participants.length, 3);
-    assert.equal(spectatorJoined.participants[2].role, 'spectator');
-    assert.equal(spectatorJoined.participants[2].mark, null);
-
-    const fourthJoin = await fetch(
-      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/join`,
-      { method: 'POST', headers: auth(fourthToken) }
-    );
-    assert.equal(fourthJoin.status, 409);
-
     const spectatorMove = await fetch(
       `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/moves`,
       {
         method: 'POST',
-        headers: auth(spectatorToken, true),
+        headers: auth(thirdToken, true),
         body: JSON.stringify({ cell: 0 })
       }
     );
@@ -2025,21 +2041,7 @@ test('Tic-Tac-Toe lobbies support two players, one spectator, reconnects, and em
     );
     assert.equal(invalidMove.status, 400);
 
-    const swapToSpectator = await fetch(
-      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/swap-roles`,
-      {
-        method: 'POST',
-        headers: auth(hostToken, true),
-        body: JSON.stringify({ targetMark: null })
-      }
-    );
-    assert.equal(swapToSpectator.status, 200);
-    const swapped = (await swapToSpectator.json()).lobby;
-    assert.equal(swapped.participants.find((participant) => participant.isYou).role, 'spectator');
-    assert.equal(swapped.participants[2].mark, 'X');
-    assert.deepEqual(swapped.board, Array(9).fill(null));
-
-    let game = swapped;
+    let game = gameStart;
     const makeMove = async (token, cell) => {
       const response = await fetch(
         `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/moves`,
@@ -2061,11 +2063,11 @@ test('Tic-Tac-Toe lobbies support two players, one spectator, reconnects, and em
       }
     );
     assert.equal(wrongTurn.status, 409);
-    await makeMove(spectatorToken, 0);
+    await makeMove(hostToken, 0);
     await makeMove(secondToken, 3);
-    await makeMove(spectatorToken, 1);
+    await makeMove(hostToken, 1);
     await makeMove(secondToken, 4);
-    await makeMove(spectatorToken, 2);
+    await makeMove(hostToken, 2);
     assert.equal(game.status, 'finished');
     assert.equal(game.winner, 'X');
     assert.deepEqual(game.winningLine, [0, 1, 2]);
@@ -2081,32 +2083,74 @@ test('Tic-Tac-Toe lobbies support two players, one spectator, reconnects, and em
     assert.equal(game.winner, null);
     assert.deepEqual(game.board, Array(9).fill(null));
 
-    const swapBack = await fetch(
-      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/swap-roles`,
-      {
-        method: 'POST',
-        headers: auth(spectatorToken, true),
-        body: JSON.stringify({ targetMark: null })
-      }
-    );
-    assert.equal(swapBack.status, 200);
-    const restoredRoles = (await swapBack.json()).lobby;
-    assert.equal(restoredRoles.participants.find((participant) => participant.isYou).role, 'spectator');
-    assert.equal(restoredRoles.participants.find((participant) => participant.username === 'Player One').mark, 'X');
+    const hostToSpectator = await setRole(hostToken, 'spectator');
+    assert.equal(hostToSpectator.status, 200);
+    const waitingForX = (await hostToSpectator.json()).lobby;
+    assert.equal(waitingForX.status, 'waiting');
+    assert.equal(waitingForX.currentTurn, null);
+    assert.equal(waitingForX.participants.find((participant) => participant.isYou).role, 'spectator');
 
-    const reconnectResponse = await fetch(`${baseUrl}/api/member/games/tictactoe/my-lobby`, {
+    const thirdClaimsX = await setRole(thirdToken, 'X');
+    assert.equal(thirdClaimsX.status, 200);
+    assert.equal((await thirdClaimsX.json()).lobby.status, 'playing');
+    assert.equal((await setRole(hostToken, 'X')).status, 409);
+    assert.equal((await setRole(hostToken, 'O')).status, 409);
+
+    const fourthJoin = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/join`,
+      { method: 'POST', headers: auth(fourthToken) }
+    );
+    assert.equal(fourthJoin.status, 409);
+
+    const reconnectResponse = await fetch(`${baseUrl}/api/member/games/tictactoe/my-lobby/rejoin`, {
+      method: 'POST',
       headers: auth(secondToken)
     });
     assert.equal(reconnectResponse.status, 200);
-    assert.equal((await reconnectResponse.json()).lobby.code, created.code);
+    const rejoined = (await reconnectResponse.json()).lobby;
+    assert.equal(rejoined.code, created.code);
+    assert.equal(rejoined.participants.find((participant) => participant.isYou).role, 'spectator');
+    assert.equal(rejoined.status, 'waiting');
+    assert.deepEqual(rejoined.board, Array(9).fill(null));
+
+    const secondReclaimsO = await setRole(secondToken, 'O');
+    assert.equal(secondReclaimsO.status, 200);
+    assert.equal((await secondReclaimsO.json()).lobby.status, 'playing');
+
+    const joinAgain = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/join`,
+      { method: 'POST', headers: auth(thirdToken) }
+    );
+    assert.equal(joinAgain.status, 200);
+    const joinedAgain = (await joinAgain.json()).lobby;
+    assert.equal(joinedAgain.participants.find((participant) => participant.isYou).role, 'spectator');
+    assert.equal(joinedAgain.status, 'waiting');
+    const thirdReclaimsX = await setRole(thirdToken, 'X');
+    assert.equal(thirdReclaimsX.status, 200);
+    assert.equal((await thirdReclaimsX.json()).lobby.status, 'playing');
+
+    const leavePlayer = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/leave`,
+      { method: 'POST', headers: auth(thirdToken) }
+    );
+    assert.equal(leavePlayer.status, 200);
+    assert.equal((await leavePlayer.json()).lobby, null);
+    const waiting = memberGameLobbies.items[0];
+    assert.equal(waiting.participants.length, 2);
+    assert.equal(waiting.status, 'waiting');
+    assert.equal(waiting.currentTurn, null);
+    assert.deepEqual(waiting.board, Array(9).fill(null));
+    assert.equal(waiting.participants.filter((participant) => participant.role === 'player').length, 1);
+    assert.equal(waiting.participants.filter((participant) => participant.role === 'spectator').length, 1);
 
     const leaveSpectator = await fetch(
       `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/leave`,
-      { method: 'POST', headers: auth(spectatorToken) }
+      { method: 'POST', headers: auth(hostToken) }
     );
     assert.equal(leaveSpectator.status, 200);
     assert.equal((await leaveSpectator.json()).lobby, null);
-    assert.equal(memberGameLobbies.items[0].participants.length, 2);
+    assert.equal(memberGameLobbies.items[0].participants.length, 1);
+    assert.equal(memberGameLobbies.items[0].participants[0].role, 'player');
 
     const leaveSecond = await fetch(
       `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/leave`,
@@ -2114,16 +2158,6 @@ test('Tic-Tac-Toe lobbies support two players, one spectator, reconnects, and em
     );
     assert.equal(leaveSecond.status, 200);
     assert.equal((await leaveSecond.json()).lobby, null);
-    const waiting = memberGameLobbies.items[0];
-    assert.equal(waiting.status, 'waiting');
-    assert.deepEqual(waiting.board, Array(9).fill(null));
-
-    const leaveHost = await fetch(
-      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/leave`,
-      { method: 'POST', headers: auth(hostToken) }
-    );
-    assert.equal(leaveHost.status, 200);
-    assert.equal((await leaveHost.json()).lobby, null);
     assert.equal(memberGameLobbies.items.length, 0);
     const noReconnection = await fetch(`${baseUrl}/api/member/games/tictactoe/my-lobby`, {
       headers: auth(hostToken)

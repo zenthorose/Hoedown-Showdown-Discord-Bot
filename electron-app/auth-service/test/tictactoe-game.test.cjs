@@ -4,8 +4,8 @@ const {
   createTicTacToeLobbyCode,
   evaluateTicTacToeBoard,
   prepareTicTacToeLobbyLeave,
+  prepareTicTacToeLobbyRoleChange,
   prepareTicTacToeLobbyReset,
-  prepareTicTacToeLobbyRoleSwap,
   serializeTicTacToeLobby
 } = require('../tictactoe-game.cjs');
 
@@ -47,34 +47,47 @@ test('finished games reset to a clean board and active games cannot be reset', (
   assert.equal(prepareTicTacToeLobbyReset({ ...lobby, status: 'playing' }), null);
 });
 
-test('swapping player and spectator roles resets the board and preserves the player mark', () => {
+test('participants can claim open roles and changing roles resets the game', () => {
   const lobby = {
     board: ['X', 'O', null, null, null, null, null, null, null],
     currentTurn: 'X',
-    status: 'playing',
+    status: 'waiting',
     winner: null,
     winningLine: [],
     participants: [
-      { accountId: 'player-x', role: 'player', mark: 'X' },
-      { accountId: 'player-o', role: 'player', mark: 'O' },
-      { accountId: 'spectator', role: 'spectator', mark: null }
+      { accountId: 'spectator-one', role: 'spectator', mark: null },
+      { accountId: 'spectator-two', role: 'spectator', mark: null },
+      { accountId: 'spectator-three', role: 'spectator', mark: null }
     ]
   };
-  const swapped = prepareTicTacToeLobbyRoleSwap(lobby, 'player-x', null);
-  assert.equal(swapped.status, 'playing');
-  assert.equal(swapped.currentTurn, 'X');
-  assert.deepEqual(swapped.board, Array(9).fill(null));
-  assert.deepEqual(swapped.participants.map(({ accountId, role, mark }) =>
-    ({ accountId, role, mark })), [
-    { accountId: 'player-x', role: 'spectator', mark: null },
-    { accountId: 'player-o', role: 'player', mark: 'O' },
-    { accountId: 'spectator', role: 'player', mark: 'X' }
-  ]);
-  assert.equal(prepareTicTacToeLobbyRoleSwap(lobby, 'outsider', 'X'), null);
-  assert.equal(prepareTicTacToeLobbyRoleSwap(lobby, 'spectator', null), null);
+  const x = prepareTicTacToeLobbyRoleChange(lobby, 'spectator-one', 'X');
+  assert.equal(x.status, 'waiting');
+  assert.equal(x.participants[0].role, 'player');
+  assert.equal(x.participants[0].mark, 'X');
+  assert.equal(x.currentTurn, null);
+  assert.deepEqual(x.board, Array(9).fill(null));
+
+  const twoPlayers = prepareTicTacToeLobbyRoleChange({
+    ...lobby,
+    participants: x.participants
+  }, 'spectator-two', 'O');
+  assert.equal(twoPlayers.status, 'playing');
+  assert.equal(twoPlayers.currentTurn, 'X');
+  assert.equal(twoPlayers.participants[1].mark, 'O');
+  assert.equal(prepareTicTacToeLobbyRoleChange(twoPlayers, 'spectator-three', 'X'), null);
+
+  const leavePlayerSpot = prepareTicTacToeLobbyRoleChange(twoPlayers, 'spectator-one', 'spectator');
+  assert.equal(leavePlayerSpot.status, 'waiting');
+  assert.equal(leavePlayerSpot.currentTurn, null);
+  assert.equal(leavePlayerSpot.participants[0].mark, null);
+  assert.equal(leavePlayerSpot.participants[2].role, 'spectator');
+
+  assert.equal(prepareTicTacToeLobbyRoleChange(lobby, 'spectator-one', 'spectator'), null);
+  assert.equal(prepareTicTacToeLobbyRoleChange(lobby, 'outsider', 'X'), null);
+  assert.equal(prepareTicTacToeLobbyRoleChange(lobby, 'spectator-one', 'invalid'), null);
 });
 
-test('leaving removes an empty lobby and resets or fills an abandoned player seat', () => {
+test('leaving removes an empty lobby and does not promote spectators to player roles', () => {
   const accountId = 'player-x';
   const onlyPlayer = {
     hostAccountId: accountId,
@@ -97,9 +110,11 @@ test('leaving removes an empty lobby and resets or fills an abandoned player sea
   };
   const result = prepareTicTacToeLobbyLeave(lobby, accountId);
   assert.equal(result.hostAccountId, 'player-o');
-  assert.equal(result.status, 'playing');
+  assert.equal(result.status, 'waiting');
+  assert.equal(result.currentTurn, null);
   assert.deepEqual(result.board, Array(9).fill(null));
-  assert.equal(result.participants.find((participant) => participant.accountId === 'spectator').mark, 'X');
+  assert.equal(result.participants.find((participant) => participant.accountId === 'spectator').role, 'spectator');
+  assert.equal(result.participants.find((participant) => participant.accountId === 'spectator').mark, null);
 });
 
 test('lobby serialization exposes roles without account IDs', () => {

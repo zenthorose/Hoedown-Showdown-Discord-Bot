@@ -57,33 +57,25 @@ function prepareTicTacToeLobbyReset(lobby) {
   };
 }
 
-function prepareTicTacToeLobbyRoleSwap(lobby, accountId, targetMark) {
+function prepareTicTacToeLobbyRoleChange(lobby, accountId, role) {
+  if (role !== 'X' && role !== 'O' && role !== 'spectator') return null;
   const memberId = String(accountId);
   const participant = lobby.participants.find((entry) => String(entry.accountId) === memberId);
   if (!participant) return null;
 
-  const target = participant.role === 'player'
-    ? lobby.participants.find((entry) => entry.role === 'spectator')
-    : lobby.participants.find((entry) => entry.role === 'player' && entry.mark === targetMark);
-  if (!target) return null;
+  const isSameRole = role === 'spectator'
+    ? participant.role === 'spectator'
+    : participant.role === 'player' && participant.mark === role;
+  if (isSameRole) return null;
+  if (role === 'spectator' &&
+      lobby.participants.filter((entry) => entry.role === 'spectator').length >= 3) return null;
+  if (role !== 'spectator' && lobby.participants.some((entry) =>
+    String(entry.accountId) !== memberId && entry.role === 'player' && entry.mark === role)) return null;
 
   const participants = lobby.participants.map((entry) => ({ ...entry }));
   const updatedParticipant = participants.find((entry) => String(entry.accountId) === memberId);
-  const updatedTarget = participants.find((entry) =>
-    String(entry.accountId) === String(target.accountId));
-  if (updatedParticipant.role === 'player') {
-    const mark = updatedParticipant.mark;
-    updatedParticipant.role = 'spectator';
-    updatedParticipant.mark = null;
-    updatedTarget.role = 'player';
-    updatedTarget.mark = mark;
-  } else {
-    const mark = updatedTarget.mark;
-    updatedParticipant.role = 'player';
-    updatedParticipant.mark = mark;
-    updatedTarget.role = 'spectator';
-    updatedTarget.mark = null;
-  }
+  updatedParticipant.role = role === 'spectator' ? 'spectator' : 'player';
+  updatedParticipant.mark = role === 'spectator' ? null : role;
 
   const playerCount = participants.filter((entry) => entry.role === 'player').length;
   return {
@@ -114,17 +106,10 @@ function prepareTicTacToeLobbyLeave(lobby, accountId) {
   };
 
   if (departing.role === 'player') {
-    const currentPlayers = participants.filter((participant) => participant.role === 'player');
-    const spectator = participants.find((participant) => participant.role === 'spectator');
-    if (currentPlayers.length < 2 && spectator) {
-      const currentMarks = new Set(currentPlayers.map((participant) => participant.mark));
-      spectator.role = 'player';
-      spectator.mark = ['X', 'O'].find((mark) => !currentMarks.has(mark));
-    }
     const playerCount = participants.filter((participant) => participant.role === 'player').length;
     Object.assign(update, {
       board: Array(9).fill(null),
-      currentTurn: 'X',
+      currentTurn: playerCount === 2 ? 'X' : null,
       status: playerCount === 2 ? 'playing' : 'waiting',
       winner: null,
       winningLine: []
@@ -138,7 +123,7 @@ module.exports = {
   createTicTacToeLobbyCode,
   evaluateTicTacToeBoard,
   prepareTicTacToeLobbyLeave,
+  prepareTicTacToeLobbyRoleChange,
   prepareTicTacToeLobbyReset,
-  prepareTicTacToeLobbyRoleSwap,
   serializeTicTacToeLobby
 };
