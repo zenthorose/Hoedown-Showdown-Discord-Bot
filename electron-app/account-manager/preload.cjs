@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('admin', {
   listAdminSessions: () => ipcRenderer.invoke('admin:list-sessions'),
   revokeAdminSession: (sessionId) => ipcRenderer.invoke('admin:revoke-session', sessionId),
   listUsers: () => ipcRenderer.invoke('admin:list-users'),
+  listMemberAccounts: () => ipcRenderer.invoke('admin:list-member-accounts'),
   listBackups: () => ipcRenderer.invoke('admin:list-backups'),
   createBackups: (collections) => ipcRenderer.invoke('admin:create-backups', collections),
   downloadDatabaseExport: () => ipcRenderer.invoke('admin:download-database-export'),
@@ -26,6 +27,7 @@ contextBridge.exposeInMainWorld('admin', {
   getBotSettings: () => ipcRenderer.invoke('admin:get-bot-settings'),
   saveBotSettings: (settings) => ipcRenderer.invoke('admin:save-bot-settings', settings),
   createUser: (account) => ipcRenderer.invoke('admin:create-user', account),
+  createMemberAccount: (account) => ipcRenderer.invoke('admin:create-member-account', account),
   linkDiscord: (username, discordId) =>
     ipcRenderer.invoke('admin:link-discord', { username, discordId }),
   manageUser: (action, username, active) =>

@@ -4596,6 +4596,65 @@ test('admin account creation returns a temporary password and disable revokes se
   });
 });
 
+test('admin can provision a Member App account only for a roster member and list it without secrets', async () => {
+  const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
+  await withServer(async ({ baseUrl, memberAccounts, audit }) => {
+    const unauthorized = await fetch(`${baseUrl}/api/admin/member-accounts`);
+    assert.equal(unauthorized.status, 401);
+
+    const createdResponse = await fetch(`${baseUrl}/api/admin/member-accounts`, {
+      method: 'POST',
+      headers: { authorization, 'content-type': 'application/json' },
+      body: JSON.stringify({ discordId: '123456789012345678' })
+    });
+    const created = await createdResponse.json();
+    assert.equal(createdResponse.status, 201);
+    assert.equal(created.username, 'member.admin');
+    assert.equal(created.discordId, '123456789012345678');
+    assert.equal(typeof created.password, 'string');
+    assert.equal(memberAccounts.items[0].mustChangePassword, true);
+    assert.equal(memberAccounts.items[0].discordUsername, 'Member.Admin');
+    assert.equal(audit.items[0].action, 'provision-member-account');
+    assert.equal(audit.items[0].details.source, 'account-manager');
+
+    const listedResponse = await fetch(`${baseUrl}/api/admin/member-accounts`, {
+      headers: { authorization }
+    });
+    const listed = await listedResponse.json();
+    assert.equal(listedResponse.status, 200);
+    assert.equal(listed.accounts.length, 1);
+    assert.equal(listed.accounts[0].username, 'member.admin');
+    assert.equal(listed.accounts[0].discordAvatarUrl, created.discordAvatarUrl);
+    assert.equal(Object.hasOwn(listed.accounts[0], 'passwordHash'), false);
+    assert.equal(Object.hasOwn(listed.accounts[0], 'tokenVersion'), false);
+  }, {
+    getDiscordProfile: async (discordId) => ({
+      username: 'Member.Admin',
+      avatarUrl: `https://cdn.discordapp.com/avatars/${discordId}/avatar.png`
+    })
+  });
+});
+
+test('admin Member App provisioning rejects Discord IDs outside the Hoedown roster', async () => {
+  await withServer(async ({ baseUrl, memberAccounts }) => {
+    const response = await fetch(`${baseUrl}/api/admin/member-accounts`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer test-admin-session-token-with-sufficient-randomness',
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ discordId: '234567890123456789' })
+    });
+    assert.equal(response.status, 400);
+    assert.equal(memberAccounts.items.length, 0);
+  }, {
+    memberRecords: [],
+    getDiscordProfile: async () => {
+      throw new Error('Profile lookup must not run for an off-roster ID.');
+    }
+  });
+});
+
 test('admin can link and unlink a verified Discord profile', async () => {
   const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
   await withServer(async ({ baseUrl, user }) => {

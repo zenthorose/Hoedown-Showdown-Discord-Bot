@@ -766,6 +766,13 @@ app.whenReady().then(() => {
     return data.accounts;
   });
 
+  ipcMain.handle('admin:list-member-accounts', async (event) => {
+    requireTrusted(event);
+    const data = await requestAdmin(await loadSettings(), '/api/admin/member-accounts');
+    if (!Array.isArray(data.accounts)) throw new Error('Render returned an invalid Member App account list.');
+    return data.accounts;
+  });
+
   ipcMain.handle('admin:list-backups', async (event) => {
     requireTrusted(event);
     const data = await requestAdmin(await loadSettings(), '/api/admin/backups');
@@ -1012,6 +1019,21 @@ app.whenReady().then(() => {
     });
     if (data.username !== username || typeof data.password !== 'string') {
       throw new Error('Render returned incomplete account details.');
+    }
+    return data;
+  });
+
+  ipcMain.handle('admin:create-member-account', async (event, value) => {
+    requireTrusted(event);
+    const discordId = typeof value?.discordId === 'string' ? value.discordId.trim() : '';
+    if (!/^\d{17,20}$/.test(discordId)) throw new TypeError('Discord user ID is invalid.');
+    const data = await requestAdmin(await loadSettings(), '/api/admin/member-accounts', {
+      method: 'POST',
+      body: { discordId }
+    });
+    if (typeof data.username !== 'string' || typeof data.password !== 'string' ||
+        data.discordId !== discordId) {
+      throw new Error('Render returned incomplete Member App account details.');
     }
     return data;
   });

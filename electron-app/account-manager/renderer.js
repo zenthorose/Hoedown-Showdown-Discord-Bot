@@ -243,11 +243,29 @@ async function loadAdminSessions() {
 async function loadUsers() {
   showStatus('account-status', 'Loading accounts…');
   try {
-    const accounts = await window.admin.listUsers();
+    const filter = byId('account-filter').value;
+    let accounts;
+    if (filter === 'all') {
+      const [teamAccounts, memberAccounts] = await Promise.all([
+        window.admin.listUsers(),
+        window.admin.listMemberAccounts()
+      ]);
+      accounts = [
+        ...teamAccounts.map((account) => ({ ...account, accountType: 'team' })),
+        ...memberAccounts.map((account) => ({ ...account, accountType: 'member' }))
+      ];
+    } else if (filter === 'member') {
+      accounts = (await window.admin.listMemberAccounts())
+        .map((account) => ({ ...account, accountType: 'member' }));
+    } else {
+      accounts = (await window.admin.listUsers())
+        .map((account) => ({ ...account, accountType: 'team' }));
+    }
     const body = byId('account-rows');
     body.replaceChildren();
     for (const account of accounts) {
       const row = document.createElement('tr');
+      addCell(row, account.accountType === 'member' ? 'Member App' : 'Team App');
       addCell(row, account.username);
       const discordCell = addCell(row, '');
       if (account.discordId) {
@@ -274,6 +292,11 @@ async function loadUsers() {
       addCell(row, account.lastAppVersion || '—');
       const actions = addCell(row, '');
       actions.className = 'actions-cell';
+      if (account.accountType === 'member') {
+        actions.textContent = '—';
+        body.appendChild(row);
+        continue;
+      }
       const addButton = (label, action, className = 'secondary') => {
         const button = document.createElement('button');
         button.textContent = label;
@@ -289,10 +312,31 @@ async function loadUsers() {
       addButton('Devices', 'devices');
       body.appendChild(row);
     }
-    showStatus('account-status', `${accounts.length} account(s).`);
+    const teamCount = accounts.filter((account) => account.accountType === 'team').length;
+    const memberCount = accounts.length - teamCount;
+    showStatus(
+      'account-status',
+      filter === 'all'
+        ? `${teamCount} Team App and ${memberCount} Member App account(s).`
+        : `${accounts.length} ${filter === 'member' ? 'Member App' : 'Team App'} account(s).`
+    );
   } catch (error) {
     showStatus('account-status', error.message || 'Could not load accounts.');
   }
+}
+
+function updateCreateAccountType() {
+  const isMemberApp = byId('account-create-type').value === 'member';
+  byId('new-username-field').hidden = isMemberApp;
+  byId('new-username').required = !isMemberApp;
+  byId('new-discord-id-label').textContent = isMemberApp
+    ? 'Discord user ID (required)'
+    : 'Discord user ID (optional)';
+  byId('new-discord-id').required = isMemberApp;
+  byId('create-account-submit').textContent = `Create ${isMemberApp ? 'Member' : 'Team'} App account`;
+  byId('create-account-help').textContent = isMemberApp
+    ? 'The Discord ID must belong to a member on the Hoedown roster. The bot verifies the Discord profile and creates the Member App login.'
+    : 'You can link a Discord account now or leave it unlinked and connect it later.';
 }
 
 async function loadAudit(filters = {}) {
@@ -1225,18 +1269,25 @@ byId('test-connection').addEventListener('click', async () => {
 
 byId('create-form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const button = event.currentTarget.querySelector('button');
+  const accountType = byId('account-create-type').value;
+  const button = byId('create-account-submit');
   button.disabled = true;
   try {
-    const result = await window.admin.createUser({
-      username: byId('new-username').value,
-      discordId: byId('new-discord-id').value
-    });
+    const result = accountType === 'member'
+      ? await window.admin.createMemberAccount({ discordId: byId('new-discord-id').value })
+      : await window.admin.createUser({
+        username: byId('new-username').value,
+        discordId: byId('new-discord-id').value
+      });
     byId('new-username').value = '';
     byId('new-discord-id').value = '';
     byId('temporary-password-value').textContent = result.password;
     byId('temporary-password').hidden = false;
-    showStatus('account-status', `Created ${result.username}. Share its temporary password securely.`);
+    const appName = accountType === 'member' ? 'Member App' : 'Team App';
+    showStatus('account-status', `Created ${appName} account ${result.username}. Share its temporary password securely.`);
+    if (byId('account-filter').value !== 'all') {
+      byId('account-filter').value = accountType;
+    }
     await loadUsers();
     await loadAudit();
   } catch (error) {
@@ -1380,6 +1431,9 @@ byId('device-rows').addEventListener('click', async (event) => {
 });
 
 byId('refresh-users').addEventListener('click', loadUsers);
+byId('account-filter').addEventListener('change', loadUsers);
+byId('account-create-type').addEventListener('change', updateCreateAccountType);
+updateCreateAccountType();
 byId('close-devices').addEventListener('click', () => { byId('devices-card').hidden = true; });
 byId('audit-form').addEventListener('submit', (event) => {
   event.preventDefault();

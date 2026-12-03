@@ -81,11 +81,15 @@
           <section class="card">
             <h2>Create account</h2>
             <form id="create-form" class="inline-form">
-              <label>Username<input id="new-username" maxlength="64" required></label>
-              <label>Discord user ID (optional)<input id="new-discord-id" inputmode="numeric" maxlength="20"></label>
-              <button type="submit">Create account</button>
+              <label>App<select id="account-create-type">
+                <option value="team">Team App</option>
+                <option value="member">Member App</option>
+              </select></label>
+              <label id="new-username-field">Username<input id="new-username" maxlength="64" required></label>
+              <label id="new-discord-id-field"><span id="new-discord-id-label">Discord user ID (optional)</span><input id="new-discord-id" inputmode="numeric" maxlength="20"></label>
+              <button id="create-account-submit" type="submit">Create Team App account</button>
             </form>
-            <p class="muted">Discord accounts are linked by an administrator. The bot verifies the ID and provides the profile picture.</p>
+            <p id="create-account-help" class="muted">You can link a Discord account now or leave it unlinked and connect it later.</p>
             <div id="temporary-password" class="secret-box" hidden>
               <strong>Temporary password — share securely</strong>
               <code id="temporary-password-value"></code>
@@ -108,12 +112,21 @@
           </section>
         </div>
         <section class="card">
-          <div class="section-heading">
+          <div class="section-heading account-heading">
             <h2>Accounts</h2>
-            <button id="refresh-users" class="secondary" type="button">Refresh</button>
+            <div class="actions">
+              <label class="account-filter">Show
+                <select id="account-filter">
+                  <option value="team">Team App</option>
+                  <option value="member">Member App</option>
+                  <option value="all">All accounts</option>
+                </select>
+              </label>
+              <button id="refresh-users" class="secondary" type="button">Refresh</button>
+            </div>
           </div>
           <div class="table-wrap">
-            <table><thead><tr><th>Username</th><th>Discord account</th><th>Status</th><th>Created</th><th>Last sign-in</th><th>Version</th><th>Actions</th></tr></thead><tbody id="account-rows"></tbody></table>
+            <table><thead><tr><th>App</th><th>Username</th><th>Discord account</th><th>Status</th><th>Created</th><th>Last sign-in</th><th>Version</th><th>Actions</th></tr></thead><tbody id="account-rows"></tbody></table>
           </div>
           <p id="account-status" class="status" role="status"></p>
         </section>

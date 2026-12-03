@@ -16,6 +16,7 @@ const {
   verifyRegistrationResponse
 } = require('@simplewebauthn/server');
 const { generatePassword } = require('./password.cjs');
+const { createMemberAccount } = require('./member-account-provisioning.cjs');
 const { createUpdateFeed } = require('./update-feed.cjs');
 const { APP_UPDATE_CHANNEL } = require('./update-channel.cjs');
 const {
@@ -5389,6 +5390,37 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.get('/api/admin/member-accounts', limited(60), async (req, res) => {
+    if (!authorizeAdmin(req, res)) return;
+    try {
+      const accounts = await memberAccounts.find({}, {
+        projection: {
+          _id: 0,
+          username: 1,
+          discordId: 1,
+          discordUsername: 1,
+          discordAvatarUrl: 1,
+          active: 1,
+          createdAt: 1,
+          lastLoginAt: 1
+        }
+      }).sort({ username: 1 }).toArray();
+      return res.status(200).json({
+        accounts: accounts.map((item) => ({
+          username: item.username,
+          discordId: typeof item.discordId === 'string' ? item.discordId : '',
+          discordUsername: typeof item.discordUsername === 'string' ? item.discordUsername : '',
+          discordAvatarUrl: validDiscordAvatarUrl(item.discordAvatarUrl) ? item.discordAvatarUrl : '',
+          active: item.active !== false,
+          createdAt: item.createdAt instanceof Date ? item.createdAt.toISOString() : null,
+          lastLoginAt: item.lastLoginAt instanceof Date ? item.lastLoginAt.toISOString() : null
+        }))
+      });
+    } catch (error) {
+      return sendError(res, error, 'Admin Member App account listing failed:');
+    }
+  });
+
   app.get('/api/admin/users/:username/devices', limited(60), async (req, res) => {
     if (!authorizeAdmin(req, res)) return;
     const username = normalizeUsername(req.params.username);
@@ -5476,6 +5508,74 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     } catch (error) {
       if (error.code === 11000) return res.status(409).json({ error: 'That username already exists.' });
       return sendError(res, error, 'Admin account creation failed:');
+    }
+  });
+
+  app.post('/api/admin/member-accounts', adminMutationLimit, async (req, res) => {
+    if (!authorizeAdmin(req, res)) return;
+    if (typeof req.body?.discordId !== 'string') {
+      return res.status(400).json({ error: 'Discord ID must be text.' });
+    }
+    const discordId = req.body.discordId.trim();
+    if (!MEMBER_ID_PATTERN.test(discordId)) {
+      return res.status(400).json({ error: 'Enter a valid Discord user ID.' });
+    }
+    if (!members) return res.status(503).json({ error: 'The Hoedown member roster is not available.' });
+    if (typeof getDiscordProfile !== 'function') {
+      return res.status(503).json({ error: 'Discord profile lookup is not available.' });
+    }
+
+    try {
+      const rosterMember = await members.findOne({ _id: discordId }, { projection: { _id: 1 } });
+      if (!rosterMember) {
+        return res.status(400).json({ error: 'That Discord ID is not listed in the Hoedown member roster.' });
+      }
+      if (await memberAccounts.findOne({ discordId })) {
+        return res.status(409).json({ error: 'A Member App account already exists for that Discord ID.' });
+      }
+
+      let discordProfile;
+      try {
+        discordProfile = await getDiscordProfile(discordId);
+      } catch (error) {
+        console.error('Discord profile lookup failed during Member App account creation:', error);
+        return res.status(502).json({ error: 'The bot could not verify that Discord ID.' });
+      }
+      const discordUsername = typeof discordProfile?.username === 'string'
+        ? discordProfile.username.trim()
+        : '';
+      if (!USERNAME_PATTERN.test(discordUsername) ||
+          !validDiscordAvatarUrl(discordProfile?.avatarUrl)) {
+        return res.status(502).json({ error: 'The bot returned an invalid Discord profile.' });
+      }
+      const username = normalizeUsername(discordUsername);
+      if (await memberAccounts.findOne({ username })) {
+        return res.status(409).json({ error: 'That Discord username already has a Member App account.' });
+      }
+
+      const account = await createMemberAccount(memberAccounts, {
+        discordId,
+        discordUsername,
+        discordAvatarUrl: discordProfile.avatarUrl
+      });
+      const auditLogged = await recordAdminAction('provision-member-account', account.username, {
+        discordId,
+        discordUsername,
+        source: 'account-manager'
+      });
+      return res.status(201).json({
+        username: account.username,
+        password: account.password,
+        discordId,
+        discordUsername,
+        discordAvatarUrl: discordProfile.avatarUrl,
+        auditLogged
+      });
+    } catch (error) {
+      if (error.code === 11000) {
+        return res.status(409).json({ error: 'A Member App account already exists for that Discord ID or username.' });
+      }
+      return sendError(res, error, 'Admin Member App account creation failed:');
     }
   });
 
