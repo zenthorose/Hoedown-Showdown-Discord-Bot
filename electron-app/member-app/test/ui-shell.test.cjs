@@ -15,6 +15,7 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
     assert.match(html, new RegExp(`data-page="${page}"`));
   }
   for (const id of [
+    'auth-title',
     'home-view',
     'feature-view',
     'settings-view',
