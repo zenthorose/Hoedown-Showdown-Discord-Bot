@@ -4,6 +4,8 @@ const {
   createTicTacToeLobbyCode,
   evaluateTicTacToeBoard,
   prepareTicTacToeLobbyLeave,
+  prepareTicTacToeLobbyReset,
+  prepareTicTacToeLobbyRoleSwap,
   serializeTicTacToeLobby
 } = require('../tictactoe-game.cjs');
 
@@ -25,6 +27,51 @@ test('lobby codes use six unambiguous characters', () => {
   const code = createTicTacToeLobbyCode((maximum) => maximum - 1);
   assert.match(code, /^[A-HJ-NP-Z2-9]{6}$/);
   assert.equal(code.length, 6);
+});
+
+test('finished games reset to a clean board and active games cannot be reset', () => {
+  const lobby = {
+    board: ['X', 'X', 'X', 'O', 'O', null, null, null, null],
+    currentTurn: null,
+    status: 'finished',
+    winner: 'X',
+    winningLine: [0, 1, 2]
+  };
+  assert.deepEqual(prepareTicTacToeLobbyReset(lobby), {
+    board: Array(9).fill(null),
+    currentTurn: 'X',
+    status: 'playing',
+    winner: null,
+    winningLine: []
+  });
+  assert.equal(prepareTicTacToeLobbyReset({ ...lobby, status: 'playing' }), null);
+});
+
+test('swapping player and spectator roles resets the board and preserves the player mark', () => {
+  const lobby = {
+    board: ['X', 'O', null, null, null, null, null, null, null],
+    currentTurn: 'X',
+    status: 'playing',
+    winner: null,
+    winningLine: [],
+    participants: [
+      { accountId: 'player-x', role: 'player', mark: 'X' },
+      { accountId: 'player-o', role: 'player', mark: 'O' },
+      { accountId: 'spectator', role: 'spectator', mark: null }
+    ]
+  };
+  const swapped = prepareTicTacToeLobbyRoleSwap(lobby, 'player-x', null);
+  assert.equal(swapped.status, 'playing');
+  assert.equal(swapped.currentTurn, 'X');
+  assert.deepEqual(swapped.board, Array(9).fill(null));
+  assert.deepEqual(swapped.participants.map(({ accountId, role, mark }) =>
+    ({ accountId, role, mark })), [
+    { accountId: 'player-x', role: 'spectator', mark: null },
+    { accountId: 'player-o', role: 'player', mark: 'O' },
+    { accountId: 'spectator', role: 'player', mark: 'X' }
+  ]);
+  assert.equal(prepareTicTacToeLobbyRoleSwap(lobby, 'outsider', 'X'), null);
+  assert.equal(prepareTicTacToeLobbyRoleSwap(lobby, 'spectator', null), null);
 });
 
 test('leaving removes an empty lobby and resets or fills an abandoned player seat', () => {

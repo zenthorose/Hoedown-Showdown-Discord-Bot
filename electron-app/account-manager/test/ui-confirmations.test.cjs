@@ -1,0 +1,20 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+
+const appDirectory = path.join(__dirname, '..');
+const html = fs.readFileSync(path.join(appDirectory, 'index.html'), 'utf8');
+const renderer = fs.readFileSync(path.join(appDirectory, 'renderer.js'), 'utf8');
+const styles = fs.readFileSync(path.join(appDirectory, 'styles.css'), 'utf8');
+
+test('Account Manager confirmation prompts use the app-styled dialog', () => {
+  assert.match(html, /<dialog id="action-confirm-dialog" class="collection-confirm-dialog action-confirm-dialog"/);
+  assert.match(html, /id="action-confirm-title"/);
+  assert.match(html, /id="action-confirm-message"/);
+  assert.match(html, /id="action-confirm-accept"/);
+  assert.match(styles, /\.action-confirm-dialog\s*\{/);
+  assert.match(renderer, /function confirmAction\(/);
+  assert.equal((renderer.match(/await confirmAction\(/g) || []).length, 5);
+  assert.doesNotMatch(renderer, /window\.confirm\s*\(/);
+});

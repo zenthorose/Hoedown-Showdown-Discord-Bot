@@ -546,6 +546,28 @@ ipcMain.handle('member:tictactoe-move', async (event, values) => {
   return { lobby: validateTicTacToeLobby(data.lobby) };
 });
 
+ipcMain.handle('member:tictactoe-reset-game', async (event, rawCode) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Tic-Tac-Toe request.');
+  const code = normalizeTicTacToeLobbyCode(rawCode);
+  const data = await requestTicTacToeApi(`/api/member/games/tictactoe/lobbies/${code}/reset`, {
+    method: 'POST'
+  });
+  return { lobby: validateTicTacToeLobby(data.lobby) };
+});
+
+ipcMain.handle('member:tictactoe-swap-roles', async (event, values) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Tic-Tac-Toe request.');
+  if (!values || (values.targetMark !== null && values.targetMark !== 'X' && values.targetMark !== 'O')) {
+    throw new TypeError('Choose a valid player to swap roles with.');
+  }
+  const code = normalizeTicTacToeLobbyCode(values.code);
+  const data = await requestTicTacToeApi(`/api/member/games/tictactoe/lobbies/${code}/swap-roles`, {
+    method: 'POST',
+    body: { targetMark: values.targetMark }
+  });
+  return { lobby: validateTicTacToeLobby(data.lobby) };
+});
+
 ipcMain.handle('member:tictactoe-leave-lobby', async (event, rawCode) => {
   if (!isTrustedSender(event)) throw new Error('Untrusted Tic-Tac-Toe request.');
   const code = normalizeTicTacToeLobbyCode(rawCode);

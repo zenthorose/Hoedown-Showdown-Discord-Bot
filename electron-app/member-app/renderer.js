@@ -26,6 +26,7 @@ const tictactoeLobbyActions = document.getElementById('tictactoe-lobby-actions')
 const tictactoeRoom = document.getElementById('tictactoe-room');
 const tictactoeParticipants = document.getElementById('tictactoe-participants');
 const tictactoeTurn = document.getElementById('tictactoe-turn');
+const tictactoeResetButton = document.getElementById('reset-tictactoe-game');
 const DEFAULT_THEME_COLORS = {
   background: '#101413',
   surface: '#171d19',
@@ -126,13 +127,16 @@ function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with
   tictactoeLobbyActions.hidden = Boolean(lobby);
   tictactoeRoom.hidden = !lobby;
   if (!lobby) {
+    tictactoeResetButton.hidden = true;
     setTicTacToeStatus(emptyMessage);
     tictactoeTurn.textContent = '';
     return;
   }
 
+  tictactoeResetButton.hidden = lobby.status !== 'finished';
   document.getElementById('tictactoe-lobby-code').textContent = lobby.code;
   tictactoeParticipants.replaceChildren();
+  const currentParticipant = lobby.participants.find((participant) => participant.isYou);
   lobby.participants.forEach((participant) => {
     const item = document.createElement('li');
     item.className = 'lobby-participant';
@@ -142,6 +146,17 @@ function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with
     const role = document.createElement('span');
     role.textContent = participant.isHost ? 'Lobby host' : 'In lobby';
     item.append(name, role);
+    if (currentParticipant && participant.role !== currentParticipant.role) {
+      const swapButton = document.createElement('button');
+      swapButton.type = 'button';
+      swapButton.className = 'secondary role-swap-button';
+      swapButton.dataset.action = 'swap-roles';
+      swapButton.dataset.targetMark = participant.mark || '';
+      swapButton.textContent = currentParticipant.role === 'spectator'
+        ? `Swap with ${participant.mark} player`
+        : 'Swap with spectator';
+      item.append(swapButton);
+    }
     tictactoeParticipants.append(item);
   });
   let playerCount = lobby.participants.filter((participant) => participant.role === 'player').length;
@@ -161,9 +176,8 @@ function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with
     button.classList.toggle('mark-x', mark === 'X');
     button.classList.toggle('mark-o', mark === 'O');
     button.classList.toggle('winning-cell', lobby.winningLine.includes(cell));
-    const player = lobby.participants.find((participant) => participant.isYou);
-    button.disabled = !mark && (lobby.status !== 'playing' || !player ||
-      player.role !== 'player' || player.mark !== lobby.currentTurn);
+    button.disabled = !mark && (lobby.status !== 'playing' || !currentParticipant ||
+      currentParticipant.role !== 'player' || currentParticipant.mark !== lobby.currentTurn);
     button.setAttribute('aria-label', `Square ${cell + 1}${mark ? `, ${mark}` : ', empty'}`);
   });
   setTicTacToeStatus('');
@@ -451,6 +465,30 @@ document.querySelectorAll('.tictactoe-cell').forEach((button) => {
       setTicTacToeStatus(message, true);
     }
   });
+});
+
+document.getElementById('reset-tictactoe-game').addEventListener('click', async (event) => {
+  if (!currentTicTacToeLobby || currentTicTacToeLobby.status !== 'finished') return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  await runTicTacToeAction(
+    () => window.memberApp.resetTicTacToeGame(currentTicTacToeLobby.code),
+    'The game was reset.'
+  );
+  button.disabled = false;
+});
+
+tictactoeParticipants.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-action="swap-roles"]');
+  if (!button || !currentTicTacToeLobby) return;
+  button.disabled = true;
+  await runTicTacToeAction(
+    () => window.memberApp.swapTicTacToeRoles({
+      code: currentTicTacToeLobby.code,
+      targetMark: button.dataset.targetMark || null
+    }),
+    'Roles swapped. The board was reset.'
+  );
 });
 
 document.getElementById('leave-tictactoe-lobby').addEventListener('click', async (event) => {

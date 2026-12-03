@@ -140,6 +140,7 @@ input, select {
 .collection-confirm-dialog form { display: grid; gap: 12px; }
 .collection-confirm-dialog h2, .collection-confirm-dialog p { margin: 0; }
 .collection-confirm-dialog .actions { justify-content: flex-end; }
+.action-confirm-dialog { width: min(480px, calc(100vw - 32px)); }
 .publish-confirm-dialog { width: min(560px, calc(100vw - 32px)); }
 .publish-confirm-dialog .eyebrow { color: #d3b86e; }
 .publish-confirm-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; }

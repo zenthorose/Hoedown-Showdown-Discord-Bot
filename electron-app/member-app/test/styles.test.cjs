@@ -9,6 +9,11 @@ test('hidden forms stay hidden despite the form display rule', () => {
   assert.match(styles, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
 });
 
+test('Tic-Tac-Toe board has fixed square tracks with larger cells', () => {
+  assert.match(styles, /\.tictactoe-board\s*\{[^}]*grid-template-rows:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)[^}]*width:\s*min\(100%,\s*420px\)/s);
+  assert.match(styles, /\.tictactoe-cell\s*\{[^}]*min-height:\s*0[^}]*height:\s*100%[^}]*font-size:\s*clamp\(52px,\s*10vw,\s*82px\)/s);
+});
+
 test('default Member App theme matches the Team App palette', () => {
   for (const [variable, color] of Object.entries({
     background: '#101413',

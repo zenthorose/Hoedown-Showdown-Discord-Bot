@@ -88,6 +88,8 @@ const {
   createTicTacToeLobbyCode,
   evaluateTicTacToeBoard,
   prepareTicTacToeLobbyLeave,
+  prepareTicTacToeLobbyReset,
+  prepareTicTacToeLobbyRoleSwap,
   serializeTicTacToeLobby
 } = require('./tictactoe-game.cjs');
 const {
@@ -122,7 +124,7 @@ const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{1,64}$/;
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MEMBER_ID_PATTERN = /^\d{17,20}$/;
 const TIC_TAC_TOE_LOBBY_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
-const TIC_TAC_TOE_LOBBY_TTL_MS = 24 * 60 * 60 * 1000;
+const TIC_TAC_TOE_LOBBY_TTL_MS = 5 * 60 * 1000;
 const SUPPORT_REPLY_PREFIX = '📩 **Support Reply:** ';
 const TICKET_PAGE_SIZE = 50;
 const MEMBER_FIELD_LIMITS = {
@@ -3139,6 +3141,93 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       return sendTicTacToeLobby(res, await findTicTacToeLobby(code), session.account._id);
     } catch (error) {
       return sendError(res, error, 'Tic-Tac-Toe move failed:');
+    }
+  });
+
+  app.post('/api/member/games/tictactoe/lobbies/:code/reset', limited(40), async (req, res) => {
+    try {
+      const session = await readTicTacToeSession(req, res);
+      if (!session) return;
+      const code = String(req.params.code || '').toUpperCase();
+      if (!TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(code)) {
+        return res.status(400).json({ error: 'Enter a valid six-character lobby code.' });
+      }
+      const now = new Date();
+      const lobby = await findTicTacToeLobby(code, now);
+      if (!lobby) return res.status(404).json({ error: 'That lobby was not found or has expired.' });
+      if (!lobby.participants.some((participant) =>
+        String(participant.accountId) === String(session.account._id))) {
+        return res.status(403).json({ error: 'Join this lobby before resetting the game.' });
+      }
+      const nextState = prepareTicTacToeLobbyReset(lobby);
+      if (!nextState) return res.status(409).json({ error: 'The game can only be reset after it is finished.' });
+      const update = await memberGameLobbies.updateOne({
+        _id: lobby._id,
+        version: lobby.version,
+        status: 'finished',
+        expiresAt: { $gt: now }
+      }, {
+        $set: {
+          ...nextState,
+          updatedAt: now,
+          expiresAt: new Date(now.getTime() + TIC_TAC_TOE_LOBBY_TTL_MS)
+        },
+        $inc: { version: 1 }
+      });
+      if (!update.matchedCount) {
+        return res.status(409).json({ error: 'The game changed before it could be reset. Refresh and retry.' });
+      }
+      return sendTicTacToeLobby(res, await findTicTacToeLobby(code), session.account._id);
+    } catch (error) {
+      return sendError(res, error, 'Tic-Tac-Toe reset failed:');
+    }
+  });
+
+  app.post('/api/member/games/tictactoe/lobbies/:code/swap-roles', limited(40), async (req, res) => {
+    try {
+      const session = await readTicTacToeSession(req, res);
+      if (!session) return;
+      const code = String(req.params.code || '').toUpperCase();
+      if (!TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(code)) {
+        return res.status(400).json({ error: 'Enter a valid six-character lobby code.' });
+      }
+      const targetMark = req.body?.targetMark;
+      if (targetMark !== undefined && targetMark !== null && targetMark !== 'X' && targetMark !== 'O') {
+        return res.status(400).json({ error: 'Choose a valid player to swap roles with.' });
+      }
+      const now = new Date();
+      const lobby = await findTicTacToeLobby(code, now);
+      if (!lobby) return res.status(404).json({ error: 'That lobby was not found or has expired.' });
+      const participant = lobby.participants.find((entry) =>
+        String(entry.accountId) === String(session.account._id));
+      if (!participant) return res.status(403).json({ error: 'Join this lobby before swapping roles.' });
+      const nextState = prepareTicTacToeLobbyRoleSwap(lobby, session.account._id, targetMark);
+      if (!nextState) {
+        return res.status(409).json({
+          error: participant.role === 'player'
+            ? 'A spectator must be in the lobby to swap roles.'
+            : 'Choose a player mark to swap roles with.'
+        });
+      }
+      const update = await memberGameLobbies.updateOne({
+        _id: lobby._id,
+        version: lobby.version,
+        expiresAt: { $gt: now },
+        'participants.accountId': session.account._id
+      }, {
+        $set: {
+          ...nextState,
+          updatedAt: now,
+          expiresAt: new Date(now.getTime() + TIC_TAC_TOE_LOBBY_TTL_MS)
+        },
+        $inc: { version: 1 }
+      });
+      if (!update.matchedCount) {
+        return res.status(409).json({ error: 'The lobby changed before roles could be swapped. Refresh and retry.' });
+      }
+      return sendTicTacToeLobby(res, await findTicTacToeLobby(code), session.account._id);
+    } catch (error) {
+      return sendError(res, error, 'Tic-Tac-Toe role swap failed:');
     }
   });
 

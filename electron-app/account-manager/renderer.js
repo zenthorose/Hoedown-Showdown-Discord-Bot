@@ -136,6 +136,27 @@ function confirmAdminDownloadLink(channel) {
   });
 }
 
+function confirmAction(message, { title, confirmLabel, danger = true } = {}) {
+  const dialog = byId('action-confirm-dialog');
+  const acceptButton = byId('action-confirm-accept');
+  byId('action-confirm-title').textContent = title || 'Confirm action';
+  byId('action-confirm-message').textContent = message;
+  acceptButton.textContent = confirmLabel || 'Continue';
+  acceptButton.classList.toggle('danger', danger);
+  acceptButton.classList.toggle('secondary', !danger);
+  dialog.returnValue = '';
+  return new Promise((resolve, reject) => {
+    const onClose = () => resolve(dialog.returnValue === 'confirm');
+    dialog.addEventListener('close', onClose, { once: true });
+    try {
+      dialog.showModal();
+    } catch (error) {
+      dialog.removeEventListener('close', onClose);
+      reject(error);
+    }
+  });
+}
+
 function displayDate(value) {
   if (!value) return '—';
   const date = new Date(value);
@@ -1242,9 +1263,12 @@ byId('refresh-admin-sessions').addEventListener('click', loadAdminSessions);
 byId('admin-session-rows').addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-session-id]');
   if (!button) return;
-  if (!window.confirm('Revoke this Admin session? That computer will need to sign in again.')) return;
-  button.disabled = true;
   try {
+    if (!await confirmAction('Revoke this Admin session? That computer will need to sign in again.', {
+      title: 'Revoke Admin session?',
+      confirmLabel: 'Revoke session'
+    })) return;
+    button.disabled = true;
     await window.admin.revokeAdminSession(button.dataset.sessionId);
     await loadAdminSessions();
     showStatus('connection-status', 'The selected Admin session was revoked.');
@@ -1368,7 +1392,11 @@ byId('account-rows').addEventListener('click', async (event) => {
       return;
     }
     if (action === 'revoke-device') {
-      if (!window.confirm(`Sign out ${username} from this device?`)) return;
+      const appName = isMemberAccount ? 'Member App' : 'Team App';
+      if (!await confirmAction(`Sign out ${username} from this ${appName} device?`, {
+        title: 'Revoke device session?',
+        confirmLabel: 'Sign out device'
+      })) return;
       if (isMemberAccount) {
         await window.admin.revokeMemberDevice(username, button.dataset.deviceId);
       } else {
@@ -1380,23 +1408,31 @@ byId('account-rows').addEventListener('click', async (event) => {
         ? await window.admin.listMemberAccounts()
         : await window.admin.listUsers();
       const account = accounts.find((item) => item.username === username);
+      if (!account) throw new Error('Account was not found.');
+      const appName = isMemberAccount ? 'Member App' : 'Team App';
+      const nextActive = action === 'toggle' ? !account.active : undefined;
       const confirmation = action === 'reset'
-        ? `Reset ${username}'s password and sign out all sessions?`
+        ? `Reset ${username}'s ${appName} password and sign out all sessions?`
         : action === 'revoke'
-          ? `Sign out all sessions for ${username}?`
-          : `${account && account.active ? 'Disable' : 'Enable'} ${username}?`;
-      if (!window.confirm(confirmation)) return;
+          ? `Sign out all ${appName} sessions for ${username}?`
+          : `${nextActive ? 'Enable' : 'Disable'} ${appName} account ${username}?`;
+      const accepted = await confirmAction(confirmation, {
+        title: action === 'reset' ? 'Reset account password?' : action === 'revoke' ? 'Revoke account sessions?' : 'Change account status?',
+        confirmLabel: action === 'reset' ? 'Reset password' : action === 'revoke' ? 'Revoke sessions' : nextActive ? 'Enable account' : 'Disable account',
+        danger: action !== 'toggle' || !nextActive
+      });
+      if (!accepted) return;
       const selectedAction = action === 'toggle' ? 'set-active' : action === 'reset' ? 'reset-password' : 'revoke-sessions';
       const result = isMemberAccount
         ? await window.admin.manageMemberAccount(
           selectedAction,
           username,
-          action === 'toggle' ? !account.active : undefined
+          nextActive
         )
         : await window.admin.manageUser(
           selectedAction,
           username,
-          action === 'toggle' ? !account.active : undefined
+          nextActive
         );
       if (typeof result.password === 'string') {
         byId('temporary-password-value').textContent = result.password;
@@ -1437,8 +1473,12 @@ byId('discord-link-form').addEventListener('submit', async (event) => {
 
 byId('remove-discord-link').addEventListener('click', async () => {
   if (discordLinkAccountType === 'member') return;
-  if (!discordLinkUsername || !window.confirm(`Remove the Discord link for ${discordLinkUsername}?`)) return;
+  if (!discordLinkUsername) return;
   try {
+    if (!await confirmAction(`Remove the Discord link for ${discordLinkUsername}?`, {
+      title: 'Remove Discord link?',
+      confirmLabel: 'Remove link'
+    })) return;
     await window.admin.linkDiscord(discordLinkUsername, '');
     byId('discord-link-dialog').close();
     showStatus('account-status', `Removed the Discord link for ${discordLinkUsername}.`);
@@ -1454,8 +1494,12 @@ byId('device-rows').addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-action="revoke-device"]');
   if (!button) return;
   const { username, deviceId, accountType } = button.dataset;
-  if (!window.confirm(`Sign out ${username} from this device?`)) return;
+  const appName = accountType === 'member' ? 'Member App' : 'Team App';
   try {
+    if (!await confirmAction(`Sign out ${username} from this ${appName} device?`, {
+      title: 'Revoke device session?',
+      confirmLabel: 'Sign out device'
+    })) return;
     if (accountType === 'member') {
       await window.admin.revokeMemberDevice(username, deviceId);
     } else {

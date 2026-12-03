@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('memberApp', {
   joinTicTacToeLobby: (code) => ipcRenderer.invoke('member:tictactoe-join-lobby', code),
   getTicTacToeLobby: (code) => ipcRenderer.invoke('member:tictactoe-get-lobby', code),
   makeTicTacToeMove: (values) => ipcRenderer.invoke('member:tictactoe-move', values),
+  resetTicTacToeGame: (code) => ipcRenderer.invoke('member:tictactoe-reset-game', code),
+  swapTicTacToeRoles: (values) => ipcRenderer.invoke('member:tictactoe-swap-roles', values),
   leaveTicTacToeLobby: (code) => ipcRenderer.invoke('member:tictactoe-leave-lobby', code),
   logout: () => ipcRenderer.invoke('member:logout'),
   checkForUpdates: () => ipcRenderer.invoke('member:check-updates'),
