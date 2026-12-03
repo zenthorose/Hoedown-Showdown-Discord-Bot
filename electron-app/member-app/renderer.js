@@ -538,6 +538,9 @@ loginForm.addEventListener('submit', async (event) => {
   } finally {
     document.getElementById('password').value = '';
     button.disabled = false;
+    if (authStatus.textContent === 'Signing in…') {
+      authStatus.textContent = 'Sign-in did not finish. Please retry; if it keeps happening, check the app console for details.';
+    }
   }
 });
 

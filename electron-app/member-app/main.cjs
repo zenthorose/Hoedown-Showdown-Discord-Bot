@@ -383,30 +383,43 @@ ipcMain.handle('member:login', async (event, credentials) => {
       credentials.username.length > 64 || credentials.password.length > 128) {
     throw new TypeError('Enter a valid username and password.');
   }
+  const startedAt = Date.now();
   passwordChangeToken = null;
-  const data = requireSuccessfulResponse(await requestApi('/api/member/auth/login', {
-    method: 'POST',
-    body: { username: credentials.username, password: credentials.password }
-  }));
-  if (data.passwordChangeRequired === true) {
-    if (typeof data.resetToken !== 'string' || data.resetToken.split('.').length !== 3) {
-      throw new Error('The Member App service returned an invalid password-change request.');
+  try {
+    const result = await requestApi('/api/member/auth/login', {
+      method: 'POST',
+      body: { username: credentials.username, password: credentials.password }
+    });
+    if (!app.isPackaged) {
+      console.info(`[Member App] Sign-in service responded HTTP ${result.response.status} after ${Date.now() - startedAt}ms.`);
     }
-    passwordChangeToken = data.resetToken;
-    return { passwordChangeRequired: true };
+    const data = requireSuccessfulResponse(result);
+    if (data.passwordChangeRequired === true) {
+      if (typeof data.resetToken !== 'string' || data.resetToken.split('.').length !== 3) {
+        throw new Error('The Member App service returned an invalid password-change request.');
+      }
+      passwordChangeToken = data.resetToken;
+      return { passwordChangeRequired: true };
+    }
+    if (typeof data.token !== 'string' || data.token.split('.').length !== 3) {
+      throw new Error('The Member App service returned an invalid session.');
+    }
+    const profile = validateProfile(data.profile);
+    activeProfile = await profileStore.updateAccount(
+      activeProfileId,
+      profile.username,
+      profile.avatarUrl
+    );
+    await saveSession(data.token);
+    sessionToken = data.token;
+    if (!app.isPackaged) console.info('[Member App] Sign-in completed and the local session was saved.');
+    return { signedIn: true, profile };
+  } catch (error) {
+    if (!app.isPackaged) {
+      console.error(`[Member App] Sign-in failed after ${Date.now() - startedAt}ms:`, error);
+    }
+    throw error;
   }
-  if (typeof data.token !== 'string' || data.token.split('.').length !== 3) {
-    throw new Error('The Member App service returned an invalid session.');
-  }
-  const profile = validateProfile(data.profile);
-  activeProfile = await profileStore.updateAccount(
-    activeProfileId,
-    profile.username,
-    profile.avatarUrl
-  );
-  await saveSession(data.token);
-  sessionToken = data.token;
-  return { signedIn: true, profile };
 });
 
 ipcMain.handle('member:change-password', async (event, password) => {
