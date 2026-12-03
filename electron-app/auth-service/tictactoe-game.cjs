@@ -38,6 +38,10 @@ function serializeTicTacToeLobby(lobby, accountId) {
     expiresAt: new Date(lobby.expiresAt).toISOString(),
     participants: lobby.participants.map((participant) => ({
       username: participant.username,
+      avatarUrl: typeof participant.avatarUrl === 'string' &&
+        /^https:\/\/cdn\.discordapp\.com\//.test(participant.avatarUrl)
+        ? participant.avatarUrl
+        : '',
       role: participant.role,
       mark: participant.mark || null,
       isYou: String(participant.accountId) === memberId,

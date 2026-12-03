@@ -7,6 +7,8 @@ them complete when finished.
 IN PROGRESS
 
 PENDING
+- [ ] (2026-12-04) Add Tic-Tac-Toe head-to-head player avatars and names,
+  per-member wins/losses/ties tracking, and an option to hide a member's record.
 - [ ] Define the Member App password-recovery/support process before launch.
 - [ ] Plan and implement Member App Tic-Tac-Toe.
 - [ ] Plan and implement the custom bingo card game in the Member App.

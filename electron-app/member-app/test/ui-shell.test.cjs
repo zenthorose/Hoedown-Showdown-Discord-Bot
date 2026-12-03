@@ -93,6 +93,10 @@ test('Tic-Tac-Toe view supports creating, joining, reconnecting, and playing in 
   assert.match(renderer, /tictactoeResetButton\.hidden = lobby\.status !== 'finished'/);
   assert.match(renderer, /dataset\.action = 'set-role'/);
   assert.match(renderer, /dataset\.role = role/);
+  assert.match(renderer, /role-slot-avatars/);
+  assert.match(renderer, /role-slot-identity/);
+  assert.match(renderer, /participant\.avatarUrl/);
+  assert.match(main, /participant\.avatarUrl\.length <= 512/);
   assert.match(html, /Everyone joins as a spectator/);
 });
 

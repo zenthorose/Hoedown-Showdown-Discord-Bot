@@ -1973,6 +1973,8 @@ test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, an
     assert.equal(created.participants[0].role, 'spectator');
     assert.equal(created.participants[0].mark, null);
     assert.equal(created.participants[0].isYou, true);
+    assert.equal(created.participants[0].username, 'Player One');
+    assert.equal(created.participants[0].avatarUrl, accounts[0].discordAvatarUrl);
     assert.equal(Date.parse(created.expiresAt) - Date.parse(created.createdAt), 5 * 60 * 1000);
 
     const secondJoinedResponse = await fetch(
@@ -1983,6 +1985,7 @@ test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, an
     const secondJoined = (await secondJoinedResponse.json()).lobby;
     assert.equal(secondJoined.status, 'waiting');
     assert.equal(secondJoined.participants[1].role, 'spectator');
+    assert.equal(secondJoined.participants[1].avatarUrl, accounts[1].discordAvatarUrl);
 
     const thirdJoinedResponse = await fetch(
       `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/join`,

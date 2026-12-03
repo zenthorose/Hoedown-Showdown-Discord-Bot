@@ -463,10 +463,21 @@ button.secondary {
   overflow-wrap: anywhere;
 }
 
-.role-select-button { width: 100%; min-height: 40px; padding: 8px; }
+.role-select-button {
+  display: grid;
+  width: 100%;
+  min-height: 40px;
+  justify-items: center;
+  gap: 7px;
+  padding: 8px;
+}
 .role-select-button[aria-pressed="true"] { border: 1px solid var(--theme-accent-text); color: var(--theme-accent-text); }
 .role-select-button:disabled { cursor: default; opacity: .8; }
-.role-slot-roster { display: block; margin-top: 8px; color: var(--theme-muted); font-size: 11px; }
+.role-slot-label { font-size: 11px; }
+.role-slot-identity, .role-slot-avatars { display: flex; min-width: 0; align-items: center; justify-content: center; gap: 7px; }
+.role-slot-username { min-width: 0; overflow-wrap: anywhere; color: var(--theme-text); font-size: 11px; }
+.role-slot-avatars { flex-wrap: wrap; }
+.role-slot-avatar { display: grid; width: 28px; height: 28px; flex: 0 0 28px; place-items: center; border: 1px solid var(--theme-border); border-radius: 50%; color: var(--theme-muted); font-size: 10px; object-fit: cover; background: var(--theme-background); }
 .tictactoe-turn { min-height: 1.3em; margin: 0; color: var(--theme-accent-text); font-weight: 700; text-align: center; }
 
 .tictactoe-board {

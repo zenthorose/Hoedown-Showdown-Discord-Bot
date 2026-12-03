@@ -130,9 +130,16 @@ test('lobby serialization exposes roles without account IDs', () => {
     updatedAt: new Date('2026-01-01T00:00:00.000Z'),
     expiresAt: new Date('2026-01-02T00:00:00.000Z'),
     hostAccountId: 'player-x',
-    participants: [{ accountId: 'player-x', username: 'Player X', role: 'player', mark: 'X' }]
+    participants: [{
+      accountId: 'player-x',
+      username: 'Player X',
+      avatarUrl: 'https://cdn.discordapp.com/avatars/123456789012345678/avatar.png',
+      role: 'player',
+      mark: 'X'
+    }]
   };
   const response = serializeTicTacToeLobby(lobby, 'player-x');
   assert.equal(response.participants[0].isYou, true);
+  assert.equal(response.participants[0].avatarUrl, lobby.participants[0].avatarUrl);
   assert.equal(Object.hasOwn(response.participants[0], 'accountId'), false);
 });

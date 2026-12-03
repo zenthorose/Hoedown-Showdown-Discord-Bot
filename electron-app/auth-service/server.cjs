@@ -3015,6 +3015,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           participants: [{
             accountId: session.account._id,
             username: profile.username,
+            avatarUrl: profile.avatarUrl,
             role: 'spectator',
             mark: null,
             joinedAt: now
@@ -3090,6 +3091,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const participants = [...currentLobby.participants, {
         accountId: session.account._id,
         username: profile.username,
+        avatarUrl: profile.avatarUrl,
         role: 'spectator',
         mark: null,
         joinedAt: now

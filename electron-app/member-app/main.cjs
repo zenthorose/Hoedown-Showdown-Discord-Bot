@@ -189,6 +189,8 @@ function validateTicTacToeLobby(lobby) {
   const playerMarks = players.map((participant) => participant.mark);
   const validParticipants = participants.every((participant) =>
     participant && typeof participant.username === 'string' &&
+    typeof participant.avatarUrl === 'string' && participant.avatarUrl.length <= 512 &&
+    (!participant.avatarUrl || /^https:\/\/cdn\.discordapp\.com\//.test(participant.avatarUrl)) &&
     typeof participant.isYou === 'boolean' && typeof participant.isHost === 'boolean' &&
     (participant.role === 'player'
       ? participant.mark === 'X' || participant.mark === 'O'
@@ -218,6 +220,7 @@ function validateTicTacToeLobby(lobby) {
     expiresAt: lobby.expiresAt,
     participants: lobby.participants.map((participant) => ({
       username: participant.username,
+      avatarUrl: participant.avatarUrl,
       role: participant.role,
       mark: participant.mark,
       isYou: participant.isYou,
