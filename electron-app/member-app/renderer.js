@@ -6,6 +6,11 @@ const authView = document.getElementById('auth-view');
 const loginForm = document.getElementById('login-form');
 const passwordForm = document.getElementById('password-form');
 const appShell = document.getElementById('app-shell');
+const profilePicker = document.getElementById('profile-picker');
+const profileList = document.getElementById('profile-list');
+const profileEmpty = document.getElementById('profile-empty');
+const addProfileButton = document.getElementById('add-profile');
+const profileDeleteDialog = document.getElementById('profile-delete-confirmation');
 const homeView = document.getElementById('home-view');
 const tictactoeView = document.getElementById('tictactoe-view');
 const featureView = document.getElementById('feature-view');
@@ -55,6 +60,7 @@ let currentPage = 'home';
 let currentTicTacToeLobby = null;
 let tictactoePollTimer = null;
 let tictactoeRefreshRunning = false;
+let profilePendingDeletion = null;
 
 function showPage(page) {
   const isHome = page === 'home';
@@ -210,20 +216,140 @@ async function runTicTacToeAction(action, successMessage) {
   }
 }
 
-function showSignedOut(message = '') {
+function stopTicTacToePolling() {
+  if (tictactoePollTimer) clearInterval(tictactoePollTimer);
+  tictactoePollTimer = null;
+  tictactoeRefreshRunning = false;
+  currentTicTacToeLobby = null;
+  renderTicTacToeLobby(null);
+}
+
+function showProfileSelection(profiles = [], message = '') {
+  stopTicTacToePolling();
   authView.hidden = false;
   appShell.hidden = true;
+  profilePicker.hidden = false;
+  loginForm.hidden = true;
+  passwordForm.hidden = true;
+  document.getElementById('auth-title').textContent = 'Select account';
+  document.getElementById('auth-status').textContent = message;
+  document.getElementById('username').value = '';
+  document.getElementById('password').value = '';
+  applyThemeColors(DEFAULT_THEME_COLORS);
+  profileList.replaceChildren();
+
+  for (const profile of profiles) {
+    const card = document.createElement('article');
+    card.className = 'profile-card';
+    const button = document.createElement('button');
+    button.className = 'profile-choice';
+    button.type = 'button';
+    const avatar = document.createElement('span');
+    avatar.className = 'profile-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    const initials = (profile.username || '')
+      .split(/[.\s_-]+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0])
+      .join('')
+      .toUpperCase();
+    const avatarFallback = initials || '+';
+    avatar.textContent = avatarFallback;
+    if (typeof profile.avatarUrl === 'string' &&
+        /^https:\/\/cdn\.discordapp\.com\//.test(profile.avatarUrl)) {
+      const image = document.createElement('img');
+      image.src = profile.avatarUrl;
+      image.alt = '';
+      image.loading = 'lazy';
+      image.referrerPolicy = 'no-referrer';
+      image.addEventListener('error', () => {
+        avatar.replaceChildren();
+        avatar.textContent = avatarFallback;
+      }, { once: true });
+      avatar.replaceChildren(image);
+    }
+    const name = document.createElement('span');
+    name.className = 'profile-choice-name';
+    name.textContent = profile.username || 'New profile';
+    const detail = document.createElement('span');
+    detail.className = 'profile-choice-detail';
+    detail.textContent = profile.hasSavedSession
+      ? 'Saved sign-in'
+      : profile.username ? 'Sign-in required' : 'Sign-in not completed';
+    button.setAttribute('aria-label', `Select ${name.textContent}`);
+    button.append(avatar, name, detail);
+    button.addEventListener('click', async () => {
+      profileList.querySelectorAll('button').forEach((choice) => { choice.disabled = true; });
+      document.getElementById('auth-status').textContent = 'Checking saved account…';
+      try {
+        applyAuthState(await window.memberApp.selectProfile(profile.id));
+      } catch (error) {
+        showProfileSelection(profiles, error.message || 'Could not open this saved account.');
+      }
+    });
+
+    const menu = document.createElement('details');
+    menu.className = 'profile-menu';
+    const menuButton = document.createElement('summary');
+    menuButton.textContent = '⋯';
+    menuButton.setAttribute('aria-label', `Actions for ${name.textContent}`);
+    const deleteButton = document.createElement('button');
+    deleteButton.className = 'profile-delete';
+    deleteButton.type = 'button';
+    deleteButton.textContent = 'Delete';
+    deleteButton.addEventListener('click', () => {
+      menu.open = false;
+      profilePendingDeletion = profile;
+      document.getElementById('profile-delete-confirmation-message').textContent =
+        `Delete ${profile.username || 'this profile'} and its saved session from this device? The member account and any server session will remain unchanged.`;
+      profileDeleteDialog.showModal();
+    });
+    menu.append(menuButton, deleteButton);
+    card.append(button, menu);
+    profileList.append(card);
+  }
+
+  profileList.append(addProfileButton);
+  addProfileButton.disabled = false;
+  profileEmpty.hidden = profiles.length > 0;
+  profileList.querySelectorAll('button').forEach((button) => { button.disabled = false; });
+}
+
+function showSignedOut(message = '', profileName = '') {
+  authView.hidden = false;
+  appShell.hidden = true;
+  profilePicker.hidden = true;
   loginForm.hidden = false;
   passwordForm.hidden = true;
+  document.getElementById('auth-title').textContent = 'Sign in';
+  const selectedProfile = document.getElementById('selected-profile-name');
+  selectedProfile.textContent = profileName;
+  selectedProfile.hidden = !profileName;
+  document.getElementById('back-to-profiles').hidden = false;
   authStatus.textContent = message;
 }
 
 function showPasswordChange() {
   authView.hidden = false;
   appShell.hidden = true;
+  profilePicker.hidden = true;
   loginForm.hidden = true;
   passwordForm.hidden = false;
+  document.getElementById('auth-title').textContent = 'Change password';
   authStatus.textContent = 'Change your temporary password to continue.';
+}
+
+function applyAuthState(state) {
+  if (state && state.profileSelection) {
+    showProfileSelection(Array.isArray(state.profiles) ? state.profiles : [], state.error || '');
+    return;
+  }
+  if (state && state.signedIn) {
+    void showProfile(state.profile);
+    return;
+  }
+  showSignedOut(state && state.error || '', state && state.profileName || '');
 }
 
 function applyThemeColors(colors) {
@@ -259,8 +385,10 @@ async function loadAccountSettings() {
 async function showProfile(profile) {
   authView.hidden = true;
   appShell.hidden = false;
+  profilePicker.hidden = true;
   loginForm.hidden = true;
   passwordForm.hidden = true;
+  authStatus.textContent = '';
   document.getElementById('account-name').textContent = profile.username;
   document.getElementById('welcome-name').textContent = profile.username;
   const avatar = document.getElementById('account-avatar');
@@ -344,6 +472,48 @@ window.memberApp.onUpdateStatus((message) => {
   installButton.hidden = !message.includes('Update downloaded');
 });
 
+addProfileButton.addEventListener('click', async () => {
+  addProfileButton.disabled = true;
+  document.getElementById('auth-status').textContent = 'Adding account…';
+  try {
+    applyAuthState(await window.memberApp.createProfile());
+    document.getElementById('username').focus();
+  } catch (error) {
+    document.getElementById('auth-status').textContent =
+      error.message || 'Could not add an account.';
+    addProfileButton.disabled = false;
+  }
+});
+
+document.getElementById('confirm-profile-delete').addEventListener('click', async (event) => {
+  if (!profilePendingDeletion) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  document.getElementById('profile-delete-confirmation-message').textContent = 'Deleting saved profile…';
+  try {
+    const state = await window.memberApp.deleteProfile(profilePendingDeletion.id);
+    profilePendingDeletion = null;
+    profileDeleteDialog.close();
+    showProfileSelection(
+      Array.isArray(state.profiles) ? state.profiles : [],
+      state.error || 'Saved profile deleted from this device.'
+    );
+  } catch (error) {
+    document.getElementById('profile-delete-confirmation-message').textContent =
+      error.message || 'Could not delete the saved profile.';
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.getElementById('cancel-profile-delete').addEventListener('click', () => {
+  profilePendingDeletion = null;
+  profileDeleteDialog.close();
+});
+profileDeleteDialog.addEventListener('close', () => {
+  profilePendingDeletion = null;
+});
+
 loginForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const button = loginForm.querySelector('button[type="submit"]');
@@ -361,7 +531,10 @@ loginForm.addEventListener('submit', async (event) => {
     }
     await showProfile(result.profile);
   } catch (error) {
-    showSignedOut(error.message || 'Could not sign in.');
+    showSignedOut(
+      error.message || 'Could not sign in.',
+      document.getElementById('selected-profile-name').textContent
+    );
   } finally {
     document.getElementById('password').value = '';
     button.disabled = false;
@@ -392,9 +565,9 @@ passwordForm.addEventListener('submit', async (event) => {
 
 async function signOut(message) {
   try {
-    await window.memberApp.logout();
+    const state = await window.memberApp.logout();
     accountDialog.close();
-    showSignedOut(message);
+    applyAuthState({ ...state, error: state.profileSelection ? message : state.error });
   } catch (error) {
     setAccountDialogStatus(error.message || 'Could not sign out.', true);
   }
@@ -408,6 +581,32 @@ document.getElementById('open-account-settings').addEventListener('click', () =>
 });
 
 document.getElementById('close-account-settings').addEventListener('click', () => accountDialog.close());
+document.getElementById('switch-account').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  setAccountDialogStatus('Loading saved accounts…');
+  try {
+    const state = await window.memberApp.backToProfiles();
+    accountDialog.close();
+    applyAuthState(state);
+  } catch (error) {
+    setAccountDialogStatus(error.message || 'Could not switch accounts.', true);
+  } finally {
+    button.disabled = false;
+  }
+});
+document.getElementById('back-to-profiles').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  authStatus.textContent = 'Loading saved accounts…';
+  try {
+    applyAuthState(await window.memberApp.backToProfiles());
+  } catch (error) {
+    authStatus.textContent = error.message || 'Could not return to saved accounts.';
+  } finally {
+    button.disabled = false;
+  }
+});
 document.getElementById('open-password-form').addEventListener('click', () => {
   accountSettingsOptions.hidden = true;
   accountPasswordForm.hidden = false;
@@ -492,11 +691,8 @@ document.getElementById('reset-theme-colors').addEventListener('click', async (e
   }
 });
 
-window.memberApp.getAuthStatus().then(async (result) => {
-  if (result.signedIn) await showProfile(result.profile);
-  else showSignedOut();
-}).catch((error) => {
-  showSignedOut(error.message || 'Could not restore your saved session.');
+window.memberApp.getAuthStatus().then(applyAuthState).catch((error) => {
+  showProfileSelection([], error.message || 'Could not load saved accounts.');
 });
 
 document.getElementById('check-updates').addEventListener('click', async () => {

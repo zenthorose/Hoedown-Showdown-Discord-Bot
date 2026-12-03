@@ -13,10 +13,29 @@
       <header id="auth-header">
         <p class="eyebrow">HOEDOWN SHOWDOWN</p>
         <h1>Member App</h1>
-        <p class="intro">Sign in with the credentials provided by the Hoedown bot.</p>
+        <p class="intro">Choose a saved account or sign in with credentials provided by the Hoedown bot.</p>
       </header>
-      <p id="auth-status" class="muted" role="status" aria-live="polite">Checking your saved session…</p>
+        <p id="auth-status" class="muted" role="status" aria-live="polite">Loading saved accounts…</p>
+        <section id="profile-picker" class="profile-picker" aria-labelledby="auth-title" hidden>
+          <p class="profile-picker-subtitle">Choose a saved sign-in or add another account.</p>
+          <div id="profile-list" class="profile-list">
+            <button id="add-profile" class="profile-add" type="button" aria-label="Add another account">
+              <span class="profile-add-mark" aria-hidden="true">+</span>
+              <span>Add account</span>
+            </button>
+          </div>
+          <p id="profile-empty" class="muted" hidden>No saved profiles yet.</p>
+        </section>
+        <dialog id="profile-delete-confirmation" class="settings-dialog">
+          <h2>Delete saved profile?</h2>
+          <p id="profile-delete-confirmation-message" class="muted"></p>
+          <div class="dialog-actions">
+            <button id="confirm-profile-delete" class="danger" type="button">Delete profile</button>
+            <button id="cancel-profile-delete" class="secondary" type="button" autofocus>Cancel</button>
+          </div>
+        </dialog>
       <form id="login-form" hidden>
+          <p id="selected-profile-name" class="muted" hidden></p>
         <label>Username
           <input id="username" name="username" autocomplete="username" maxlength="64" required>
         </label>
@@ -24,6 +43,7 @@
           <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
         </label>
         <button type="submit">Sign in</button>
+        <button id="back-to-profiles" class="secondary" type="button">Back to profiles</button>
       </form>
       <form id="password-form" hidden>
         <h2>Choose a new password</h2>
@@ -79,6 +99,7 @@
           <p id="account-dialog-status" class="dialog-status" role="status" aria-live="polite"></p>
           <div id="account-settings-options" class="account-settings-options">
             <button id="open-password-form" class="secondary" type="button">🔑 Change password</button>
+            <button id="switch-account" class="secondary" type="button">⇄ Switch account</button>
             <button id="sign-out" class="danger" type="button">↪ Sign out</button>
           </div>
           <form id="account-password-form" hidden>

@@ -3,14 +3,19 @@ const path = require('node:path');
 const { app, BrowserWindow, ipcMain, safeStorage } = require('electron');
 const { NsisUpdater } = require('electron-updater');
 const updateConfig = require('./update-config.json');
+const { createProfileStore } = require('./profile-store.cjs');
 
 let mainWindow;
 let updater;
+let profileStore;
+let activeProfileId = null;
+let activeProfile = null;
 let sessionToken = null;
 let passwordChangeToken = null;
 
-function sessionFile() {
-  return path.join(app.getPath('userData'), 'member-session.json');
+function sessionFile(profileId = activeProfileId) {
+  if (!profileStore || !profileId) throw new Error('Select a Member App profile first.');
+  return profileStore.sessionPath(profileId);
 }
 
 function isTrustedSender(event) {
@@ -60,17 +65,39 @@ async function saveSession(token) {
     throw new Error('Secure session storage is unavailable on this computer.');
   }
   const encryptedToken = safeStorage.encryptString(token).toString('base64');
-  await fs.mkdir(path.dirname(sessionFile()), { recursive: true });
-  await fs.writeFile(sessionFile(), JSON.stringify({ encryptedToken }), 'utf8');
+  const file = sessionFile();
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, JSON.stringify({ encryptedToken }), 'utf8');
 }
 
 async function clearSavedSession() {
+  if (!activeProfileId) {
+    sessionToken = null;
+    return;
+  }
   try {
     await fs.unlink(sessionFile());
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
   sessionToken = null;
+}
+
+function clearActiveProfile() {
+  activeProfileId = null;
+  activeProfile = null;
+  sessionToken = null;
+  passwordChangeToken = null;
+}
+
+async function getProfileSelectionState(error = '') {
+  const state = {
+    signedIn: false,
+    profileSelection: true,
+    profiles: await profileStore.listProfiles()
+  };
+  if (error) state.error = error;
+  return state;
 }
 
 async function requestApi(route, { method = 'GET', token, body } = {}) {
@@ -269,27 +296,93 @@ ipcMain.handle('member:install-update', (event) => {
   updater.quitAndInstall();
 });
 
-ipcMain.handle('member:auth-status', async (event) => {
-  if (!isTrustedSender(event)) throw new Error('Untrusted Member App status request.');
+ipcMain.handle('member:profile-select', async (event, profileId) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App profile selection request.');
+  const profile = await profileStore.readProfile(profileId);
+  if (!profile) {
+    return getProfileSelectionState('That saved profile could not be found.');
+  }
+  activeProfileId = profile.id;
+  activeProfile = profile;
+  sessionToken = null;
+  passwordChangeToken = null;
+  try {
+    return await getCurrentAuthStatus();
+  } catch (error) {
+    clearActiveProfile();
+    return getProfileSelectionState(error.message || 'Could not open this saved profile.');
+  }
+});
+
+ipcMain.handle('member:profile-create', async (event) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App profile creation request.');
+  if (activeProfileId) throw new Error('Return to the profile list before adding another account.');
+  const profile = await profileStore.createProfile();
+  activeProfileId = profile.id;
+  activeProfile = profile;
+  sessionToken = null;
+  passwordChangeToken = null;
+  return { signedIn: false, profileSelected: true, profileName: '' };
+});
+
+ipcMain.handle('member:profile-delete', async (event, profileId) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App profile deletion request.');
+  if (activeProfileId) throw new Error('Return to the profile list before deleting a profile.');
+  const deleted = await profileStore.deleteProfile(profileId);
+  const state = await getProfileSelectionState();
+  if (!deleted) return { ...state, error: 'That saved profile could not be found.' };
+  return { ...state, profileDeleted: true };
+});
+
+ipcMain.handle('member:profile-back-to-list', async (event) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App profile navigation request.');
+  clearActiveProfile();
+  return getProfileSelectionState();
+});
+
+async function getCurrentAuthStatus() {
+  if (!activeProfileId) return getProfileSelectionState();
   if (!sessionToken) sessionToken = await readSavedSession();
-  if (!sessionToken) return { signedIn: false };
+  if (!sessionToken) {
+    return {
+      signedIn: false,
+      profileSelected: true,
+      profileName: activeProfile && activeProfile.username || ''
+    };
+  }
   const result = await requestApi('/api/member/auth/profile', { token: sessionToken });
   if (result.response.status === 401) {
     await clearSavedSession();
-    return { signedIn: false };
+    return {
+      signedIn: false,
+      profileSelected: true,
+      profileName: activeProfile && activeProfile.username || '',
+      error: result.data.error || 'Your session expired. Sign in again.'
+    };
   }
   const data = requireSuccessfulResponse(result);
-  return { signedIn: true, profile: validateProfile(data.profile) };
+  const profile = validateProfile(data.profile);
+  activeProfile = await profileStore.updateAccount(
+    activeProfileId,
+    profile.username,
+    profile.avatarUrl
+  );
+  return { signedIn: true, profile };
+}
+
+ipcMain.handle('member:auth-status', async (event) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App status request.');
+  return getCurrentAuthStatus();
 });
 
 ipcMain.handle('member:login', async (event, credentials) => {
   if (!isTrustedSender(event)) throw new Error('Untrusted Member App sign-in request.');
+  if (!activeProfileId) throw new Error('Select or add a saved profile before signing in.');
   if (!credentials || typeof credentials.username !== 'string' ||
       typeof credentials.password !== 'string' ||
       credentials.username.length > 64 || credentials.password.length > 128) {
     throw new TypeError('Enter a valid username and password.');
   }
-  await clearSavedSession();
   passwordChangeToken = null;
   const data = requireSuccessfulResponse(await requestApi('/api/member/auth/login', {
     method: 'POST',
@@ -306,6 +399,11 @@ ipcMain.handle('member:login', async (event, credentials) => {
     throw new Error('The Member App service returned an invalid session.');
   }
   const profile = validateProfile(data.profile);
+  activeProfile = await profileStore.updateAccount(
+    activeProfileId,
+    profile.username,
+    profile.avatarUrl
+  );
   await saveSession(data.token);
   sessionToken = data.token;
   return { signedIn: true, profile };
@@ -327,6 +425,11 @@ ipcMain.handle('member:change-password', async (event, password) => {
     throw new Error('The Member App service returned an invalid session.');
   }
   const profile = validateProfile(data.profile);
+  activeProfile = await profileStore.updateAccount(
+    activeProfileId,
+    profile.username,
+    profile.avatarUrl
+  );
   await saveSession(data.token);
   sessionToken = data.token;
   passwordChangeToken = null;
@@ -348,6 +451,11 @@ ipcMain.handle('member:update-password', async (event, values) => {
     throw new Error('The Member App service returned an invalid session.');
   }
   const profile = validateProfile(data.profile);
+  activeProfile = await profileStore.updateAccount(
+    activeProfileId,
+    profile.username,
+    profile.avatarUrl
+  );
   await saveSession(data.token);
   sessionToken = data.token;
   return { signedIn: true, profile };
@@ -440,20 +548,23 @@ ipcMain.handle('member:tictactoe-leave-lobby', async (event, rawCode) => {
 ipcMain.handle('member:logout', async (event) => {
   if (!isTrustedSender(event)) throw new Error('Untrusted Member App sign-out request.');
   if (!sessionToken) sessionToken = await readSavedSession();
-  if (!sessionToken) return { signedOut: true };
-  const result = await requestApi('/api/member/auth/logout', {
-    method: 'POST',
-    token: sessionToken
-  });
-  if (!result.response.ok && result.response.status !== 401) {
-    requireSuccessfulResponse(result);
+  if (sessionToken) {
+    const result = await requestApi('/api/member/auth/logout', {
+      method: 'POST',
+      token: sessionToken
+    });
+    if (!result.response.ok && result.response.status !== 401) {
+      requireSuccessfulResponse(result);
+    }
   }
   await clearSavedSession();
-  passwordChangeToken = null;
-  return { signedOut: true };
+  clearActiveProfile();
+  return getProfileSelectionState();
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  profileStore = createProfileStore(app.getPath('userData'));
+  await profileStore.migrateLegacySession();
   configureUpdater();
   createWindow();
   if (updater) updater.checkForUpdates().catch((error) => {

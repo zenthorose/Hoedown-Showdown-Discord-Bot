@@ -36,6 +36,7 @@ const {
   restoreDatabaseExport
 } = require('./database-export-restore.cjs');
 const { parseMemberListCsv } = require('../../database/memberListImport');
+const { getTeamAccountsCollection } = require('./team-account-collection.cjs');
 const {
   ensureInviteIndexes,
   migrateLegacyInviteCollection,
@@ -604,7 +605,7 @@ function normalizeAdminCeremonyContext(body) {
 }
 
 function createApp({
-  users,
+  teamAccounts,
   memberAccounts,
   memberGameLobbies,
   devices,
@@ -1956,7 +1957,7 @@ function createApp({
       res.status(401).json({ error: 'Session expired. Please sign in again.' });
       return null;
     }
-    const user = await users.findOne({ _id: new ObjectId(payload.sub) });
+    const user = await teamAccounts.findOne({ _id: new ObjectId(payload.sub) });
     if (!user || user.active === false || user.tokenVersion !== payload.ver ||
         (user.activeDeviceId && user.activeDeviceId !== payload.deviceId)) {
       res.status(401).json({ error: 'Session expired. Please sign in again.' });
@@ -2416,7 +2417,7 @@ function createApp({
         try {
           const payload = readToken(bearerToken(req), jwtSecret);
           const user = payload && payload.sub === session.payload.sub
-            ? await users.findOne({ _id: new ObjectId(payload.sub) })
+            ? await teamAccounts.findOne({ _id: new ObjectId(payload.sub) })
             : null;
           if (!payload || !user || user.active === false || user.tokenVersion !== payload.ver ||
               (user.activeDeviceId && user.activeDeviceId !== payload.deviceId)) {
@@ -3212,7 +3213,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       return res.status(400).json({ error: error.message });
     }
     try {
-      const user = await users.findOne({ username });
+      const user = await teamAccounts.findOne({ username });
       const passwordMatches = await bcrypt.compare(
         password,
         user && typeof user.passwordHash === 'string' ? user.passwordHash : dummyPasswordHash
@@ -3241,7 +3242,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         update.$unset.activeDeviceId = '';
         update.$unset.activeSessionExpiresAt = '';
       }
-      const changed = await users.updateOne(
+      const changed = await teamAccounts.updateOne(
         { _id: user._id, tokenVersion: user.tokenVersion || 0, active: { $ne: false }, passwordHash: user.passwordHash },
         update
       );
@@ -3311,7 +3312,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       return res.status(400).json({ error: 'New password must be at least 12 characters and no more than 72 UTF-8 bytes.' });
     }
     try {
-      const user = await users.findOne({ _id: new ObjectId(payload.sub) });
+      const user = await teamAccounts.findOne({ _id: new ObjectId(payload.sub) });
       if (!user || user.active === false || user.tokenVersion !== payload.ver ||
           user.activeDeviceId && user.activeDeviceId !== payload.deviceId) {
         return res.status(401).json({ error: 'Password-change request expired. Please sign in again.' });
@@ -3333,7 +3334,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       };
       if (forcedChange) update.$unset = { activeDeviceId: '', activeSessionExpiresAt: '' };
       else update.$set.activeSessionExpiresAt = new Date((sessionIssuedAt + SESSION_TTL_SECONDS) * 1000);
-      const result = await users.updateOne(
+      const result = await teamAccounts.updateOne(
         { _id: user._id, tokenVersion: payload.ver, passwordHash: user.passwordHash, active: { $ne: false } },
         update
       );
@@ -3397,7 +3398,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           }
         );
         const appVersion = normalizeAppVersion(req.get('x-app-version'));
-        await users.updateOne(
+        await teamAccounts.updateOne(
           { _id: session.user._id, tokenVersion: session.payload.ver },
           { $set: { lastLoginAt: now, ...(appVersion ? { lastAppVersion: appVersion } : {}) } }
         );
@@ -3436,7 +3437,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       } catch (error) {
         return res.status(400).json({ error: error.message });
       }
-      const result = await users.updateOne(
+      const result = await teamAccounts.updateOne(
         { _id: session.user._id, tokenVersion: session.payload.ver, active: { $ne: false } },
         { $set: { 'settings.themeColors': colors } }
       );
@@ -3454,7 +3455,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     try {
       const session = await readSession(req, res);
       if (!session) return;
-      const result = await users.updateOne(
+      const result = await teamAccounts.updateOne(
         { _id: session.user._id, tokenVersion: session.payload.ver, active: { $ne: false } },
         { $unset: { 'settings.themeColors': '' } }
       );
@@ -3502,7 +3503,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       } catch (error) {
         return res.status(400).json({ error: error.message });
       }
-      const result = await users.updateOne(
+      const result = await teamAccounts.updateOne(
         { _id: session.user._id, tokenVersion: session.payload.ver, active: { $ne: false } },
         { $set: { 'settings.notifications': notifications } }
       );
@@ -5340,7 +5341,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     try {
       const session = await readSession(req, res);
       if (!session) return;
-      const result = await users.updateOne(
+      const result = await teamAccounts.updateOne(
         { _id: session.user._id, tokenVersion: session.payload.ver },
         { $inc: { tokenVersion: 1 }, $unset: { activeDeviceId: '', activeSessionExpiresAt: '' } }
       );
@@ -5358,7 +5359,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
   app.get('/api/admin/users', limited(60), async (req, res) => {
     if (!authorizeAdmin(req, res)) return;
     try {
-      const accounts = await users.find({}, {
+      const accounts = await teamAccounts.find({}, {
         projection: {
           _id: 0,
           username: 1,
@@ -5393,7 +5394,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     const username = normalizeUsername(req.params.username);
     if (!USERNAME_PATTERN.test(username)) return res.status(400).json({ error: 'A valid username is required.' });
     try {
-      const user = await users.findOne({ username });
+      const user = await teamAccounts.findOne({ username });
       if (!user) return res.status(404).json({ error: 'Account was not found.' });
       const history = await devices.find({ userId: user._id }, {
         projection: { _id: 0, userId: 0 }
@@ -5433,7 +5434,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     try {
       let discordProfile = null;
       if (discordId) {
-        const existingLink = await users.findOne({ discordId });
+        const existingLink = await teamAccounts.findOne({ discordId });
         if (existingLink) return res.status(409).json({ error: 'That Discord ID is already linked to an app account.' });
         if (typeof getDiscordProfile !== 'function') {
           return res.status(503).json({ error: 'Discord profile lookup is not available.' });
@@ -5450,7 +5451,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         }
       }
       const password = generatePassword();
-      await users.insertOne({
+      await teamAccounts.insertOne({
         username,
         passwordHash: await bcrypt.hash(password, 12),
         active: true,
@@ -5496,7 +5497,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       let update;
       let discordProfile = null;
       if (discordId) {
-        const existingLink = await users.findOne({ discordId, username: { $ne: username } });
+        const existingLink = await teamAccounts.findOne({ discordId, username: { $ne: username } });
         if (existingLink) return res.status(409).json({ error: 'That Discord ID is already linked to another app account.' });
         if (typeof getDiscordProfile !== 'function') {
           return res.status(503).json({ error: 'Discord profile lookup is not available.' });
@@ -5522,7 +5523,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         update = { $unset: { discordId: '', discordUsername: '', discordAvatarUrl: '' } };
       }
 
-      const result = await users.updateOne({ username }, update);
+      const result = await teamAccounts.updateOne({ username }, update);
       if (!result.matchedCount) return res.status(404).json({ error: 'Account was not found.' });
       const auditLogged = await recordAdminAction(
         discordId ? 'link-discord-account' : 'unlink-discord-account',
@@ -5571,7 +5572,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         response.password = password;
         response.sessionsRevoked = true;
       }
-      const result = await users.updateOne({ username }, update);
+      const result = await teamAccounts.updateOne({ username }, update);
       if (!result.matchedCount) return res.status(404).json({ error: 'Account was not found.' });
       response.auditLogged = await recordAdminAction(action, username);
       return res.status(200).json(response);
@@ -5588,13 +5589,13 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       return res.status(400).json({ error: 'A valid username and device ID are required.' });
     }
     try {
-      const user = await users.findOne({ username });
+      const user = await teamAccounts.findOne({ username });
       if (!user) return res.status(404).json({ error: 'Account was not found.' });
       const device = await devices.findOne({ userId: user._id, deviceId });
       if (!device) return res.status(404).json({ error: 'Device was not found.' });
       const sessionRevoked = user.activeDeviceId === deviceId;
       if (sessionRevoked) {
-        await users.updateOne(
+        await teamAccounts.updateOne(
           { _id: user._id, activeDeviceId: deviceId },
           { $inc: { tokenVersion: 1 }, $unset: { activeDeviceId: '', activeSessionExpiresAt: '' } }
         );
@@ -5707,7 +5708,7 @@ async function createRuntime({
   try {
     await client.connect();
     const database = client.db(MONGODB_ADMIN);
-    const users = database.collection('users');
+    const teamAccounts = await getTeamAccountsCollection(database);
     const memberAccounts = database.collection('memberAccounts');
     const memberGameLobbies = database.collection('memberGameLobbies');
     const devices = database.collection('userDevices');
@@ -6584,8 +6585,8 @@ async function createRuntime({
         throw syncError;
       }
     };
-    await users.createIndex({ username: 1 }, { unique: true });
-    await users.createIndex({ discordId: 1 }, { unique: true, sparse: true });
+    await teamAccounts.createIndex({ username: 1 }, { unique: true });
+    await teamAccounts.createIndex({ discordId: 1 }, { unique: true, sparse: true });
     await memberAccounts.createIndex({ username: 1 }, { unique: true });
     await memberAccounts.createIndex({ discordId: 1 }, { unique: true });
     await memberGameLobbies.createIndex({ code: 1 }, { unique: true });
@@ -6688,7 +6689,7 @@ async function createRuntime({
       }
       : null;
     const app = createApp({
-      users,
+      teamAccounts,
       memberAccounts,
       memberGameLobbies,
       devices,

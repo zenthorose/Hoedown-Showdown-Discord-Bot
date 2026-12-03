@@ -340,7 +340,7 @@ async function withServer(run, options = {}) {
   });
   const jwtSecret = 'test-secret-that-is-long-enough-to-sign-test-tokens';
   const app = createApp({
-    users,
+    teamAccounts: users,
     memberAccounts,
     memberGameLobbies,
     devices,
@@ -451,7 +451,7 @@ test('database export requires admin auth and streams configured collections as 
     BackupHistory: [{ _id: 'backup-entry', sourceDatabase: 'HoedownInfo' }]
   });
   const adminDatabase = new MemoryTicketDatabase({
-    users: [{ _id: new ObjectId(), passwordHash: 'stored-password-hash' }],
+    teamAccounts: [{ _id: new ObjectId(), passwordHash: 'stored-password-hash' }],
     'system.users': [{ _id: 'system-user' }]
   });
 
@@ -490,7 +490,7 @@ test('database export requires admin auth and streams configured collections as 
     const adminRecord = lines.find((record) =>
       record.recordType === 'document' &&
       record.database === 'Admin' &&
-      record.collection === 'users');
+      record.collection === 'teamAccounts');
     assert.equal(adminRecord.document.passwordHash, 'stored-password-hash');
     const backupRecord = lines.find((record) =>
       record.recordType === 'document' &&
@@ -1248,7 +1248,7 @@ test('admin collection backups exclude the admin database and copy documents and
     v: 2,
     ns: 'HoedownInfo.Avoids'
   });
-  const adminDatabase = new MemoryTicketDatabase({ users: [{ _id: 'admin-user' }] });
+  const adminDatabase = new MemoryTicketDatabase({ teamAccounts: [{ _id: 'admin-user' }] });
   const backupDatabase = new MemoryTicketDatabase();
 
   await withServer(async ({ baseUrl, audit }) => {
@@ -1266,7 +1266,7 @@ test('admin collection backups exclude the admin database and copy documents and
     const rejected = await fetch(`${baseUrl}/api/admin/backups`, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ collections: [{ database: 'Admin', collection: 'users' }] })
+      body: JSON.stringify({ collections: [{ database: 'Admin', collection: 'teamAccounts' }] })
     });
     assert.equal(rejected.status, 400);
 
@@ -1483,7 +1483,7 @@ test('admin collection wipe requires authorization and deletes documents without
   const avoids = hoedownDatabase.collection('Avoids');
   avoids.indexSpecifications.push({ name: 'left_lookup', key: { left: 1 } });
   const indexesBefore = [...avoids.indexSpecifications];
-  const adminDatabase = new MemoryTicketDatabase({ users: [{ _id: 'admin-user' }] });
+  const adminDatabase = new MemoryTicketDatabase({ teamAccounts: [{ _id: 'admin-user' }] });
   const backupDatabase = new MemoryTicketDatabase({ AvoidsBackup: [{ _id: 'saved-copy' }] });
 
   await withServer(async ({ baseUrl, audit }) => {
@@ -1502,10 +1502,10 @@ test('admin collection wipe requires authorization and deletes documents without
     const rejected = await fetch(`${baseUrl}/api/admin/collections/wipe`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ collections: [{ database: 'Admin', collection: 'users' }] })
+      body: JSON.stringify({ collections: [{ database: 'Admin', collection: 'teamAccounts' }] })
     });
     assert.equal(rejected.status, 400);
-    assert.equal(adminDatabase.collection('users').items.length, 1);
+    assert.equal(adminDatabase.collection('teamAccounts').items.length, 1);
 
     const response = await fetch(`${baseUrl}/api/admin/collections/wipe`, {
       method: 'POST',

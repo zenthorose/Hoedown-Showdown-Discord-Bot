@@ -7,6 +7,7 @@ const appDirectory = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(appDirectory, 'index.html'), 'utf8');
 const renderer = fs.readFileSync(path.join(appDirectory, 'renderer.js'), 'utf8');
 const preload = fs.readFileSync(path.join(appDirectory, 'preload.cjs'), 'utf8');
+const main = fs.readFileSync(path.join(appDirectory, 'main.cjs'), 'utf8');
 
 test('signed-in Member App shell exposes navigation, account settings, and app updates', () => {
   assert.match(html, /id="app-shell" class="app-shell" hidden/);
@@ -22,6 +23,14 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
     'open-account-settings',
     'account-settings-dialog',
     'account-password-form',
+    'profile-picker',
+    'profile-list',
+    'profile-empty',
+    'add-profile',
+    'back-to-profiles',
+    'profile-delete-confirmation',
+    'confirm-profile-delete',
+    'switch-account',
     'save-theme-colors',
     'reset-theme-colors',
     'sign-out',
@@ -30,7 +39,7 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
     assert.match(html, new RegExp(`id="${id}"`));
   }
   assert.doesNotMatch(html, /id="account-discord-id"/);
-  assert.doesNotMatch(html, /switch-account|Switch account/);
+  assert.match(html, /id="switch-account"[^>]*>⇄ Switch account</);
   assert.doesNotMatch(html, /sidebar-updates|feature-grid|feature-card/);
   assert.match(html, /class="nav-icon tictactoe-icon"[^>]*>.*class="tictactoe-x">X<\/span>\/<span class="tictactoe-o">O/s);
   assert.match(html, /data-page="streamers">[\s\S]*?📺/);
@@ -41,6 +50,12 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
   assert.match(renderer, /showPage\('home'\)/);
   assert.match(renderer, /window\.memberApp\.updatePassword/);
   assert.match(renderer, /window\.memberApp\.saveThemeColors/);
+  for (const api of ['selectProfile', 'createProfile', 'deleteProfile', 'backToProfiles']) {
+    assert.match(preload, new RegExp(`${api}:`));
+    assert.match(renderer, new RegExp(`window\\.memberApp\\.${api}`));
+  }
+  assert.match(main, /createProfileStore/);
+  assert.match(main, /migrateLegacySession/);
 });
 
 test('Tic-Tac-Toe view supports creating, joining, reconnecting, and playing in a lobby', () => {

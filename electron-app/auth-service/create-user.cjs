@@ -3,6 +3,7 @@ const { stdin, stdout } = require('node:process');
 const { MongoClient } = require('mongodb');
 const bcrypt = require('bcryptjs');
 const { generatePassword } = require('./password.cjs');
+const { getTeamAccountsCollection } = require('./team-account-collection.cjs');
 
 async function main() {
   const { MONGO_URI, MONGODB_ADMIN } = process.env;
@@ -13,9 +14,9 @@ async function main() {
     const username = (process.argv[2] || await rl.question('Username: ')).trim().toLowerCase();
     if (!/^[a-zA-Z0-9._-]{1,64}$/.test(username)) throw new Error('Username is invalid.');
     await client.connect();
-    const users = client.db(MONGODB_ADMIN).collection('users');
+    const teamAccounts = await getTeamAccountsCollection(client.db(MONGODB_ADMIN));
     const password = generatePassword();
-    await users.insertOne({
+    await teamAccounts.insertOne({
       username,
       passwordHash: await bcrypt.hash(password, 12),
       active: true,
