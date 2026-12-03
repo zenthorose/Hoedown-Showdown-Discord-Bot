@@ -9,6 +9,7 @@ let currentSettings = {
   outputDirectory: ''
 };
 let discordLinkUsername = '';
+let discordLinkAccountType = 'team';
 let botSettingsLoaded = false;
 let backupLoading = false;
 let backupRunning = false;
@@ -292,17 +293,13 @@ async function loadUsers() {
       addCell(row, account.lastAppVersion || '—');
       const actions = addCell(row, '');
       actions.className = 'actions-cell';
-      if (account.accountType === 'member') {
-        actions.textContent = '—';
-        body.appendChild(row);
-        continue;
-      }
       const addButton = (label, action, className = 'secondary') => {
         const button = document.createElement('button');
         button.textContent = label;
         button.className = className;
         button.dataset.action = action;
         button.dataset.username = account.username;
+        button.dataset.accountType = account.accountType;
         actions.appendChild(button);
       };
       addButton(account.discordId ? 'Edit Discord' : 'Link Discord', 'link-discord');
@@ -1309,24 +1306,44 @@ byId('copy-password').addEventListener('click', async () => {
 byId('account-rows').addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-action]');
   if (!button) return;
-  const { action, username } = button.dataset;
+  const { action, username, accountType } = button.dataset;
+  const isMemberAccount = accountType === 'member';
   try {
     if (action === 'link-discord') {
-      const account = (await window.admin.listUsers()).find((item) => item.username === username);
+      const accounts = isMemberAccount
+        ? await window.admin.listMemberAccounts()
+        : await window.admin.listUsers();
+      const account = accounts.find((item) => item.username === username);
       if (!account) throw new Error('Account was not found.');
       discordLinkUsername = username;
+      discordLinkAccountType = accountType;
       byId('discord-link-account').textContent = `App account: ${username}`;
       byId('discord-link-id').value = account.discordId || '';
       byId('discord-link-status').textContent = '';
+      byId('remove-discord-link').hidden = isMemberAccount;
+      byId('discord-link-id').required = isMemberAccount;
+      byId('discord-link-title').textContent = isMemberAccount
+        ? 'Update Member App Discord account'
+        : 'Link Discord account';
       byId('discord-link-dialog').showModal();
       byId('discord-link-id').focus();
       return;
     }
     if (action === 'devices') {
-      const devices = await window.admin.listDevices(username);
+      const devices = isMemberAccount
+        ? await window.admin.listMemberDevices(username)
+        : await window.admin.listDevices(username);
       const body = byId('device-rows');
       body.replaceChildren();
       byId('devices-title').textContent = `Devices for ${username}`;
+      if (isMemberAccount && devices.length === 0) {
+        const row = document.createElement('tr');
+        const cell = addCell(row, 'Member App does not currently record per-device history. Use Revoke sessions to sign out all active sessions.');
+        cell.colSpan = 5;
+        body.appendChild(row);
+        byId('devices-card').hidden = false;
+        return;
+      }
       for (const device of devices) {
         const row = document.createElement('tr');
         addCell(row, `${device.deviceName || 'Device'}${device.isCurrent ? ' (current)' : ''}`);
@@ -1340,6 +1357,7 @@ byId('account-rows').addEventListener('click', async (event) => {
           revoke.className = 'danger';
           revoke.dataset.action = 'revoke-device';
           revoke.dataset.username = username;
+          revoke.dataset.accountType = accountType;
           revoke.dataset.deviceId = device.deviceId;
           cell.appendChild(document.createTextNode(' '));
           cell.appendChild(revoke);
@@ -1351,10 +1369,17 @@ byId('account-rows').addEventListener('click', async (event) => {
     }
     if (action === 'revoke-device') {
       if (!window.confirm(`Sign out ${username} from this device?`)) return;
-      await window.admin.revokeDevice(username, button.dataset.deviceId);
+      if (isMemberAccount) {
+        await window.admin.revokeMemberDevice(username, button.dataset.deviceId);
+      } else {
+        await window.admin.revokeDevice(username, button.dataset.deviceId);
+      }
       showStatus('account-status', `Revoked the current device session for ${username}.`);
     } else {
-      const account = (await window.admin.listUsers()).find((item) => item.username === username);
+      const accounts = isMemberAccount
+        ? await window.admin.listMemberAccounts()
+        : await window.admin.listUsers();
+      const account = accounts.find((item) => item.username === username);
       const confirmation = action === 'reset'
         ? `Reset ${username}'s password and sign out all sessions?`
         : action === 'revoke'
@@ -1362,11 +1387,17 @@ byId('account-rows').addEventListener('click', async (event) => {
           : `${account && account.active ? 'Disable' : 'Enable'} ${username}?`;
       if (!window.confirm(confirmation)) return;
       const selectedAction = action === 'toggle' ? 'set-active' : action === 'reset' ? 'reset-password' : 'revoke-sessions';
-      const result = await window.admin.manageUser(
-        selectedAction,
-        username,
-        action === 'toggle' ? !account.active : undefined
-      );
+      const result = isMemberAccount
+        ? await window.admin.manageMemberAccount(
+          selectedAction,
+          username,
+          action === 'toggle' ? !account.active : undefined
+        )
+        : await window.admin.manageUser(
+          selectedAction,
+          username,
+          action === 'toggle' ? !account.active : undefined
+        );
       if (typeof result.password === 'string') {
         byId('temporary-password-value').textContent = result.password;
         byId('temporary-password').hidden = false;
@@ -1388,7 +1419,11 @@ byId('discord-link-form').addEventListener('submit', async (event) => {
   const buttons = [...event.currentTarget.querySelectorAll('button')];
   buttons.forEach((button) => { button.disabled = true; });
   try {
-    await window.admin.linkDiscord(discordLinkUsername, byId('discord-link-id').value.trim());
+    if (discordLinkAccountType === 'member') {
+      await window.admin.linkMemberDiscord(discordLinkUsername, byId('discord-link-id').value.trim());
+    } else {
+      await window.admin.linkDiscord(discordLinkUsername, byId('discord-link-id').value.trim());
+    }
     byId('discord-link-dialog').close();
     showStatus('account-status', `Updated Discord link for ${discordLinkUsername}.`);
     await loadUsers();
@@ -1401,6 +1436,7 @@ byId('discord-link-form').addEventListener('submit', async (event) => {
 });
 
 byId('remove-discord-link').addEventListener('click', async () => {
+  if (discordLinkAccountType === 'member') return;
   if (!discordLinkUsername || !window.confirm(`Remove the Discord link for ${discordLinkUsername}?`)) return;
   try {
     await window.admin.linkDiscord(discordLinkUsername, '');
@@ -1417,10 +1453,14 @@ byId('cancel-discord-link').addEventListener('click', () => byId('discord-link-d
 byId('device-rows').addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-action="revoke-device"]');
   if (!button) return;
-  const { username, deviceId } = button.dataset;
+  const { username, deviceId, accountType } = button.dataset;
   if (!window.confirm(`Sign out ${username} from this device?`)) return;
   try {
-    await window.admin.revokeDevice(username, deviceId);
+    if (accountType === 'member') {
+      await window.admin.revokeMemberDevice(username, deviceId);
+    } else {
+      await window.admin.revokeDevice(username, deviceId);
+    }
     showStatus('account-status', `Revoked the current device session for ${username}.`);
     byId('devices-card').hidden = true;
     await loadUsers();

@@ -30,10 +30,17 @@ contextBridge.exposeInMainWorld('admin', {
   createMemberAccount: (account) => ipcRenderer.invoke('admin:create-member-account', account),
   linkDiscord: (username, discordId) =>
     ipcRenderer.invoke('admin:link-discord', { username, discordId }),
+  linkMemberDiscord: (username, discordId) =>
+    ipcRenderer.invoke('admin:link-member-discord', { username, discordId }),
   manageUser: (action, username, active) =>
     ipcRenderer.invoke('admin:manage-user', { action, username, active }),
+  manageMemberAccount: (action, username, active) =>
+    ipcRenderer.invoke('admin:manage-member-account', { action, username, active }),
   listDevices: (username) => ipcRenderer.invoke('admin:list-devices', username),
   revokeDevice: (username, deviceId) => ipcRenderer.invoke('admin:revoke-device', { username, deviceId }),
+  listMemberDevices: (username) => ipcRenderer.invoke('admin:list-member-devices', username),
+  revokeMemberDevice: (username, deviceId) =>
+    ipcRenderer.invoke('admin:revoke-member-device', { username, deviceId }),
   listAudit: (filters) => ipcRenderer.invoke('admin:list-audit', filters),
   saveAudit: (events) => ipcRenderer.invoke('admin:save-audit', events),
   saveReleaseSettings: (settings) => ipcRenderer.invoke('release:save-settings', settings),

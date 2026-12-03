@@ -1038,6 +1038,23 @@ app.whenReady().then(() => {
     return data;
   });
 
+  ipcMain.handle('admin:link-member-discord', async (event, input) => {
+    requireTrusted(event);
+    const username = String(input && input.username || '').trim().toLowerCase();
+    const discordId = typeof input?.discordId === 'string' ? input.discordId.trim() : '';
+    if (!/^[a-zA-Z0-9._-]{1,64}$/.test(username) || !/^\d{17,20}$/.test(discordId)) {
+      throw new TypeError('A valid username and Discord user ID are required.');
+    }
+    const data = await requestAdmin(await loadSettings(), '/api/admin/member-accounts/link-discord', {
+      method: 'POST',
+      body: { username, discordId }
+    });
+    if (data.username !== username || data.discordId !== discordId) {
+      throw new Error('Render returned an unexpected Member App account.');
+    }
+    return data;
+  });
+
   ipcMain.handle('admin:link-discord', async (event, input) => {
     requireTrusted(event);
     const username = String(input && input.username || '').trim().toLowerCase();
@@ -1070,6 +1087,22 @@ app.whenReady().then(() => {
     return data;
   });
 
+  ipcMain.handle('admin:manage-member-account', async (event, input) => {
+    requireTrusted(event);
+    const username = String(input && input.username || '').trim().toLowerCase();
+    const action = input && input.action;
+    if (!/^[a-zA-Z0-9._-]{1,64}$/.test(username) ||
+        !['set-active', 'revoke-sessions', 'reset-password'].includes(action)) {
+      throw new TypeError('Invalid Member App account-management action.');
+    }
+    const data = await requestAdmin(await loadSettings(), `/api/admin/member-accounts/${action}`, {
+      method: 'POST',
+      body: { username, ...(action === 'set-active' ? { active: input.active } : {}) }
+    });
+    if (data.username !== username) throw new Error('Render returned an unexpected Member App account.');
+    return data;
+  });
+
   ipcMain.handle('admin:list-devices', async (event, value) => {
     requireTrusted(event);
     const username = String(value || '').trim().toLowerCase();
@@ -1085,6 +1118,27 @@ app.whenReady().then(() => {
     const deviceId = String(input && input.deviceId || '');
     if (!/^[a-zA-Z0-9._-]{1,64}$/.test(username)) throw new TypeError('Username is invalid.');
     const data = await requestAdmin(await loadSettings(), '/api/admin/users/revoke-device', {
+      method: 'POST',
+      body: { username, deviceId }
+    });
+    return data;
+  });
+
+  ipcMain.handle('admin:list-member-devices', async (event, value) => {
+    requireTrusted(event);
+    const username = String(value || '').trim().toLowerCase();
+    if (!/^[a-zA-Z0-9._-]{1,64}$/.test(username)) throw new TypeError('Username is invalid.');
+    const data = await requestAdmin(await loadSettings(), `/api/admin/member-accounts/${encodeURIComponent(username)}/devices`);
+    if (!Array.isArray(data.devices)) throw new Error('Render returned an invalid Member App device list.');
+    return data.devices;
+  });
+
+  ipcMain.handle('admin:revoke-member-device', async (event, input) => {
+    requireTrusted(event);
+    const username = String(input && input.username || '').trim().toLowerCase();
+    const deviceId = String(input && input.deviceId || '');
+    if (!/^[a-zA-Z0-9._-]{1,64}$/.test(username)) throw new TypeError('Username is invalid.');
+    const data = await requestAdmin(await loadSettings(), '/api/admin/member-accounts/revoke-device', {
       method: 'POST',
       body: { username, deviceId }
     });

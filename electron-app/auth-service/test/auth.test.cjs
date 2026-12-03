@@ -4655,6 +4655,70 @@ test('admin Member App provisioning rejects Discord IDs outside the Hoedown rost
   });
 });
 
+test('admin can manage Member App account status, sessions, and temporary password independently', async () => {
+  const account = await memberAccount();
+  await withServer(async ({ baseUrl, memberAccounts, audit, user }) => {
+    const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
+    const manage = async (action, body = {}) => fetch(`${baseUrl}/api/admin/member-accounts/${action}`, {
+      method: 'POST',
+      headers: { authorization, 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, ...body })
+    });
+
+    const disabledResponse = await manage('set-active', { active: false });
+    assert.equal(disabledResponse.status, 200);
+    assert.equal(account.active, false);
+    assert.equal(account.tokenVersion, 1);
+
+    const enabledResponse = await manage('set-active', { active: true });
+    assert.equal(enabledResponse.status, 200);
+    assert.equal(account.active, true);
+
+    const resetResponse = await manage('reset-password');
+    const reset = await resetResponse.json();
+    assert.equal(resetResponse.status, 200);
+    assert.equal(typeof reset.password, 'string');
+    assert.equal(account.mustChangePassword, true);
+    assert.equal(account.tokenVersion, 2);
+
+    const revokedResponse = await manage('revoke-sessions');
+    assert.equal(revokedResponse.status, 200);
+    assert.equal(account.tokenVersion, 3);
+    assert.equal(memberAccounts.items.length, 1);
+    assert.equal(user.active, true);
+    assert.equal(user.tokenVersion, 0);
+    assert.ok(audit.items.every((entry) => entry.details.accountType === 'member'));
+
+    const invalidAction = await manage('make-admin');
+    assert.equal(invalidAction.status, 404);
+  }, { memberAccountDocuments: [account] });
+});
+
+test('admin can update a Member App Discord link only to another roster member', async () => {
+  const account = await memberAccount();
+  const discordId = '234567890123456789';
+  await withServer(async ({ baseUrl }) => {
+    const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
+    const response = await fetch(`${baseUrl}/api/admin/member-accounts/link-discord`, {
+      method: 'POST',
+      headers: { authorization, 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, discordId })
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.discordId, discordId);
+    assert.equal(account.discordId, discordId);
+    assert.equal(account.discordUsername, 'Verified.Member');
+  }, {
+    memberAccountDocuments: [account],
+    memberRecords: [{ _id: discordId }],
+    getDiscordProfile: async (id) => ({
+      username: 'Verified.Member',
+      avatarUrl: `https://cdn.discordapp.com/avatars/${id}/avatar.png`
+    })
+  });
+});
+
 test('admin can link and unlink a verified Discord profile', async () => {
   const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
   await withServer(async ({ baseUrl, user }) => {

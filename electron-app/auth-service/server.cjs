@@ -5579,6 +5579,144 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.post('/api/admin/member-accounts/link-discord', adminMutationLimit, async (req, res) => {
+    if (!authorizeAdmin(req, res)) return;
+    const username = normalizeUsername(req.body && req.body.username);
+    const discordId = typeof req.body?.discordId === 'string' ? req.body.discordId.trim() : '';
+    if (!USERNAME_PATTERN.test(username) || !MEMBER_ID_PATTERN.test(discordId)) {
+      return res.status(400).json({ error: 'A valid Member App username and Discord ID are required.' });
+    }
+    if (!members) return res.status(503).json({ error: 'The Hoedown member roster is not available.' });
+    if (typeof getDiscordProfile !== 'function') {
+      return res.status(503).json({ error: 'Discord profile lookup is not available.' });
+    }
+
+    try {
+      const account = await memberAccounts.findOne({ username });
+      if (!account) return res.status(404).json({ error: 'Member App account was not found.' });
+      if (!await members.findOne({ _id: discordId }, { projection: { _id: 1 } })) {
+        return res.status(400).json({ error: 'That Discord ID is not listed in the Hoedown member roster.' });
+      }
+      const existingLink = await memberAccounts.findOne({
+        discordId,
+        _id: { $ne: account._id }
+      });
+      if (existingLink) {
+        return res.status(409).json({ error: 'That Discord ID is already linked to another Member App account.' });
+      }
+
+      let discordProfile;
+      try {
+        discordProfile = await getDiscordProfile(discordId);
+      } catch (error) {
+        console.error('Discord profile lookup failed while linking a Member App account:', error);
+        return res.status(502).json({ error: 'The bot could not verify that Discord ID.' });
+      }
+      if (!discordProfile || typeof discordProfile.username !== 'string' ||
+          !validDiscordAvatarUrl(discordProfile.avatarUrl)) {
+        return res.status(502).json({ error: 'The bot returned an invalid Discord profile.' });
+      }
+      const result = await memberAccounts.updateOne({ _id: account._id }, {
+        $set: {
+          discordId,
+          discordUsername: discordProfile.username,
+          discordAvatarUrl: discordProfile.avatarUrl
+        }
+      });
+      if (!result.matchedCount) return res.status(404).json({ error: 'Member App account was not found.' });
+      const auditLogged = await recordAdminAction('link-discord-account', username, {
+        discordId,
+        accountType: 'member'
+      });
+      return res.status(200).json({
+        username,
+        discordId,
+        discordUsername: discordProfile.username,
+        discordAvatarUrl: discordProfile.avatarUrl,
+        auditLogged
+      });
+    } catch (error) {
+      if (error.code === 11000) {
+        return res.status(409).json({ error: 'That Discord ID is already linked to another Member App account.' });
+      }
+      return sendError(res, error, 'Member App Discord link update failed:');
+    }
+  });
+
+  app.get('/api/admin/member-accounts/:username/devices', limited(60), async (req, res) => {
+    if (!authorizeAdmin(req, res)) return;
+    const username = normalizeUsername(req.params.username);
+    if (!USERNAME_PATTERN.test(username)) return res.status(400).json({ error: 'A valid username is required.' });
+    try {
+      const account = await memberAccounts.findOne({ username });
+      if (!account) return res.status(404).json({ error: 'Member App account was not found.' });
+      const history = await devices.find({ userId: account._id }, {
+        projection: { _id: 0, userId: 0 }
+      }).sort({ lastSeenAt: -1 }).toArray();
+      return res.status(200).json({ username, devices: history.map((entry) => ({ ...entry, isCurrent: false })) });
+    } catch (error) {
+      return sendError(res, error, 'Admin Member App device listing failed:');
+    }
+  });
+
+  app.post('/api/admin/member-accounts/:action(set-active|revoke-sessions|reset-password)', adminMutationLimit, async (req, res) => {
+    if (!authorizeAdmin(req, res)) return;
+    const action = req.params.action;
+    const username = normalizeUsername(req.body && req.body.username);
+    if (!USERNAME_PATTERN.test(username)) return res.status(400).json({ error: 'A valid username is required.' });
+    try {
+      let update;
+      const response = { username };
+      if (action === 'set-active') {
+        if (typeof req.body.active !== 'boolean') {
+          return res.status(400).json({ error: 'Active status must be true or false.' });
+        }
+        update = req.body.active
+          ? { $set: { active: true } }
+          : { $set: { active: false }, $inc: { tokenVersion: 1 } };
+        response.active = req.body.active;
+        response.sessionsRevoked = !req.body.active;
+      } else if (action === 'revoke-sessions') {
+        update = { $inc: { tokenVersion: 1 } };
+        response.sessionsRevoked = true;
+      } else {
+        const password = generatePassword();
+        update = {
+          $set: { passwordHash: await bcrypt.hash(password, 12), mustChangePassword: true },
+          $inc: { tokenVersion: 1 }
+        };
+        response.password = password;
+        response.sessionsRevoked = true;
+      }
+      const result = await memberAccounts.updateOne({ username }, update);
+      if (!result.matchedCount) return res.status(404).json({ error: 'Member App account was not found.' });
+      response.auditLogged = await recordAdminAction(action, username, { accountType: 'member' });
+      return res.status(200).json(response);
+    } catch (error) {
+      return sendError(res, error, `Admin Member App ${action} failed:`);
+    }
+  });
+
+  app.post('/api/admin/member-accounts/revoke-device', adminMutationLimit, async (req, res) => {
+    if (!authorizeAdmin(req, res)) return;
+    const username = normalizeUsername(req.body && req.body.username);
+    const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId.toLowerCase() : '';
+    if (!USERNAME_PATTERN.test(username) || !DEVICE_ID_PATTERN.test(deviceId)) {
+      return res.status(400).json({ error: 'A valid username and device ID are required.' });
+    }
+    try {
+      const account = await memberAccounts.findOne({ username });
+      if (!account) return res.status(404).json({ error: 'Member App account was not found.' });
+      const device = await devices.findOne({ userId: account._id, deviceId });
+      if (!device) return res.status(404).json({ error: 'Device was not found.' });
+      return res.status(409).json({
+        error: 'Member App sessions are account-wide. Use Revoke sessions to sign out all active sessions.'
+      });
+    } catch (error) {
+      return sendError(res, error, 'Admin Member App device revocation failed:');
+    }
+  });
+
   app.post('/api/admin/users/link-discord', adminMutationLimit, async (req, res) => {
     if (!authorizeAdmin(req, res)) return;
     const username = normalizeUsername(req.body && req.body.username);
