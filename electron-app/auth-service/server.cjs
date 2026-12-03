@@ -113,6 +113,7 @@ const ALERT_ME_INVITE_ROLE_IDS = new Map([
 ]);
 const BACKUP_HISTORY_COLLECTION = 'BackupHistory';
 const DEFAULT_BACKUP_DATABASE_NAME = 'Backups';
+const DEFAULT_GAMES_DATABASE_NAME = 'Games';
 const REPLACEMENT_CSV_COLLECTIONS = new Set([
   'Members',
   'Avoids',
@@ -336,6 +337,12 @@ function resolveBackupDatabaseName(value, applicationDatabaseNames = []) {
     throw new Error('MONGODB_BACKUPS must be different from the account and application database names.');
   }
   return databaseName;
+}
+
+function resolveGamesDatabaseName(value) {
+  return typeof value === 'string' && value.trim()
+    ? value.trim()
+    : DEFAULT_GAMES_DATABASE_NAME;
 }
 
 function stringifyExportRecord(record) {
@@ -6012,6 +6019,7 @@ async function createRuntime({
   const {
     MONGO_URI,
     MONGODB_ADMIN,
+    MONGODB_GAMES,
     MONGODB_HOEDOWNINFO,
     MONGODB_ROUNDS,
     MONGODB_TICKETS,
@@ -6030,14 +6038,20 @@ async function createRuntime({
     throw new Error('Set ADMIN_PUBLIC_ORIGIN to the exact HTTPS service origin (HTTP localhost is allowed for development).');
   }
   const configuredBackupDatabaseName = resolveBackupDatabaseName(MONGODB_BACKUPS);
+  const gamesDatabaseName = resolveGamesDatabaseName(MONGODB_GAMES);
+  const adminDatabaseName = MONGODB_ADMIN.trim();
+  if (gamesDatabaseName === adminDatabaseName) {
+    throw new Error('MONGODB_GAMES must be different from MONGODB_ADMIN.');
+  }
   const client = new MongoClient(MONGO_URI);
   let unregisterTeamCheckPreviewSync = () => {};
   try {
     await client.connect();
     const database = client.db(MONGODB_ADMIN);
+    const gamesDatabase = client.db(gamesDatabaseName);
     const teamAccounts = await getTeamAccountsCollection(database);
     const memberAccounts = database.collection('memberAccounts');
-    const memberGameLobbies = database.collection('memberGameLobbies');
+    const memberGameLobbies = gamesDatabase.collection('memberGameLobbies');
     const devices = database.collection('userDevices');
     const audit = database.collection('adminAudit');
     const adminPasskeyCredentials = database.collection('adminPasskeyCredentials');
@@ -6069,9 +6083,9 @@ async function createRuntime({
       ? MONGODB_TICKETS.trim()
       : '';
     const ticketDatabase = ticketDatabaseName ? client.db(ticketDatabaseName) : null;
-    const adminDatabaseName = MONGODB_ADMIN.trim();
     const applicationDatabaseNames = [
       adminDatabaseName,
+      gamesDatabaseName,
       hoedownDatabaseName,
       roundsDatabaseName,
       ticketDatabaseName
@@ -6081,6 +6095,7 @@ async function createRuntime({
       applicationDatabaseNames
     );
     const backupSources = [
+      { databaseName: gamesDatabaseName, database: gamesDatabase },
       { databaseName: hoedownDatabaseName, database: hoedownDatabase },
       { databaseName: roundsDatabaseName, database: roundsDatabase },
       { databaseName: ticketDatabaseName, database: ticketDatabase }
@@ -6089,6 +6104,7 @@ async function createRuntime({
     const backupDatabase = client.db(backupDatabaseName);
     const exportDatabaseMap = new Map([
       { databaseName: adminDatabaseName, database },
+      { databaseName: gamesDatabaseName, database: gamesDatabase },
       { databaseName: hoedownDatabaseName, database: hoedownDatabase },
       { databaseName: roundsDatabaseName, database: roundsDatabase },
       { databaseName: ticketDatabaseName, database: ticketDatabase },
@@ -7146,5 +7162,6 @@ module.exports = {
   normalizeUsername,
   readToken,
   resolveBackupDatabaseName,
+  resolveGamesDatabaseName,
   validPassword
 };

@@ -12,6 +12,7 @@ const {
   normalizeUsername,
   readToken,
   resolveBackupDatabaseName,
+  resolveGamesDatabaseName,
   validPassword
 } = require('../server.cjs');
 const {
@@ -434,6 +435,12 @@ test('backup database name uses MONGODB_BACKUPS and defaults to Backups', () => 
     () => resolveBackupDatabaseName('Rounds', ['Admin', 'Rounds']),
     /must be different from the account and application database names/
   );
+});
+
+test('game database name defaults to Games and trims configured names', () => {
+  assert.equal(resolveGamesDatabaseName(undefined), 'Games');
+  assert.equal(resolveGamesDatabaseName('  '), 'Games');
+  assert.equal(resolveGamesDatabaseName('  Games  '), 'Games');
 });
 
 test('database export requires admin auth and streams configured collections as gzip Extended JSON', async () => {
