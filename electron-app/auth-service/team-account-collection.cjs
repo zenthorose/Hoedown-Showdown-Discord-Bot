@@ -1,7 +1,5 @@
 async function getTeamAccountsCollection(database) {
-  const collections = await database.listCollections({
-    name: { $in: ['users', 'teamAccounts'] }
-  }, { nameOnly: true }).toArray();
+  const collections = await database.listCollections({}, { nameOnly: true }).toArray();
   const names = new Set(collections.map((collection) => collection.name));
   const hasLegacyCollection = names.has('users');
   const hasTeamAccountsCollection = names.has('teamAccounts');

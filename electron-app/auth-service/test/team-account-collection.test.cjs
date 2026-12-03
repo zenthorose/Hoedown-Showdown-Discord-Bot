@@ -19,7 +19,10 @@ function createDatabase(initialCollections = []) {
       };
     },
     listCollections(filter = {}) {
-      const requestedNames = filter.name && filter.name.$in;
+      if (filter.name && typeof filter.name !== 'string' && !(filter.name instanceof RegExp)) {
+        throw new Error('Collection name filters must be strings or regular expressions.');
+      }
+      const requestedNames = typeof filter.name === 'string' ? [filter.name] : null;
       const matching = [...collections.values()].filter((collection) =>
         !requestedNames || requestedNames.includes(collection.name)
       );
