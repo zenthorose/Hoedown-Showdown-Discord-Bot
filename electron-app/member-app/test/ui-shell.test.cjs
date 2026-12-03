@@ -79,6 +79,10 @@ test('Tic-Tac-Toe view supports creating, joining, reconnecting, and playing in 
   assert.equal((html.match(/class="tictactoe-cell"/g) || []).length, 9);
   for (const api of [
     'rejoinTicTacToeLobby',
+    'startTicTacToeLiveUpdates',
+    'stopTicTacToeLiveUpdates',
+    'onTicTacToeLobbyUpdate',
+    'onTicTacToeStreamStatus',
     'createTicTacToeLobby',
     'joinTicTacToeLobby',
     'getTicTacToeLobby',
@@ -90,7 +94,8 @@ test('Tic-Tac-Toe view supports creating, joining, reconnecting, and playing in 
   ]) {
     assert.match(preload, new RegExp(`${api}:`));
   }
-  assert.match(renderer, /setInterval\(refreshTicTacToeLobby, 2000\)/);
+  assert.match(renderer, /startTicTacToeLiveUpdates\(result\.lobby\.code\)/);
+  assert.doesNotMatch(renderer, /setInterval\(refreshTicTacToeLobby/);
   assert.match(renderer, /copyTicTacToeLobbyCode\(currentTicTacToeLobby\.code\)/);
   assert.match(renderer, /tictactoeResetButton\.hidden = lobby\.status !== 'finished'/);
   assert.match(renderer, /dataset\.action = 'set-role'/);

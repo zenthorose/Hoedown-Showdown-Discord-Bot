@@ -59,9 +59,20 @@ const pageDetails = {
 };
 let currentPage = 'home';
 let currentTicTacToeLobby = null;
-let tictactoePollTimer = null;
-let tictactoeRefreshRunning = false;
 let profilePendingDeletion = null;
+
+window.memberApp.onTicTacToeLobbyUpdate(({ code, lobby }) => {
+  if (currentPage !== 'tictactoe' || !currentTicTacToeLobby ||
+      currentTicTacToeLobby.code !== code) return;
+  if (lobby) renderTicTacToeLobby(lobby);
+  else renderTicTacToeLobby(null, 'This lobby expired or was closed.');
+});
+
+window.memberApp.onTicTacToeStreamStatus(({ code, message, isError }) => {
+  if (currentTicTacToeLobby && currentTicTacToeLobby.code === code) {
+    setTicTacToeStatus(message, isError);
+  }
+});
 
 function showPage(page) {
   const isHome = page === 'home';
@@ -69,10 +80,7 @@ function showPage(page) {
   const isSettings = page === 'settings';
   const previousPage = currentPage;
   currentPage = page;
-  if (!isTicTacToe && tictactoePollTimer) {
-    clearInterval(tictactoePollTimer);
-    tictactoePollTimer = null;
-  }
+  if (!isTicTacToe) window.memberApp.stopTicTacToeLiveUpdates();
   homeView.hidden = !isHome;
   tictactoeView.hidden = !isTicTacToe;
   featureView.hidden = isHome || isTicTacToe || isSettings;
@@ -149,6 +157,7 @@ function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with
   tictactoeLobbyActions.hidden = Boolean(lobby);
   tictactoeRoom.hidden = !lobby;
   if (!lobby) {
+    window.memberApp.stopTicTacToeLiveUpdates();
     tictactoeResetButton.hidden = true;
     setTicTacToeStatus(emptyMessage);
     tictactoeTurn.textContent = '';
@@ -242,34 +251,18 @@ function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with
   setTicTacToeStatus('');
 }
 
-async function refreshTicTacToeLobby() {
-  if (!currentTicTacToeLobby || currentPage !== 'tictactoe' || tictactoeRefreshRunning) return;
-  tictactoeRefreshRunning = true;
-  const code = currentTicTacToeLobby.code;
-  try {
-    const result = await window.memberApp.getTicTacToeLobby(code);
-    if (!currentTicTacToeLobby || currentTicTacToeLobby.code !== code) return;
-    if (result.lobby) renderTicTacToeLobby(result.lobby);
-    else renderTicTacToeLobby(null, 'This lobby expired or was closed.');
-  } catch (error) {
-    setTicTacToeStatus(error.message || 'Could not refresh the game.', true);
-  } finally {
-    tictactoeRefreshRunning = false;
-  }
-}
-
 async function openTicTacToePage() {
   setTicTacToeStatus('Checking for your active lobby…');
   tictactoeRoom.hidden = true;
   tictactoeLobbyActions.hidden = false;
   try {
     const result = await window.memberApp.rejoinTicTacToeLobby();
+    if (currentPage !== 'tictactoe') return;
     renderTicTacToeLobby(result.lobby);
+    if (result.lobby) window.memberApp.startTicTacToeLiveUpdates(result.lobby.code);
   } catch (error) {
+    if (currentPage !== 'tictactoe') return;
     setTicTacToeStatus(error.message || 'Could not load your active lobby.', true);
-  }
-  if (currentPage === 'tictactoe' && !tictactoePollTimer) {
-    tictactoePollTimer = setInterval(refreshTicTacToeLobby, 2000);
   }
 }
 
@@ -278,6 +271,7 @@ async function runTicTacToeAction(action, successMessage) {
     const result = await action();
     if (result.lobby) {
       renderTicTacToeLobby(result.lobby);
+      window.memberApp.startTicTacToeLiveUpdates(result.lobby.code);
       if (successMessage) setTicTacToeStatus(successMessage);
     } else {
       renderTicTacToeLobby(null, successMessage || 'You left the lobby.');
@@ -289,16 +283,14 @@ async function runTicTacToeAction(action, successMessage) {
   }
 }
 
-function stopTicTacToePolling() {
-  if (tictactoePollTimer) clearInterval(tictactoePollTimer);
-  tictactoePollTimer = null;
-  tictactoeRefreshRunning = false;
+function stopTicTacToeLiveUpdates() {
+  window.memberApp.stopTicTacToeLiveUpdates();
   currentTicTacToeLobby = null;
   renderTicTacToeLobby(null);
 }
 
 function showProfileSelection(profiles = [], message = '') {
-  stopTicTacToePolling();
+  stopTicTacToeLiveUpdates();
   authView.hidden = false;
   appShell.hidden = true;
   profilePicker.hidden = false;

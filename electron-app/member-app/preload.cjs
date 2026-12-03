@@ -12,6 +12,20 @@ contextBridge.exposeInMainWorld('memberApp', {
   getSettings: () => ipcRenderer.invoke('member:get-settings'),
   saveThemeColors: (colors) => ipcRenderer.invoke('member:save-theme-colors', colors),
   resetThemeColors: () => ipcRenderer.invoke('member:reset-theme-colors'),
+  startTicTacToeLiveUpdates: (code) => ipcRenderer.send('member:tictactoe-watch-lobby', code),
+  stopTicTacToeLiveUpdates: () => ipcRenderer.send('member:tictactoe-stop-live-updates'),
+  onTicTacToeLobbyUpdate: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('Tic-Tac-Toe update callback must be a function.');
+    const listener = (_event, update) => callback(update);
+    ipcRenderer.on('member:tictactoe-lobby-update', listener);
+    return () => ipcRenderer.removeListener('member:tictactoe-lobby-update', listener);
+  },
+  onTicTacToeStreamStatus: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('Tic-Tac-Toe status callback must be a function.');
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('member:tictactoe-stream-status', listener);
+    return () => ipcRenderer.removeListener('member:tictactoe-stream-status', listener);
+  },
   rejoinTicTacToeLobby: () => ipcRenderer.invoke('member:tictactoe-rejoin-lobby'),
   createTicTacToeLobby: () => ipcRenderer.invoke('member:tictactoe-create-lobby'),
   joinTicTacToeLobby: (code) => ipcRenderer.invoke('member:tictactoe-join-lobby', code),

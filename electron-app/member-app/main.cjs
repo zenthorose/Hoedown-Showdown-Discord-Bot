@@ -12,6 +12,9 @@ let activeProfileId = null;
 let activeProfile = null;
 let sessionToken = null;
 let passwordChangeToken = null;
+let ticTacToeLobbyStreamController = null;
+let ticTacToeLobbyStreamCode = null;
+let ticTacToeLobbyStreamGeneration = 0;
 
 function sessionFile(profileId = activeProfileId) {
   if (!profileStore || !profileId) throw new Error('Select a Member App profile first.');
@@ -84,6 +87,7 @@ async function clearSavedSession() {
 }
 
 function clearActiveProfile() {
+  stopTicTacToeLobbyStream();
   activeProfileId = null;
   activeProfile = null;
   sessionToken = null;
@@ -235,6 +239,175 @@ async function requestTicTacToeApi(route, { notFoundAsNull = false, ...options }
   return requireSuccessfulResponse(result);
 }
 
+function stopTicTacToeLobbyStream() {
+  ticTacToeLobbyStreamGeneration += 1;
+  ticTacToeLobbyStreamController?.abort();
+  ticTacToeLobbyStreamController = null;
+  ticTacToeLobbyStreamCode = null;
+}
+
+function sendTicTacToeLobbyUpdate(code, lobby) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('member:tictactoe-lobby-update', { code, lobby });
+  }
+}
+
+function sendTicTacToeStreamStatus(code, message, isError = false) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('member:tictactoe-stream-status', { code, message, isError });
+  }
+}
+
+async function consumeTicTacToeLobbyStream(response, code) {
+  if (!response.body) throw new Error('The live game update stream has no response body.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let eventName = '';
+  let dataLines = [];
+  const dispatch = () => {
+    if (!dataLines.length) return true;
+    const data = dataLines.join('\n');
+    dataLines = [];
+    if (eventName === 'session-expired') {
+      let payload;
+      try {
+        payload = JSON.parse(data);
+      } catch {
+        throw new Error('The live game stream returned invalid session data.');
+      }
+      sendTicTacToeStreamStatus(
+        code,
+        payload.error || 'Member session expired. Please sign in again.',
+        true
+      );
+      return false;
+    }
+    if (eventName !== 'lobby') return true;
+    let payload;
+    try {
+      payload = JSON.parse(data);
+    } catch {
+      throw new Error('The live game stream returned invalid lobby data.');
+    }
+    if (!payload || payload.code !== code ||
+        (payload.lobby !== null && typeof payload.lobby !== 'object')) {
+      throw new Error('The live game stream returned an invalid lobby update.');
+    }
+    const lobby = payload.lobby === null ? null : validateTicTacToeLobby(payload.lobby);
+    sendTicTacToeLobbyUpdate(code, lobby);
+    return lobby !== null;
+  };
+  const processLine = (line) => {
+    if (!line) {
+      const keepReading = dispatch();
+      eventName = '';
+      return keepReading;
+    }
+    if (line.startsWith(':')) return true;
+    const separator = line.indexOf(':');
+    const field = separator < 0 ? line : line.slice(0, separator);
+    let value = separator < 0 ? '' : line.slice(separator + 1);
+    if (value.startsWith(' ')) value = value.slice(1);
+    if (field === 'event') eventName = value;
+    else if (field === 'data') dataLines.push(value);
+    return true;
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        buffer += decoder.decode();
+        if (buffer) processLine(buffer.replace(/\r$/, ''));
+        return dispatch();
+      }
+      buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > 65536) throw new Error('The live game update was too large.');
+      let newline;
+      while ((newline = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, newline).replace(/\r$/, '');
+        buffer = buffer.slice(newline + 1);
+        if (!processLine(line)) return false;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function waitForTicTacToeReconnect(milliseconds, signal) {
+  if (signal.aborted) return;
+  await new Promise((resolve) => {
+    let timer;
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    timer = setTimeout(finish, milliseconds);
+    signal.addEventListener('abort', finish, { once: true });
+    if (signal.aborted) finish();
+  });
+}
+
+async function runTicTacToeLobbyStream(code, generation, controller) {
+  let retryDelay = 1000;
+  let connectedBefore = false;
+  while (generation === ticTacToeLobbyStreamGeneration && !controller.signal.aborted) {
+    const connectionController = new AbortController();
+    const abortConnection = () => connectionController.abort();
+    controller.signal.addEventListener('abort', abortConnection, { once: true });
+    if (controller.signal.aborted) abortConnection();
+    try {
+      const response = await fetch(new URL(
+        `/api/member/games/tictactoe/lobbies/${code}/stream`,
+        `${serviceUrl()}/`
+      ), {
+        headers: {
+          Accept: 'text/event-stream',
+          Authorization: `Bearer ${requireSessionToken()}`
+        },
+        signal: connectionController.signal
+      });
+      if (!response.ok) {
+        const error = new Error(`The live game stream returned HTTP ${response.status}.`);
+        error.status = response.status;
+        throw error;
+      }
+      if (!response.headers.get('content-type')?.startsWith('text/event-stream')) {
+        throw new Error('The Member App service returned an invalid live game stream.');
+      }
+      if (connectedBefore) sendTicTacToeStreamStatus(code, 'Live game updates restored.');
+      connectedBefore = true;
+      retryDelay = 1000;
+      if (!await consumeTicTacToeLobbyStream(response, code)) {
+        if (generation === ticTacToeLobbyStreamGeneration) stopTicTacToeLobbyStream();
+        return;
+      }
+      throw new Error('The live game update stream closed unexpectedly.');
+    } catch (error) {
+      connectionController.abort();
+      if (generation !== ticTacToeLobbyStreamGeneration || controller.signal.aborted) return;
+      if (error.status === 401) {
+        sendTicTacToeStreamStatus(code, 'Member session expired. Please sign in again.', true);
+        stopTicTacToeLobbyStream();
+        return;
+      }
+      if (error.status === 403 || error.status === 404) {
+        sendTicTacToeLobbyUpdate(code, null);
+        stopTicTacToeLobbyStream();
+        return;
+      }
+      sendTicTacToeStreamStatus(code, 'Live updates disconnected. Reconnecting…', true);
+      await waitForTicTacToeReconnect(retryDelay, controller.signal);
+      retryDelay = Math.min(retryDelay * 2, 10000);
+    } finally {
+      controller.signal.removeEventListener('abort', abortConnection);
+    }
+  }
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 900,
@@ -251,6 +424,10 @@ function createWindow() {
   });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  mainWindow.on('closed', () => {
+    stopTicTacToeLobbyStream();
+    mainWindow = null;
+  });
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
 }
 
@@ -308,6 +485,7 @@ ipcMain.handle('member:profile-select', async (event, profileId) => {
   if (!profile) {
     return getProfileSelectionState('That saved profile could not be found.');
   }
+  stopTicTacToeLobbyStream();
   activeProfileId = profile.id;
   activeProfile = profile;
   sessionToken = null;
@@ -511,6 +689,32 @@ ipcMain.handle('member:reset-theme-colors', async (event) => {
   return { themeColors: null };
 });
 
+ipcMain.on('member:tictactoe-watch-lobby', (event, rawCode) => {
+  if (!isTrustedSender(event)) return;
+  try {
+    const code = normalizeTicTacToeLobbyCode(rawCode);
+    if (ticTacToeLobbyStreamCode === code &&
+        ticTacToeLobbyStreamController && !ticTacToeLobbyStreamController.signal.aborted) return;
+    stopTicTacToeLobbyStream();
+    const controller = new AbortController();
+    const generation = ticTacToeLobbyStreamGeneration;
+    ticTacToeLobbyStreamController = controller;
+    ticTacToeLobbyStreamCode = code;
+    runTicTacToeLobbyStream(code, generation, controller).catch((error) => {
+      if (generation !== ticTacToeLobbyStreamGeneration) return;
+      sendTicTacToeStreamStatus(code, error.message || 'Could not receive live game updates.', true);
+      stopTicTacToeLobbyStream();
+    });
+  } catch (error) {
+    sendTicTacToeStreamStatus('', error.message || 'Could not start live game updates.', true);
+  }
+});
+
+ipcMain.on('member:tictactoe-stop-live-updates', (event) => {
+  if (!isTrustedSender(event)) return;
+  stopTicTacToeLobbyStream();
+});
+
 ipcMain.handle('member:tictactoe-rejoin-lobby', async (event) => {
   if (!isTrustedSender(event)) throw new Error('Untrusted Tic-Tac-Toe request.');
   const data = await requestTicTacToeApi('/api/member/games/tictactoe/my-lobby/rejoin', {
@@ -625,3 +829,5 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
+
+app.on('before-quit', stopTicTacToeLobbyStream);

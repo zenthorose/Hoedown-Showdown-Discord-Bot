@@ -1957,7 +1957,6 @@ test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, an
       authorization: `Bearer ${token}`,
       ...(contentType ? { 'content-type': 'application/json' } : {})
     });
-
     const unauthorized = await fetch(`${baseUrl}/api/member/games/tictactoe/lobbies`, { method: 'POST' });
     assert.equal(unauthorized.status, 401);
 
@@ -1977,6 +1976,39 @@ test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, an
     assert.equal(created.participants[0].avatarUrl, accounts[0].discordAvatarUrl);
     assert.equal(Date.parse(created.expiresAt) - Date.parse(created.createdAt), 5 * 60 * 1000);
 
+    const streamResponse = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/stream`,
+      { headers: auth(hostToken) }
+    );
+    assert.equal(streamResponse.status, 200);
+    assert.match(streamResponse.headers.get('content-type'), /text\/event-stream/);
+    const streamReader = streamResponse.body.getReader();
+    const streamDecoder = new TextDecoder();
+    let streamBuffer = '';
+    const readLobbyStreamEvent = async () => {
+      while (true) {
+        const boundary = streamBuffer.indexOf('\n\n');
+        if (boundary !== -1) {
+          const event = streamBuffer.slice(0, boundary);
+          streamBuffer = streamBuffer.slice(boundary + 2);
+          const data = event.split('\n').find((line) => line.startsWith('data: '));
+          assert.ok(data, 'SSE lobby event includes a data field.');
+          return JSON.parse(data.slice(6));
+        }
+        const { done, value } = await streamReader.read();
+        assert.equal(done, false, 'SSE connection stays open for lobby updates.');
+        streamBuffer += streamDecoder.decode(value, { stream: true });
+      }
+    };
+    const initialStreamLobby = await readLobbyStreamEvent();
+    assert.equal(initialStreamLobby.code, created.code);
+    assert.equal(initialStreamLobby.lobby.version, created.version);
+    const outsiderStream = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/stream`,
+      { headers: auth(fourthToken) }
+    );
+    assert.equal(outsiderStream.status, 403);
+
     const secondJoinedResponse = await fetch(
       `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/join`,
       { method: 'POST', headers: auth(secondToken) }
@@ -1986,6 +2018,10 @@ test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, an
     assert.equal(secondJoined.status, 'waiting');
     assert.equal(secondJoined.participants[1].role, 'spectator');
     assert.equal(secondJoined.participants[1].avatarUrl, accounts[1].discordAvatarUrl);
+    const pushedJoin = await readLobbyStreamEvent();
+    assert.equal(pushedJoin.lobby.version, secondJoined.version);
+    assert.equal(pushedJoin.lobby.participants.length, 2);
+    await streamReader.cancel();
 
     const thirdJoinedResponse = await fetch(
       `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/join`,

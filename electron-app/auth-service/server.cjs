@@ -2000,10 +2000,41 @@ function createApp({
   };
   const findTicTacToeLobby = (code, now = new Date()) =>
     memberGameLobbies.findOne({ code, expiresAt: { $gt: now } });
+  const ticTacToeStreams = new Set();
+  const writeTicTacToeLobbyEvent = (stream, lobby) => {
+    if (stream.response.writableEnded || stream.response.destroyed) return;
+    stream.response.write(`event: lobby\ndata: ${JSON.stringify({
+      code: stream.code,
+      lobby: lobby
+        ? serializeTicTacToeLobby(lobby, stream.accountId)
+        : null
+    })}\n\n`);
+    stream.version = lobby ? lobby.version : stream.version;
+  };
+  const removeTicTacToeStream = (stream) => {
+    if (!ticTacToeStreams.delete(stream)) return;
+    clearInterval(stream.heartbeat);
+  };
+  const publishTicTacToeLobby = (lobby, code = lobby?.code) => {
+    if (!code) return;
+    for (const stream of ticTacToeStreams) {
+      if (stream.code !== code) continue;
+      const participant = lobby?.participants.find((entry) =>
+        String(entry.accountId) === stream.accountId);
+      if (!participant) {
+        writeTicTacToeLobbyEvent(stream, null);
+        removeTicTacToeStream(stream);
+        stream.response.end();
+      } else if (lobby.version > stream.version) {
+        writeTicTacToeLobbyEvent(stream, lobby);
+      }
+    }
+  };
   const removeExpiredTicTacToeMembership = async (accountId, now) => {
     const lobby = await memberGameLobbies.findOne({ 'participants.accountId': accountId });
     if (lobby && lobby.expiresAt <= now) {
-      await memberGameLobbies.deleteOne({ _id: lobby._id });
+      const deleted = await memberGameLobbies.deleteOne({ _id: lobby._id });
+      if (deleted.deletedCount) publishTicTacToeLobby(null, lobby.code);
     }
   };
   const rejoinTicTacToeLobby = async (lobby, accountId, now) => {
@@ -2108,6 +2139,9 @@ function createApp({
   let ticketChangeStream;
   let ticketChangeStreamRetry;
   let ticketChangeStreamRetryDelay = 1000;
+  let ticTacToeChangeStream;
+  let ticTacToeChangeStreamRetry;
+  let ticTacToeChangeStreamRetryDelay = 5000;
   const recentTicketCreations = new Map();
 
   const writeMemberEvent = (response, eventName, data) => {
@@ -2288,6 +2322,49 @@ function createApp({
   };
   startTeamCheckChangeStream();
 
+  const scheduleTicTacToeChangeStreamRestart = (error) => {
+    if (memberChangeStreamStopped || ticTacToeChangeStreamRetry) return;
+    console.error('Tic-Tac-Toe change stream failed; reconnecting:', error);
+    ticTacToeChangeStreamRetry = setTimeout(() => {
+      ticTacToeChangeStreamRetry = null;
+      startTicTacToeChangeStream();
+    }, ticTacToeChangeStreamRetryDelay);
+    ticTacToeChangeStreamRetryDelay = Math.min(ticTacToeChangeStreamRetryDelay * 2, 60000);
+    ticTacToeChangeStreamRetry.unref?.();
+  };
+  const startTicTacToeChangeStream = () => {
+    if (!memberGameLobbies || typeof memberGameLobbies.watch !== 'function' ||
+        memberChangeStreamStopped) return;
+    try {
+      const stream = memberGameLobbies.watch([], { fullDocument: 'updateLookup' });
+      ticTacToeChangeStream = stream;
+      stream.on('change', (change) => {
+        ticTacToeChangeStreamRetryDelay = 5000;
+        if (change.operationType === 'delete') {
+          const lobbyId = String(change.documentKey?._id || '');
+          for (const lobbyStream of ticTacToeStreams) {
+            if (lobbyStream.lobbyId === lobbyId) {
+              publishTicTacToeLobby(null, lobbyStream.code);
+            }
+          }
+          return;
+        }
+        if (change.fullDocument) publishTicTacToeLobby(change.fullDocument);
+      });
+      stream.on('error', (error) => {
+        if (ticTacToeChangeStream !== stream || memberChangeStreamStopped) return;
+        ticTacToeChangeStream = null;
+        stream.close().catch((closeError) => {
+          console.error('Could not close the failed Tic-Tac-Toe change stream:', closeError);
+        });
+        scheduleTicTacToeChangeStreamRestart(error);
+      });
+    } catch (error) {
+      scheduleTicTacToeChangeStreamRestart(error);
+    }
+  };
+  startTicTacToeChangeStream();
+
   const scheduleTicketChangeStreamRestart = (error) => {
     if (memberChangeStreamStopped || ticketChangeStreamRetry) return;
     console.error(`Ticket change stream failed; retrying in ${ticketChangeStreamRetryDelay}ms:`, error);
@@ -2374,6 +2451,8 @@ function createApp({
     teamCheckChangeStreamRetry = null;
     if (ticketChangeStreamRetry) clearTimeout(ticketChangeStreamRetry);
     ticketChangeStreamRetry = null;
+    if (ticTacToeChangeStreamRetry) clearTimeout(ticTacToeChangeStreamRetry);
+    ticTacToeChangeStreamRetry = null;
     for (const timer of recentTicketCreations.values()) clearTimeout(timer);
     recentTicketCreations.clear();
     for (const stream of memberStreams) {
@@ -2382,6 +2461,10 @@ function createApp({
       stream.response.end();
     }
     memberStreams.clear();
+    for (const stream of ticTacToeStreams) {
+      removeTicTacToeStream(stream);
+      stream.response.end();
+    }
     if (memberChangeStream) {
       const stream = memberChangeStream;
       memberChangeStream = null;
@@ -2400,6 +2483,11 @@ function createApp({
     if (ticketChangeStream) {
       const stream = ticketChangeStream;
       ticketChangeStream = null;
+      await stream.close();
+    }
+    if (ticTacToeChangeStream) {
+      const stream = ticTacToeChangeStream;
+      ticTacToeChangeStream = null;
       await stream.close();
     }
   };
@@ -2968,6 +3056,86 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.get('/api/member/games/tictactoe/lobbies/:code/stream', limited(120), async (req, res) => {
+    try {
+      const session = await readTicTacToeSession(req, res);
+      if (!session) return;
+      const code = String(req.params.code || '').toUpperCase();
+      if (!TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(code)) {
+        return res.status(400).json({ error: 'Enter a valid six-character lobby code.' });
+      }
+      const lobby = await findTicTacToeLobby(code);
+      if (!lobby) return res.status(404).json({ error: 'That lobby was not found or has expired.' });
+      if (!lobby.participants.some((participant) =>
+        String(participant.accountId) === String(session.account._id))) {
+        return res.status(403).json({ error: 'Join this lobby before receiving game updates.' });
+      }
+
+      noStore(res);
+      res.status(200).set({
+        'Cache-Control': 'private, no-store, no-transform',
+        Connection: 'keep-alive',
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'X-Accel-Buffering': 'no'
+      });
+      res.flushHeaders();
+      const stream = {
+        code,
+        lobbyId: String(lobby._id),
+        accountId: String(session.account._id),
+        response: res,
+        request: req,
+        version: 0,
+        heartbeat: null,
+        checking: false
+      };
+      ticTacToeStreams.add(stream);
+      writeTicTacToeLobbyEvent(stream, lobby);
+      res.on('close', () => removeTicTacToeStream(stream));
+      stream.heartbeat = setInterval(async () => {
+        if (stream.checking || res.writableEnded || res.destroyed) return;
+        stream.checking = true;
+        try {
+          res.write(': keep-alive\n\n');
+          const currentLobby = await findTicTacToeLobby(code);
+          const currentPayload = readToken(bearerToken(req), jwtSecret);
+          const account = await memberAccounts.findOne({ _id: session.account._id });
+          if (!currentPayload || currentPayload.sub !== session.payload.sub ||
+              currentPayload.ver !== session.payload.ver ||
+              !account || account.active === false ||
+              account.tokenVersion !== session.payload.ver ||
+              account.mustChangePassword === true) {
+            res.write(`event: session-expired\ndata: ${JSON.stringify({
+              error: 'Member session expired. Please sign in again.'
+            })}\n\n`);
+            removeTicTacToeStream(stream);
+            res.end();
+            return;
+          }
+          if (!currentLobby || !currentLobby.participants.some((participant) =>
+            String(participant.accountId) === stream.accountId)) {
+            writeTicTacToeLobbyEvent(stream, null);
+            removeTicTacToeStream(stream);
+            res.end();
+            return;
+          }
+          if (currentLobby.version > stream.version) {
+            publishTicTacToeLobby(currentLobby);
+          }
+        } catch (error) {
+          console.error('Tic-Tac-Toe live-update check failed:', error);
+          removeTicTacToeStream(stream);
+          res.end();
+        } finally {
+          stream.checking = false;
+        }
+      }, 20000);
+      stream.heartbeat.unref?.();
+    } catch (error) {
+      return sendError(res, error, 'Tic-Tac-Toe live-update stream failed:');
+    }
+  });
+
   app.post('/api/member/games/tictactoe/my-lobby/rejoin', limited(40), async (req, res) => {
     try {
       const session = await readTicTacToeSession(req, res);
@@ -2986,6 +3154,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       if (!rejoined) {
         return res.status(409).json({ error: 'The lobby changed while you were reconnecting. Please retry.' });
       }
+      publishTicTacToeLobby(rejoined);
       return sendTicTacToeLobby(res, rejoined, session.account._id);
     } catch (error) {
       return sendError(res, error, 'Tic-Tac-Toe lobby rejoin failed:');
@@ -3032,6 +3201,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         };
         try {
           await memberGameLobbies.insertOne(lobby);
+          publishTicTacToeLobby(lobby);
           return sendTicTacToeLobby(res, lobby, session.account._id);
         } catch (error) {
           if (error.code !== 11000) throw error;
@@ -3079,6 +3249,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         if (!rejoined) {
           return res.status(409).json({ error: 'The lobby changed while you were rejoining. Please retry.' });
         }
+        publishTicTacToeLobby(rejoined);
         return sendTicTacToeLobby(res, rejoined, session.account._id);
       }
       const spectatorCount = currentLobby.participants.filter((participant) =>
@@ -3117,7 +3288,9 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         }
         return res.status(409).json({ error: 'The lobby changed before you could join. Please retry.' });
       }
-      return sendTicTacToeLobby(res, await findTicTacToeLobby(code), session.account._id);
+      const joinedLobby = await findTicTacToeLobby(code);
+      publishTicTacToeLobby(joinedLobby);
+      return sendTicTacToeLobby(res, joinedLobby, session.account._id);
     } catch (error) {
       if (error.code === 11000) {
         return res.status(409).json({ error: 'You are already in another Tic-Tac-Toe lobby.' });
@@ -3192,7 +3365,9 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         $inc: { version: 1 }
       });
       if (!update.matchedCount) return res.status(409).json({ error: 'The board changed. Refresh and try again.' });
-      return sendTicTacToeLobby(res, await findTicTacToeLobby(code), session.account._id);
+      const updatedLobby = await findTicTacToeLobby(code);
+      publishTicTacToeLobby(updatedLobby);
+      return sendTicTacToeLobby(res, updatedLobby, session.account._id);
     } catch (error) {
       return sendError(res, error, 'Tic-Tac-Toe move failed:');
     }
@@ -3231,7 +3406,9 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       if (!update.matchedCount) {
         return res.status(409).json({ error: 'The game changed before it could be reset. Refresh and retry.' });
       }
-      return sendTicTacToeLobby(res, await findTicTacToeLobby(code), session.account._id);
+      const updatedLobby = await findTicTacToeLobby(code);
+      publishTicTacToeLobby(updatedLobby);
+      return sendTicTacToeLobby(res, updatedLobby, session.account._id);
     } catch (error) {
       return sendError(res, error, 'Tic-Tac-Toe reset failed:');
     }
@@ -3279,7 +3456,9 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       if (!update.matchedCount) {
         return res.status(409).json({ error: 'The lobby changed before your role could be updated. Refresh and retry.' });
       }
-      return sendTicTacToeLobby(res, await findTicTacToeLobby(code), session.account._id);
+      const updatedLobby = await findTicTacToeLobby(code);
+      publishTicTacToeLobby(updatedLobby);
+      return sendTicTacToeLobby(res, updatedLobby, session.account._id);
     } catch (error) {
       return sendError(res, error, 'Tic-Tac-Toe role change failed:');
     }
@@ -3301,6 +3480,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       if (nextState.empty) {
         const deleted = await memberGameLobbies.deleteOne({ _id: lobby._id, version: lobby.version });
         if (!deleted.deletedCount) return res.status(409).json({ error: 'The lobby changed. Please retry leaving.' });
+        publishTicTacToeLobby(null, code);
         noStore(res);
         return res.status(200).json({ lobby: null, left: true });
       }
@@ -3318,6 +3498,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         $inc: { version: 1 }
       });
       if (!update.matchedCount) return res.status(409).json({ error: 'The lobby changed. Please retry leaving.' });
+      publishTicTacToeLobby(await findTicTacToeLobby(code));
       noStore(res);
       return res.status(200).json({ lobby: null, left: true });
     } catch (error) {
