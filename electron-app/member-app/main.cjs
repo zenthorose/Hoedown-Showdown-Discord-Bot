@@ -1,6 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain, safeStorage } = require('electron');
+const { app, BrowserWindow, clipboard, ipcMain, safeStorage } = require('electron');
 const { NsisUpdater } = require('electron-updater');
 const updateConfig = require('./update-config.json');
 const { createProfileStore } = require('./profile-store.cjs');
@@ -539,6 +539,13 @@ ipcMain.handle('member:tictactoe-get-lobby', async (event, rawCode) => {
     notFoundAsNull: true
   });
   return { lobby: data && data.lobby ? validateTicTacToeLobby(data.lobby) : null };
+});
+
+ipcMain.handle('member:tictactoe-copy-lobby-code', (event, rawCode) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Tic-Tac-Toe clipboard request.');
+  const code = normalizeTicTacToeLobbyCode(rawCode);
+  clipboard.writeText(code);
+  return { copied: true };
 });
 
 ipcMain.handle('member:tictactoe-move', async (event, values) => {

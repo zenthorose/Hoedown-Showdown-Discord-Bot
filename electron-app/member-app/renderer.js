@@ -128,6 +128,20 @@ function describeTicTacToeState(lobby) {
     : `${lobby.currentTurn}'s turn.`;
 }
 
+function createTicTacToeAvatar(participant) {
+  const avatar = participant.avatarUrl
+    ? document.createElement('img')
+    : document.createElement('span');
+  avatar.className = 'role-slot-avatar';
+  if (participant.avatarUrl) {
+    avatar.alt = '';
+    avatar.src = participant.avatarUrl;
+  } else {
+    avatar.textContent = participant.username.slice(0, 1).toUpperCase();
+  }
+  return avatar;
+}
+
 function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with a code to play.') {
   if (lobby && currentTicTacToeLobby && lobby.code === currentTicTacToeLobby.code &&
       lobby.version < currentTicTacToeLobby.version) return;
@@ -153,6 +167,9 @@ function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with
   roles.forEach(({ role, label, participants }) => {
     const item = document.createElement('li');
     item.className = 'lobby-participant role-slot';
+    const heading = document.createElement('span');
+    heading.className = 'role-slot-heading';
+    heading.textContent = label;
     const roleButton = document.createElement('button');
     const youHaveRole = role === 'spectator'
       ? currentParticipant && currentParticipant.role === 'spectator'
@@ -163,41 +180,32 @@ function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with
     roleButton.className = 'role-select-button';
     roleButton.dataset.action = 'set-role';
     roleButton.dataset.role = role;
-    const roleLabel = document.createElement('span');
-    roleLabel.className = 'role-slot-label';
-    roleLabel.textContent = role === 'spectator'
-      ? `${label} · ${participants.length}/3`
-      : `${label} · ${participants.length ? '' : 'Open'}`;
-    roleButton.append(roleLabel);
-    if (role === 'spectator') {
+    if (participants.length === 0) {
+      roleButton.textContent = role === 'spectator' ? '0/3' : 'Open';
+    }
+    if (role === 'spectator' && participants.length === 1) {
+      const participant = participants[0];
+      const identity = document.createElement('span');
+      identity.className = 'role-slot-identity';
+      identity.append(createTicTacToeAvatar(participant));
+      const username = document.createElement('span');
+      username.className = 'role-slot-username';
+      username.textContent = participant.username;
+      identity.append(username);
+      roleButton.append(identity);
+    } else if (role === 'spectator' && participants.length > 1) {
       const avatarList = document.createElement('span');
       avatarList.className = 'role-slot-avatars';
       avatarList.setAttribute('aria-hidden', 'true');
       participants.forEach((participant) => {
-        const avatar = participant.avatarUrl
-          ? document.createElement('img')
-          : document.createElement('span');
-        avatar.className = 'role-slot-avatar';
-        if (participant.avatarUrl) {
-          avatar.alt = '';
-          avatar.src = participant.avatarUrl;
-        } else {
-          avatar.textContent = participant.username.slice(0, 1).toUpperCase();
-        }
-        avatarList.append(avatar);
+        avatarList.append(createTicTacToeAvatar(participant));
       });
       roleButton.append(avatarList);
     } else if (participants.length) {
       const participant = participants[0];
       const identity = document.createElement('span');
       identity.className = 'role-slot-identity';
-      if (participant.avatarUrl) {
-        const avatar = document.createElement('img');
-        avatar.className = 'role-slot-avatar';
-        avatar.src = participant.avatarUrl;
-        avatar.alt = '';
-        identity.append(avatar);
-      }
+      identity.append(createTicTacToeAvatar(participant));
       const username = document.createElement('span');
       username.className = 'role-slot-username';
       username.textContent = participant.username;
@@ -215,7 +223,7 @@ function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with
           : role === 'spectator' && participants.length
             ? `Spectators: ${participants.map((participant) => participant.username).join(', ')}. Choose ${label}.`
             : `Choose ${label}.`);
-    item.append(roleButton);
+    item.append(heading, roleButton);
     tictactoeParticipants.append(item);
   });
 
@@ -466,6 +474,20 @@ async function showProfile(profile) {
 
 document.querySelectorAll('[data-page]').forEach((button) => {
   button.addEventListener('click', () => showPage(button.dataset.page));
+});
+
+document.getElementById('tictactoe-lobby-code').addEventListener('click', async (event) => {
+  if (!currentTicTacToeLobby) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await window.memberApp.copyTicTacToeLobbyCode(currentTicTacToeLobby.code);
+    setTicTacToeStatus('Lobby code copied to the clipboard.');
+  } catch (error) {
+    setTicTacToeStatus(error.message || 'Could not copy the lobby code.', true);
+  } finally {
+    button.disabled = false;
+  }
 });
 
 document.getElementById('create-tictactoe-lobby').addEventListener('click', async (event) => {

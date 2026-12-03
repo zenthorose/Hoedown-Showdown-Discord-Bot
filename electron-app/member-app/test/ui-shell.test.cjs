@@ -82,6 +82,7 @@ test('Tic-Tac-Toe view supports creating, joining, reconnecting, and playing in 
     'createTicTacToeLobby',
     'joinTicTacToeLobby',
     'getTicTacToeLobby',
+    'copyTicTacToeLobbyCode',
     'makeTicTacToeMove',
     'resetTicTacToeGame',
     'setTicTacToeRole',
@@ -90,12 +91,18 @@ test('Tic-Tac-Toe view supports creating, joining, reconnecting, and playing in 
     assert.match(preload, new RegExp(`${api}:`));
   }
   assert.match(renderer, /setInterval\(refreshTicTacToeLobby, 2000\)/);
+  assert.match(renderer, /copyTicTacToeLobbyCode\(currentTicTacToeLobby\.code\)/);
   assert.match(renderer, /tictactoeResetButton\.hidden = lobby\.status !== 'finished'/);
   assert.match(renderer, /dataset\.action = 'set-role'/);
   assert.match(renderer, /dataset\.role = role/);
   assert.match(renderer, /role-slot-avatars/);
   assert.match(renderer, /role-slot-identity/);
+  assert.match(renderer, /role-slot-heading/);
+  assert.match(renderer, /role === 'spectator' && participants\.length === 1/);
+  assert.match(renderer, /role === 'spectator' \? '0\/3' : 'Open'/);
+  assert.doesNotMatch(renderer, /\$\{label\} · \$\{participants\.length\}\/3/);
   assert.match(renderer, /participant\.avatarUrl/);
+  assert.match(fs.readFileSync(path.join(appDirectory, 'styles.css'), 'utf8'), /white-space:\s*nowrap/);
   assert.match(main, /participant\.avatarUrl\.length <= 512/);
   assert.match(html, /Everyone joins as a spectator/);
 });

@@ -441,7 +441,7 @@ button.secondary {
 
 .lobby-header { display: flex; width: min(100%, 520px); align-items: center; justify-content: space-between; gap: 12px; }
 .lobby-header .eyebrow { margin: 0 0 4px; font-size: 10px; }
-.lobby-code { color: var(--theme-accent-text); font-size: 25px; letter-spacing: .14em; }
+.lobby-code-copy { padding: 2px 6px; color: var(--theme-accent-text); font-size: 25px; letter-spacing: .14em; }
 
 .lobby-participants {
   display: grid;
@@ -463,19 +463,23 @@ button.secondary {
   overflow-wrap: anywhere;
 }
 
+.role-slot { display: grid; align-content: start; gap: 8px; }
+.role-slot-heading { color: var(--theme-text); font-size: 12px; font-weight: 700; text-align: center; }
 .role-select-button {
-  display: grid;
+  display: flex;
   width: 100%;
   min-height: 40px;
-  justify-items: center;
-  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 8px;
+  white-space: nowrap;
 }
 .role-select-button[aria-pressed="true"] { border: 1px solid var(--theme-accent-text); color: var(--theme-accent-text); }
 .role-select-button:disabled { cursor: default; opacity: .8; }
 .role-slot-label { font-size: 11px; }
-.role-slot-identity, .role-slot-avatars { display: flex; min-width: 0; align-items: center; justify-content: center; gap: 7px; }
-.role-slot-username { min-width: 0; overflow-wrap: anywhere; color: var(--theme-text); font-size: 11px; }
+.role-slot-identity, .role-slot-avatars { display: flex; min-width: 0; align-items: center; justify-content: center; gap: 6px; }
+.role-slot-username { min-width: 0; max-width: 110px; overflow: hidden; color: var(--theme-text); font-size: 11px; text-overflow: ellipsis; }
 .role-slot-avatars { flex-wrap: wrap; }
 .role-slot-avatar { display: grid; width: 28px; height: 28px; flex: 0 0 28px; place-items: center; border: 1px solid var(--theme-border); border-radius: 50%; color: var(--theme-muted); font-size: 10px; object-fit: cover; background: var(--theme-background); }
 .tictactoe-turn { min-height: 1.3em; margin: 0; color: var(--theme-accent-text); font-weight: 700; text-align: center; }
