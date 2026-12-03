@@ -29,13 +29,40 @@ class MemoryCollection {
   }
 
   matches(item, filter) {
+    const readPath = (value, fields) => {
+      if (!fields.length) return [value];
+      if (Array.isArray(value)) {
+        if (/^\d+$/.test(fields[0])) {
+          return readPath(value[Number(fields[0])], fields.slice(1));
+        }
+        return value.flatMap((entry) => readPath(entry, fields));
+      }
+      if (!value || typeof value !== 'object') return [undefined];
+      return readPath(value[fields[0]], fields.slice(1));
+    };
+    const valuesEqual = (left, right) => left instanceof ObjectId && right instanceof ObjectId
+      ? left.equals(right)
+      : left === right;
     return Object.entries(filter).every(([key, value]) => {
-      if (value && typeof value === 'object' && '$ne' in value) return item[key] !== value.$ne;
-      if (value && typeof value === 'object' && '$in' in value) return value.$in.includes(item[key]);
-      if (value && typeof value === 'object' && '$gt' in value) return item[key] > value.$gt;
-      if (value && typeof value === 'object' && '$exists' in value) return (item[key] !== undefined) === value.$exists;
-      if (value instanceof ObjectId) return String(item[key]) === String(value);
-      return item[key] === value;
+      const actualValues = readPath(item, key.split('.'));
+      if (value && typeof value === 'object' && '$ne' in value) {
+        return actualValues.every((actual) => !valuesEqual(actual, value.$ne));
+      }
+      if (value && typeof value === 'object' && '$in' in value) {
+        return actualValues.some((actual) => value.$in.some((candidate) => valuesEqual(actual, candidate)));
+      }
+      if (value && typeof value === 'object' && '$gt' in value) {
+        return actualValues.some((actual) => actual > value.$gt);
+      }
+      if (value && typeof value === 'object' && '$exists' in value) {
+        return actualValues.some((actual) => actual !== undefined) === value.$exists;
+      }
+      if (value instanceof ObjectId) {
+        return actualValues.some((actual) => valuesEqual(actual, value));
+      }
+      return actualValues.some((actual) => Array.isArray(actual)
+        ? actual.some((candidate) => valuesEqual(candidate, value))
+        : valuesEqual(actual, value));
     });
   }
 
@@ -72,6 +99,13 @@ class MemoryCollection {
     const deletedCount = this.items.length - remaining.length;
     this.items = remaining;
     return { deletedCount };
+  }
+
+  async deleteOne(filter = {}) {
+    const index = this.items.findIndex((item) => this.matches(item, filter));
+    if (index < 0) return { deletedCount: 0 };
+    this.items.splice(index, 1);
+    return { deletedCount: 1 };
   }
 
   async indexes() {
@@ -260,6 +294,7 @@ async function withServer(run, options = {}) {
   };
   const users = new MemoryCollection([user]);
   const memberAccounts = new MemoryCollection(options.memberAccountDocuments || []);
+  const memberGameLobbies = new MemoryCollection();
   const devices = new MemoryCollection();
   const audit = new MemoryCollection();
   const adminPasskeyCredentials = new MemoryCollection(options.passkeyCredentials || []);
@@ -307,6 +342,7 @@ async function withServer(run, options = {}) {
   const app = createApp({
     users,
     memberAccounts,
+    memberGameLobbies,
     devices,
     audit,
     members,
@@ -364,6 +400,7 @@ async function withServer(run, options = {}) {
       user,
       users,
       memberAccounts,
+      memberGameLobbies,
       devices,
       adminSessions,
       adminPasskeyTickets,
@@ -1877,6 +1914,170 @@ test('Member App password updates verify the current password and rotate the ses
     });
     assert.equal(oldPasswordLogin.status, 401);
   }, { memberAccountDocuments: [account] });
+});
+
+test('Tic-Tac-Toe lobbies support two players, one spectator, reconnects, and empty-room cleanup', async () => {
+  const accounts = await Promise.all([
+    memberAccount({ username: 'member.one', discordUsername: 'Player One' }),
+    memberAccount({
+      username: 'member.two',
+      discordId: '123456789012345679',
+      discordUsername: 'Player Two'
+    }),
+    memberAccount({
+      username: 'member.three',
+      discordId: '123456789012345680',
+      discordUsername: 'Player Three'
+    }),
+    memberAccount({
+      username: 'member.four',
+      discordId: '123456789012345681',
+      discordUsername: 'Player Four'
+    })
+  ]);
+  await withServer(async ({ baseUrl, memberGameLobbies }) => {
+    const signIn = async (account) => {
+      const response = await fetch(`${baseUrl}/api/member/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()).token;
+    };
+    const [hostToken, secondToken, spectatorToken, fourthToken] = await Promise.all(accounts.map(signIn));
+    const auth = (token, contentType = false) => ({
+      authorization: `Bearer ${token}`,
+      ...(contentType ? { 'content-type': 'application/json' } : {})
+    });
+
+    const unauthorized = await fetch(`${baseUrl}/api/member/games/tictactoe/lobbies`, { method: 'POST' });
+    assert.equal(unauthorized.status, 401);
+
+    const createdResponse = await fetch(`${baseUrl}/api/member/games/tictactoe/lobbies`, {
+      method: 'POST',
+      headers: auth(hostToken),
+      body: '{}'
+    });
+    assert.equal(createdResponse.status, 200);
+    const created = (await createdResponse.json()).lobby;
+    assert.match(created.code, /^[A-HJ-NP-Z2-9]{6}$/);
+    assert.equal(created.status, 'waiting');
+    assert.equal(created.participants[0].mark, 'X');
+    assert.equal(created.participants[0].isYou, true);
+
+    const secondJoinedResponse = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/join`,
+      { method: 'POST', headers: auth(secondToken) }
+    );
+    assert.equal(secondJoinedResponse.status, 200);
+    const secondJoined = (await secondJoinedResponse.json()).lobby;
+    assert.equal(secondJoined.status, 'playing');
+    assert.equal(secondJoined.currentTurn, 'X');
+    assert.equal(secondJoined.participants[1].mark, 'O');
+
+    const spectatorJoinedResponse = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/join`,
+      { method: 'POST', headers: auth(spectatorToken) }
+    );
+    assert.equal(spectatorJoinedResponse.status, 200);
+    const spectatorJoined = (await spectatorJoinedResponse.json()).lobby;
+    assert.equal(spectatorJoined.participants.length, 3);
+    assert.equal(spectatorJoined.participants[2].role, 'spectator');
+    assert.equal(spectatorJoined.participants[2].mark, null);
+
+    const fourthJoin = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/join`,
+      { method: 'POST', headers: auth(fourthToken) }
+    );
+    assert.equal(fourthJoin.status, 409);
+
+    const spectatorMove = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/moves`,
+      {
+        method: 'POST',
+        headers: auth(spectatorToken, true),
+        body: JSON.stringify({ cell: 0 })
+      }
+    );
+    assert.equal(spectatorMove.status, 403);
+    const invalidMove = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/moves`,
+      {
+        method: 'POST',
+        headers: auth(hostToken, true),
+        body: JSON.stringify({ cell: 9 })
+      }
+    );
+    assert.equal(invalidMove.status, 400);
+
+    let game = spectatorJoined;
+    const makeMove = async (token, cell) => {
+      const response = await fetch(
+        `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/moves`,
+        {
+          method: 'POST',
+          headers: auth(token, true),
+          body: JSON.stringify({ cell })
+        }
+      );
+      assert.equal(response.status, 200);
+      game = (await response.json()).lobby;
+    };
+    const wrongTurn = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/moves`,
+      {
+        method: 'POST',
+        headers: auth(secondToken, true),
+        body: JSON.stringify({ cell: 0 })
+      }
+    );
+    assert.equal(wrongTurn.status, 409);
+    await makeMove(hostToken, 0);
+    await makeMove(secondToken, 3);
+    await makeMove(hostToken, 1);
+    await makeMove(secondToken, 4);
+    await makeMove(hostToken, 2);
+    assert.equal(game.status, 'finished');
+    assert.equal(game.winner, 'X');
+    assert.deepEqual(game.winningLine, [0, 1, 2]);
+
+    const reconnectResponse = await fetch(`${baseUrl}/api/member/games/tictactoe/my-lobby`, {
+      headers: auth(secondToken)
+    });
+    assert.equal(reconnectResponse.status, 200);
+    assert.equal((await reconnectResponse.json()).lobby.code, created.code);
+
+    const leaveSpectator = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/leave`,
+      { method: 'POST', headers: auth(spectatorToken) }
+    );
+    assert.equal(leaveSpectator.status, 200);
+    assert.equal((await leaveSpectator.json()).lobby, null);
+    assert.equal(memberGameLobbies.items[0].participants.length, 2);
+
+    const leaveSecond = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/leave`,
+      { method: 'POST', headers: auth(secondToken) }
+    );
+    assert.equal(leaveSecond.status, 200);
+    assert.equal((await leaveSecond.json()).lobby, null);
+    const waiting = memberGameLobbies.items[0];
+    assert.equal(waiting.status, 'waiting');
+    assert.deepEqual(waiting.board, Array(9).fill(null));
+
+    const leaveHost = await fetch(
+      `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/leave`,
+      { method: 'POST', headers: auth(hostToken) }
+    );
+    assert.equal(leaveHost.status, 200);
+    assert.equal((await leaveHost.json()).lobby, null);
+    assert.equal(memberGameLobbies.items.length, 0);
+    const noReconnection = await fetch(`${baseUrl}/api/member/games/tictactoe/my-lobby`, {
+      headers: auth(hostToken)
+    });
+    assert.equal((await noReconnection.json()).lobby, null);
+  }, { memberAccountDocuments: accounts });
 });
 
 test('theme colors are authenticated account settings and can be reset', async () => {

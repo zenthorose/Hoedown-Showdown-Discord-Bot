@@ -83,6 +83,12 @@ const { registerTeamCheckPreviewSync } = require('../../utils/teamCheckPreview')
 const { createInvite } = require('../../utils/invite');
 const { recordInviteAudit } = require('../../utils/inviteAudit');
 const {
+  createTicTacToeLobbyCode,
+  evaluateTicTacToeBoard,
+  prepareTicTacToeLobbyLeave,
+  serializeTicTacToeLobby
+} = require('./tictactoe-game.cjs');
+const {
   BOT_SETTINGS_COLLECTION,
   BOT_SETTINGS_ID,
   normalizeStoredBotSettings,
@@ -113,6 +119,8 @@ const ROUND_DRAFT_VIEWER_TTL_MS = 45_000;
 const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{1,64}$/;
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MEMBER_ID_PATTERN = /^\d{17,20}$/;
+const TIC_TAC_TOE_LOBBY_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
+const TIC_TAC_TOE_LOBBY_TTL_MS = 24 * 60 * 60 * 1000;
 const SUPPORT_REPLY_PREFIX = '📩 **Support Reply:** ';
 const TICKET_PAGE_SIZE = 50;
 const MEMBER_FIELD_LIMITS = {
@@ -598,6 +606,7 @@ function normalizeAdminCeremonyContext(body) {
 function createApp({
   users,
   memberAccounts,
+  memberGameLobbies,
   devices,
   audit,
   members,
@@ -1969,6 +1978,28 @@ function createApp({
     }
     return { payload, account };
   };
+  const readTicTacToeSession = async (req, res) => {
+    const session = await readMemberSession(req, res);
+    if (!session) return null;
+    if (!memberGameLobbies) {
+      res.status(503).json({ error: 'Tic-Tac-Toe is not configured.' });
+      return null;
+    }
+    return session;
+  };
+  const findTicTacToeLobby = (code, now = new Date()) =>
+    memberGameLobbies.findOne({ code, expiresAt: { $gt: now } });
+  const removeExpiredTicTacToeMembership = async (accountId, now) => {
+    const lobby = await memberGameLobbies.findOne({ 'participants.accountId': accountId });
+    if (lobby && lobby.expiresAt <= now) {
+      await memberGameLobbies.deleteOne({ _id: lobby._id });
+    }
+  };
+  const sendTicTacToeLobby = (res, lobby, accountId) => {
+    noStore(res);
+    if (!lobby) return res.status(404).json({ error: 'That lobby was not found or has expired.' });
+    return res.status(200).json({ lobby: serializeTicTacToeLobby(lobby, accountId) });
+  };
   const memberStreams = new Set();
   let roundDraftMutationRunning = false;
   const readRoundDraftSession = async (req, res) => {
@@ -2882,6 +2913,270 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       return res.status(200).json({ themeColors: null });
     } catch (error) {
       return sendError(res, error, 'Member theme reset failed:');
+    }
+  });
+
+  app.get('/api/member/games/tictactoe/my-lobby', limited(2400), async (req, res) => {
+    try {
+      const session = await readTicTacToeSession(req, res);
+      if (!session) return;
+      const lobby = await memberGameLobbies.findOne({
+        'participants.accountId': session.account._id,
+        expiresAt: { $gt: new Date() }
+      });
+      noStore(res);
+      return res.status(200).json({
+        lobby: lobby ? serializeTicTacToeLobby(lobby, session.account._id) : null
+      });
+    } catch (error) {
+      return sendError(res, error, 'Tic-Tac-Toe lobby lookup failed:');
+    }
+  });
+
+  app.post('/api/member/games/tictactoe/lobbies', limited(20), async (req, res) => {
+    try {
+      const session = await readTicTacToeSession(req, res);
+      if (!session) return;
+      const now = new Date();
+      await removeExpiredTicTacToeMembership(session.account._id, now);
+      const existing = await memberGameLobbies.findOne({
+        'participants.accountId': session.account._id,
+        expiresAt: { $gt: now }
+      });
+      if (existing) {
+        return res.status(409).json({ error: `You are already in lobby ${existing.code}. Reconnect to that lobby first.` });
+      }
+
+      const profile = serializeMemberAccount(session.account);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const code = createTicTacToeLobbyCode(crypto.randomInt);
+        const lobby = {
+          code,
+          hostAccountId: session.account._id,
+          participants: [{
+            accountId: session.account._id,
+            username: profile.username,
+            role: 'player',
+            mark: 'X',
+            joinedAt: now
+          }],
+          board: Array(9).fill(null),
+          currentTurn: 'X',
+          status: 'waiting',
+          winner: null,
+          winningLine: [],
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+          expiresAt: new Date(now.getTime() + TIC_TAC_TOE_LOBBY_TTL_MS)
+        };
+        try {
+          await memberGameLobbies.insertOne(lobby);
+          return sendTicTacToeLobby(res, lobby, session.account._id);
+        } catch (error) {
+          if (error.code !== 11000) throw error;
+          const accountLobby = await memberGameLobbies.findOne({
+            'participants.accountId': session.account._id,
+            expiresAt: { $gt: now }
+          });
+          if (accountLobby) {
+            return res.status(409).json({
+              error: `You are already in lobby ${accountLobby.code}. Reconnect to that lobby first.`
+            });
+          }
+        }
+      }
+      return res.status(503).json({ error: 'Could not create a unique lobby code. Try again.' });
+    } catch (error) {
+      return sendError(res, error, 'Tic-Tac-Toe lobby creation failed:');
+    }
+  });
+
+  app.post('/api/member/games/tictactoe/lobbies/:code/join', limited(40), async (req, res) => {
+    try {
+      const session = await readTicTacToeSession(req, res);
+      if (!session) return;
+      const code = String(req.params.code || '').toUpperCase();
+      if (!TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(code)) {
+        return res.status(400).json({ error: 'Enter a valid six-character lobby code.' });
+      }
+      const now = new Date();
+      await removeExpiredTicTacToeMembership(session.account._id, now);
+      const currentLobby = await findTicTacToeLobby(code, now);
+      if (!currentLobby) return res.status(404).json({ error: 'That lobby was not found or has expired.' });
+      const existingLobby = await memberGameLobbies.findOne({
+        'participants.accountId': session.account._id,
+        expiresAt: { $gt: now }
+      });
+      if (existingLobby && existingLobby.code !== code) {
+        return res.status(409).json({
+          error: `You are already in lobby ${existingLobby.code}. Leave it before joining another.`
+        });
+      }
+      if (currentLobby.participants.some((participant) =>
+        String(participant.accountId) === String(session.account._id))) {
+        return sendTicTacToeLobby(res, currentLobby, session.account._id);
+      }
+      if (currentLobby.participants.length >= 3) {
+        return res.status(409).json({ error: 'This lobby already has three people.' });
+      }
+
+      const players = currentLobby.participants.filter((participant) => participant.role === 'player');
+      const occupiedMarks = new Set(players.map((participant) => participant.mark));
+      const mark = ['X', 'O'].find((candidate) => !occupiedMarks.has(candidate));
+      const profile = serializeMemberAccount(session.account);
+      const participants = [...currentLobby.participants, {
+        accountId: session.account._id,
+        username: profile.username,
+        role: mark ? 'player' : 'spectator',
+        mark: mark || null,
+        joinedAt: now
+      }];
+      const nextState = {};
+      if (mark && players.length === 1) {
+        nextState.status = 'playing';
+        nextState.currentTurn = 'X';
+      }
+      const update = await memberGameLobbies.updateOne({
+        _id: currentLobby._id,
+        version: currentLobby.version,
+        expiresAt: { $gt: now },
+        'participants.accountId': { $ne: session.account._id }
+      }, {
+        $set: {
+          participants,
+          ...nextState,
+          updatedAt: now,
+          expiresAt: new Date(now.getTime() + TIC_TAC_TOE_LOBBY_TTL_MS)
+        },
+        $inc: { version: 1 }
+      });
+      if (!update.matchedCount) {
+        const refreshedLobby = await findTicTacToeLobby(code);
+        if (refreshedLobby && refreshedLobby.participants.some((participant) =>
+          String(participant.accountId) === String(session.account._id))) {
+          return sendTicTacToeLobby(res, refreshedLobby, session.account._id);
+        }
+        return res.status(409).json({ error: 'The lobby changed before you could join. Please retry.' });
+      }
+      return sendTicTacToeLobby(res, await findTicTacToeLobby(code), session.account._id);
+    } catch (error) {
+      if (error.code === 11000) {
+        return res.status(409).json({ error: 'You are already in another Tic-Tac-Toe lobby.' });
+      }
+      return sendError(res, error, 'Tic-Tac-Toe lobby join failed:');
+    }
+  });
+
+  app.get('/api/member/games/tictactoe/lobbies/:code', limited(2400), async (req, res) => {
+    try {
+      const session = await readTicTacToeSession(req, res);
+      if (!session) return;
+      const code = String(req.params.code || '').toUpperCase();
+      if (!TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(code)) {
+        return res.status(400).json({ error: 'Enter a valid six-character lobby code.' });
+      }
+      const lobby = await findTicTacToeLobby(code);
+      if (!lobby) return res.status(404).json({ error: 'That lobby was not found or has expired.' });
+      if (!lobby.participants.some((participant) =>
+        String(participant.accountId) === String(session.account._id))) {
+        return res.status(403).json({ error: 'Join this lobby before viewing its game.' });
+      }
+      return sendTicTacToeLobby(res, lobby, session.account._id);
+    } catch (error) {
+      return sendError(res, error, 'Tic-Tac-Toe game lookup failed:');
+    }
+  });
+
+  app.post('/api/member/games/tictactoe/lobbies/:code/moves', limited(120), async (req, res) => {
+    try {
+      const session = await readTicTacToeSession(req, res);
+      if (!session) return;
+      const code = String(req.params.code || '').toUpperCase();
+      const cell = req.body && req.body.cell;
+      if (!TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(code)) {
+        return res.status(400).json({ error: 'Enter a valid six-character lobby code.' });
+      }
+      if (!Number.isInteger(cell) || cell < 0 || cell > 8) {
+        return res.status(400).json({ error: 'Choose a valid board square.' });
+      }
+      const now = new Date();
+      const lobby = await findTicTacToeLobby(code, now);
+      if (!lobby) return res.status(404).json({ error: 'That lobby was not found or has expired.' });
+      const participant = lobby.participants.find((entry) =>
+        String(entry.accountId) === String(session.account._id));
+      if (!participant) return res.status(403).json({ error: 'Join this lobby before playing.' });
+      if (participant.role !== 'player') return res.status(403).json({ error: 'Spectators cannot make moves.' });
+      if (lobby.status !== 'playing') return res.status(409).json({ error: 'The game is not accepting moves.' });
+      if (lobby.currentTurn !== participant.mark) return res.status(409).json({ error: 'Wait for your turn.' });
+      if (lobby.board[cell] !== null) return res.status(409).json({ error: 'That square is already taken.' });
+
+      const board = [...lobby.board];
+      board[cell] = participant.mark;
+      const outcome = evaluateTicTacToeBoard(board);
+      const update = await memberGameLobbies.updateOne({
+        _id: lobby._id,
+        version: lobby.version,
+        status: 'playing',
+        currentTurn: participant.mark,
+        [`board.${cell}`]: null,
+        expiresAt: { $gt: now }
+      }, {
+        $set: {
+          board,
+          status: outcome.status,
+          winner: outcome.winner,
+          winningLine: outcome.winningLine,
+          currentTurn: outcome.status === 'playing' ? (participant.mark === 'X' ? 'O' : 'X') : null,
+          updatedAt: now,
+          expiresAt: new Date(now.getTime() + TIC_TAC_TOE_LOBBY_TTL_MS)
+        },
+        $inc: { version: 1 }
+      });
+      if (!update.matchedCount) return res.status(409).json({ error: 'The board changed. Refresh and try again.' });
+      return sendTicTacToeLobby(res, await findTicTacToeLobby(code), session.account._id);
+    } catch (error) {
+      return sendError(res, error, 'Tic-Tac-Toe move failed:');
+    }
+  });
+
+  app.post('/api/member/games/tictactoe/lobbies/:code/leave', limited(40), async (req, res) => {
+    try {
+      const session = await readTicTacToeSession(req, res);
+      if (!session) return;
+      const code = String(req.params.code || '').toUpperCase();
+      if (!TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(code)) {
+        return res.status(400).json({ error: 'Enter a valid six-character lobby code.' });
+      }
+      const now = new Date();
+      const lobby = await findTicTacToeLobby(code, now);
+      if (!lobby) return res.status(404).json({ error: 'That lobby was not found or has expired.' });
+      const nextState = prepareTicTacToeLobbyLeave(lobby, session.account._id);
+      if (!nextState) return res.status(403).json({ error: 'You are not in this lobby.' });
+      if (nextState.empty) {
+        const deleted = await memberGameLobbies.deleteOne({ _id: lobby._id, version: lobby.version });
+        if (!deleted.deletedCount) return res.status(409).json({ error: 'The lobby changed. Please retry leaving.' });
+        noStore(res);
+        return res.status(200).json({ lobby: null, left: true });
+      }
+      const update = await memberGameLobbies.updateOne({
+        _id: lobby._id,
+        version: lobby.version,
+        expiresAt: { $gt: now },
+        'participants.accountId': session.account._id
+      }, {
+        $set: {
+          ...nextState,
+          updatedAt: now,
+          expiresAt: new Date(now.getTime() + TIC_TAC_TOE_LOBBY_TTL_MS)
+        },
+        $inc: { version: 1 }
+      });
+      if (!update.matchedCount) return res.status(409).json({ error: 'The lobby changed. Please retry leaving.' });
+      noStore(res);
+      return res.status(200).json({ lobby: null, left: true });
+    } catch (error) {
+      return sendError(res, error, 'Tic-Tac-Toe leave failed:');
     }
   });
 
@@ -5414,6 +5709,7 @@ async function createRuntime({
     const database = client.db(MONGODB_ADMIN);
     const users = database.collection('users');
     const memberAccounts = database.collection('memberAccounts');
+    const memberGameLobbies = database.collection('memberGameLobbies');
     const devices = database.collection('userDevices');
     const audit = database.collection('adminAudit');
     const adminPasskeyCredentials = database.collection('adminPasskeyCredentials');
@@ -6292,6 +6588,9 @@ async function createRuntime({
     await users.createIndex({ discordId: 1 }, { unique: true, sparse: true });
     await memberAccounts.createIndex({ username: 1 }, { unique: true });
     await memberAccounts.createIndex({ discordId: 1 }, { unique: true });
+    await memberGameLobbies.createIndex({ code: 1 }, { unique: true });
+    await memberGameLobbies.createIndex({ 'participants.accountId': 1 }, { unique: true });
+    await memberGameLobbies.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
     await devices.createIndex({ userId: 1, deviceId: 1 }, { unique: true });
     await devices.createIndex({ userId: 1, lastSeenAt: -1 });
     await ensureAuditPermanence(audit);
@@ -6391,6 +6690,7 @@ async function createRuntime({
     const app = createApp({
       users,
       memberAccounts,
+      memberGameLobbies,
       devices,
       audit,
       members,

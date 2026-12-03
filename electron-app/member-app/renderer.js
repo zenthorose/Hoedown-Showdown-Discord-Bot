@@ -7,6 +7,7 @@ const loginForm = document.getElementById('login-form');
 const passwordForm = document.getElementById('password-form');
 const appShell = document.getElementById('app-shell');
 const homeView = document.getElementById('home-view');
+const tictactoeView = document.getElementById('tictactoe-view');
 const featureView = document.getElementById('feature-view');
 const settingsView = document.getElementById('settings-view');
 const settingsFeedback = document.getElementById('settings-feedback');
@@ -15,6 +16,11 @@ const accountDialog = document.getElementById('account-settings-dialog');
 const accountDialogStatus = document.getElementById('account-dialog-status');
 const accountSettingsOptions = document.getElementById('account-settings-options');
 const accountPasswordForm = document.getElementById('account-password-form');
+const tictactoeStatus = document.getElementById('tictactoe-status');
+const tictactoeLobbyActions = document.getElementById('tictactoe-lobby-actions');
+const tictactoeRoom = document.getElementById('tictactoe-room');
+const tictactoeParticipants = document.getElementById('tictactoe-participants');
+const tictactoeTurn = document.getElementById('tictactoe-turn');
 const DEFAULT_THEME_COLORS = {
   background: '#101413',
   surface: '#171d19',
@@ -34,11 +40,6 @@ const THEME_VARIABLES = {
   border: '--theme-border'
 };
 const pageDetails = {
-  tictactoe: {
-    title: 'Tic-Tac-Toe',
-    icon: '✕',
-    description: 'Challenge another member to a quick game of Tic-Tac-Toe.'
-  },
   bingo: {
     title: 'Custom Bingo',
     icon: '▦',
@@ -50,12 +51,24 @@ const pageDetails = {
     description: 'Browse and search Hoedown streamers who are live.'
   }
 };
+let currentPage = 'home';
+let currentTicTacToeLobby = null;
+let tictactoePollTimer = null;
+let tictactoeRefreshRunning = false;
 
 function showPage(page) {
   const isHome = page === 'home';
+  const isTicTacToe = page === 'tictactoe';
   const isSettings = page === 'settings';
+  const previousPage = currentPage;
+  currentPage = page;
+  if (!isTicTacToe && tictactoePollTimer) {
+    clearInterval(tictactoePollTimer);
+    tictactoePollTimer = null;
+  }
   homeView.hidden = !isHome;
-  featureView.hidden = isHome || isSettings;
+  tictactoeView.hidden = !isTicTacToe;
+  featureView.hidden = isHome || isTicTacToe || isSettings;
   settingsView.hidden = !isSettings;
   document.querySelectorAll('.nav-item').forEach((button) => {
     const active = button.dataset.page === page;
@@ -71,12 +84,130 @@ function showPage(page) {
     document.getElementById('page-title').textContent = 'Settings';
     return;
   }
+  if (isTicTacToe) {
+    document.getElementById('page-title').textContent = 'Tic-Tac-Toe';
+    if (previousPage !== 'tictactoe') openTicTacToePage();
+    return;
+  }
   const details = pageDetails[page];
   if (!details) return;
   document.getElementById('page-title').textContent = details.title;
   document.getElementById('feature-icon').textContent = details.icon;
   document.getElementById('feature-heading').textContent = details.title;
   document.getElementById('feature-description').textContent = details.description;
+}
+
+function setTicTacToeStatus(message, isError = false) {
+  tictactoeStatus.textContent = message;
+  tictactoeStatus.dataset.error = String(isError);
+}
+
+function describeTicTacToeState(lobby) {
+  if (lobby.status === 'waiting') return 'Waiting for another player. Share the code to begin.';
+  if (lobby.status === 'finished') {
+    return lobby.winner ? `${lobby.winner} wins!` : 'The game is a draw.';
+  }
+  const player = lobby.participants.find((participant) => participant.isYou);
+  return player && player.role === 'player' && player.mark === lobby.currentTurn
+    ? `Your turn (${lobby.currentTurn}).`
+    : `${lobby.currentTurn}'s turn.`;
+}
+
+function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with a code to play.') {
+  if (lobby && currentTicTacToeLobby && lobby.code === currentTicTacToeLobby.code &&
+      lobby.version < currentTicTacToeLobby.version) return;
+  currentTicTacToeLobby = lobby;
+  tictactoeLobbyActions.hidden = Boolean(lobby);
+  tictactoeRoom.hidden = !lobby;
+  if (!lobby) {
+    setTicTacToeStatus(emptyMessage);
+    tictactoeTurn.textContent = '';
+    return;
+  }
+
+  document.getElementById('tictactoe-lobby-code').textContent = lobby.code;
+  tictactoeParticipants.replaceChildren();
+  lobby.participants.forEach((participant) => {
+    const item = document.createElement('li');
+    item.className = 'lobby-participant';
+    const name = document.createElement('strong');
+    const identity = participant.role === 'spectator' ? 'Spectator' : `${participant.mark} · Player`;
+    name.textContent = `${identity} · ${participant.username}${participant.isYou ? ' (you)' : ''}`;
+    const role = document.createElement('span');
+    role.textContent = participant.isHost ? 'Lobby host' : 'In lobby';
+    item.append(name, role);
+    tictactoeParticipants.append(item);
+  });
+  let playerCount = lobby.participants.filter((participant) => participant.role === 'player').length;
+  for (let index = lobby.participants.length; index < 3; index += 1) {
+    const item = document.createElement('li');
+    item.className = 'lobby-participant open-slot';
+    item.textContent = playerCount < 2 ? 'Waiting for a player' : 'Open spectator spot';
+    tictactoeParticipants.append(item);
+    if (playerCount < 2) playerCount += 1;
+  }
+
+  tictactoeTurn.textContent = describeTicTacToeState(lobby);
+  document.querySelectorAll('.tictactoe-cell').forEach((button) => {
+    const cell = Number(button.dataset.cell);
+    const mark = lobby.board[cell];
+    button.textContent = mark || '';
+    button.classList.toggle('mark-x', mark === 'X');
+    button.classList.toggle('mark-o', mark === 'O');
+    button.classList.toggle('winning-cell', lobby.winningLine.includes(cell));
+    const player = lobby.participants.find((participant) => participant.isYou);
+    button.disabled = !mark && (lobby.status !== 'playing' || !player ||
+      player.role !== 'player' || player.mark !== lobby.currentTurn);
+    button.setAttribute('aria-label', `Square ${cell + 1}${mark ? `, ${mark}` : ', empty'}`);
+  });
+  setTicTacToeStatus('');
+}
+
+async function refreshTicTacToeLobby() {
+  if (!currentTicTacToeLobby || currentPage !== 'tictactoe' || tictactoeRefreshRunning) return;
+  tictactoeRefreshRunning = true;
+  const code = currentTicTacToeLobby.code;
+  try {
+    const result = await window.memberApp.getTicTacToeLobby(code);
+    if (!currentTicTacToeLobby || currentTicTacToeLobby.code !== code) return;
+    if (result.lobby) renderTicTacToeLobby(result.lobby);
+    else renderTicTacToeLobby(null, 'This lobby expired or was closed.');
+  } catch (error) {
+    setTicTacToeStatus(error.message || 'Could not refresh the game.', true);
+  } finally {
+    tictactoeRefreshRunning = false;
+  }
+}
+
+async function openTicTacToePage() {
+  setTicTacToeStatus('Checking for your active lobby…');
+  tictactoeRoom.hidden = true;
+  tictactoeLobbyActions.hidden = false;
+  try {
+    const result = await window.memberApp.getMyTicTacToeLobby();
+    renderTicTacToeLobby(result.lobby);
+  } catch (error) {
+    setTicTacToeStatus(error.message || 'Could not load your active lobby.', true);
+  }
+  if (currentPage === 'tictactoe' && !tictactoePollTimer) {
+    tictactoePollTimer = setInterval(refreshTicTacToeLobby, 2000);
+  }
+}
+
+async function runTicTacToeAction(action, successMessage) {
+  try {
+    const result = await action();
+    if (result.lobby) {
+      renderTicTacToeLobby(result.lobby);
+      if (successMessage) setTicTacToeStatus(successMessage);
+    } else {
+      renderTicTacToeLobby(null, successMessage || 'You left the lobby.');
+    }
+    return true;
+  } catch (error) {
+    setTicTacToeStatus(error.message || 'The game action could not be completed.', true);
+    return false;
+  }
 }
 
 function showSignedOut(message = '') {
@@ -142,6 +273,69 @@ async function showProfile(profile) {
 
 document.querySelectorAll('[data-page]').forEach((button) => {
   button.addEventListener('click', () => showPage(button.dataset.page));
+});
+
+document.getElementById('create-tictactoe-lobby').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  setTicTacToeStatus('Creating lobby…');
+  await runTicTacToeAction(
+    () => window.memberApp.createTicTacToeLobby(),
+    'Lobby created. Share the code with another member.'
+  );
+  button.disabled = false;
+});
+
+document.getElementById('join-tictactoe-lobby-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  setTicTacToeStatus('Joining lobby…');
+  try {
+    const result = await window.memberApp.joinTicTacToeLobby(
+      document.getElementById('tictactoe-join-code').value
+    );
+    renderTicTacToeLobby(result.lobby);
+    form.reset();
+  } catch (error) {
+    setTicTacToeStatus(error.message || 'Could not join that lobby.', true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.querySelectorAll('.tictactoe-cell').forEach((button) => {
+  button.addEventListener('click', async () => {
+    if (!currentTicTacToeLobby || button.disabled) return;
+    const cell = Number(button.dataset.cell);
+    document.querySelectorAll('.tictactoe-cell').forEach((control) => { control.disabled = true; });
+    setTicTacToeStatus('Sending your move…');
+    const completed = await runTicTacToeAction(
+      () => window.memberApp.makeTicTacToeMove({
+        code: currentTicTacToeLobby.code,
+        cell
+      })
+    );
+    if (!completed && currentTicTacToeLobby) {
+      const message = tictactoeStatus.textContent;
+      renderTicTacToeLobby(currentTicTacToeLobby);
+      setTicTacToeStatus(message, true);
+    }
+  });
+});
+
+document.getElementById('leave-tictactoe-lobby').addEventListener('click', async (event) => {
+  if (!currentTicTacToeLobby) return;
+  const button = event.currentTarget;
+  const code = currentTicTacToeLobby.code;
+  button.disabled = true;
+  setTicTacToeStatus('Leaving lobby…');
+  await runTicTacToeAction(
+    () => window.memberApp.leaveTicTacToeLobby(code),
+    'You left the lobby.'
+  );
+  button.disabled = false;
 });
 
 window.memberApp.onUpdateStatus((message) => {

@@ -117,6 +117,47 @@
               <p class="muted">Welcome to the Member App. Use the menu to explore games and live Hoedown streamers.</p>
             </div>
           </section>
+          <section id="tictactoe-view" class="tictactoe-view" aria-labelledby="tictactoe-heading" hidden>
+            <header class="game-header">
+              <p class="eyebrow">MEMBER GAME</p>
+              <h2 id="tictactoe-heading">Tic-Tac-Toe</h2>
+              <p class="muted">Create a lobby or join with a code. Two members play; a third can spectate.</p>
+            </header>
+            <p id="tictactoe-status" class="game-status" role="status" aria-live="polite"></p>
+            <div id="tictactoe-lobby-actions" class="lobby-actions">
+              <button id="create-tictactoe-lobby" type="button">Create lobby</button>
+              <form id="join-tictactoe-lobby-form">
+                <label for="tictactoe-join-code">Join with lobby code</label>
+                <div class="join-code-row">
+                  <input id="tictactoe-join-code" name="code" maxlength="6" autocomplete="off"
+                    autocapitalize="characters" placeholder="6-character code" required>
+                  <button type="submit">Join lobby</button>
+                </div>
+              </form>
+            </div>
+            <section id="tictactoe-room" class="game-room" aria-label="Tic-Tac-Toe lobby" hidden>
+              <header class="lobby-header">
+                <div>
+                  <p class="eyebrow">LOBBY CODE</p>
+                  <strong id="tictactoe-lobby-code" class="lobby-code"></strong>
+                </div>
+                <button id="leave-tictactoe-lobby" class="secondary" type="button">Leave lobby</button>
+              </header>
+              <ul id="tictactoe-participants" class="lobby-participants" aria-label="Lobby participants"></ul>
+              <p id="tictactoe-turn" class="tictactoe-turn"></p>
+              <div id="tictactoe-board" class="tictactoe-board" role="group" aria-label="Tic-Tac-Toe board">
+                <button class="tictactoe-cell" type="button" data-cell="0" aria-label="Square 1"></button>
+                <button class="tictactoe-cell" type="button" data-cell="1" aria-label="Square 2"></button>
+                <button class="tictactoe-cell" type="button" data-cell="2" aria-label="Square 3"></button>
+                <button class="tictactoe-cell" type="button" data-cell="3" aria-label="Square 4"></button>
+                <button class="tictactoe-cell" type="button" data-cell="4" aria-label="Square 5"></button>
+                <button class="tictactoe-cell" type="button" data-cell="5" aria-label="Square 6"></button>
+                <button class="tictactoe-cell" type="button" data-cell="6" aria-label="Square 7"></button>
+                <button class="tictactoe-cell" type="button" data-cell="7" aria-label="Square 8"></button>
+                <button class="tictactoe-cell" type="button" data-cell="8" aria-label="Square 9"></button>
+              </div>
+            </section>
+          </section>
           <section id="feature-view" class="page-card" aria-live="polite" hidden>
             <span id="feature-icon" class="page-icon" aria-hidden="true"></span>
             <p class="eyebrow">MEMBER APP</p>

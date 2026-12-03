@@ -130,6 +130,7 @@ function validateProfile(profile) {
 }
 
 const themeColorFields = ['background', 'surface', 'accent', 'accentText', 'text', 'muted', 'border'];
+const TIC_TAC_TOE_LOBBY_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
 
 function validateThemeColors(colors) {
   if (!colors || typeof colors !== 'object' || Array.isArray(colors) ||
@@ -144,6 +145,61 @@ function validateThemeColors(colors) {
 function requireSessionToken() {
   if (!sessionToken) throw new Error('Sign in again to manage your account settings.');
   return sessionToken;
+}
+
+function normalizeTicTacToeLobbyCode(value) {
+  const code = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  if (!TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(code)) {
+    throw new TypeError('Enter a valid six-character lobby code.');
+  }
+  return code;
+}
+
+function validateTicTacToeLobby(lobby) {
+  if (!lobby || typeof lobby !== 'object' ||
+      typeof lobby.code !== 'string' || !TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(lobby.code) ||
+      !['waiting', 'playing', 'finished'].includes(lobby.status) ||
+      !Array.isArray(lobby.board) || lobby.board.length !== 9 ||
+      lobby.board.some((cell) => cell !== null && cell !== 'X' && cell !== 'O') ||
+      !Array.isArray(lobby.participants) || lobby.participants.length < 1 || lobby.participants.length > 3 ||
+      !Number.isSafeInteger(lobby.version) ||
+      !Array.isArray(lobby.winningLine) ||
+      lobby.winningLine.some((cell) => !Number.isInteger(cell) || cell < 0 || cell > 8)) {
+    throw new Error('The Member App service returned an invalid Tic-Tac-Toe lobby.');
+  }
+  return {
+    code: lobby.code,
+    status: lobby.status,
+    board: lobby.board,
+    currentTurn: lobby.currentTurn === 'X' || lobby.currentTurn === 'O' ? lobby.currentTurn : null,
+    winner: lobby.winner === 'X' || lobby.winner === 'O' ? lobby.winner : null,
+    winningLine: lobby.winningLine,
+    version: lobby.version,
+    createdAt: lobby.createdAt,
+    updatedAt: lobby.updatedAt,
+    expiresAt: lobby.expiresAt,
+    participants: lobby.participants.map((participant) => {
+      if (!participant || typeof participant.username !== 'string' ||
+          !['player', 'spectator'].includes(participant.role) ||
+          (participant.mark !== null && participant.mark !== 'X' && participant.mark !== 'O') ||
+          typeof participant.isYou !== 'boolean' || typeof participant.isHost !== 'boolean') {
+        throw new Error('The Member App service returned invalid Tic-Tac-Toe participants.');
+      }
+      return {
+        username: participant.username,
+        role: participant.role,
+        mark: participant.mark,
+        isYou: participant.isYou,
+        isHost: participant.isHost
+      };
+    })
+  };
+}
+
+async function requestTicTacToeApi(route, { notFoundAsNull = false, ...options } = {}) {
+  const result = await requestApi(route, { ...options, token: requireSessionToken() });
+  if (notFoundAsNull && result.response.status === 404) return null;
+  return requireSuccessfulResponse(result);
 }
 
 function createWindow() {
@@ -326,6 +382,59 @@ ipcMain.handle('member:reset-theme-colors', async (event) => {
   }));
   if (data.themeColors !== null) throw new Error('The Member App service returned an invalid theme reset.');
   return { themeColors: null };
+});
+
+ipcMain.handle('member:tictactoe-my-lobby', async (event) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Tic-Tac-Toe request.');
+  const data = await requestTicTacToeApi('/api/member/games/tictactoe/my-lobby', { notFoundAsNull: true });
+  return { lobby: data && data.lobby ? validateTicTacToeLobby(data.lobby) : null };
+});
+
+ipcMain.handle('member:tictactoe-create-lobby', async (event) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Tic-Tac-Toe request.');
+  const data = await requestTicTacToeApi('/api/member/games/tictactoe/lobbies', { method: 'POST' });
+  return { lobby: validateTicTacToeLobby(data.lobby) };
+});
+
+ipcMain.handle('member:tictactoe-join-lobby', async (event, rawCode) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Tic-Tac-Toe request.');
+  const code = normalizeTicTacToeLobbyCode(rawCode);
+  const data = await requestTicTacToeApi(`/api/member/games/tictactoe/lobbies/${code}/join`, { method: 'POST' });
+  return { lobby: validateTicTacToeLobby(data.lobby) };
+});
+
+ipcMain.handle('member:tictactoe-get-lobby', async (event, rawCode) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Tic-Tac-Toe request.');
+  const code = normalizeTicTacToeLobbyCode(rawCode);
+  const data = await requestTicTacToeApi(`/api/member/games/tictactoe/lobbies/${code}`, {
+    notFoundAsNull: true
+  });
+  return { lobby: data && data.lobby ? validateTicTacToeLobby(data.lobby) : null };
+});
+
+ipcMain.handle('member:tictactoe-move', async (event, values) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Tic-Tac-Toe request.');
+  if (!values || !Number.isInteger(values.cell) || values.cell < 0 || values.cell > 8) {
+    throw new TypeError('Choose a valid board square.');
+  }
+  const code = normalizeTicTacToeLobbyCode(values.code);
+  const data = await requestTicTacToeApi(`/api/member/games/tictactoe/lobbies/${code}/moves`, {
+    method: 'POST',
+    body: { cell: values.cell }
+  });
+  return { lobby: validateTicTacToeLobby(data.lobby) };
+});
+
+ipcMain.handle('member:tictactoe-leave-lobby', async (event, rawCode) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Tic-Tac-Toe request.');
+  const code = normalizeTicTacToeLobbyCode(rawCode);
+  const data = await requestTicTacToeApi(`/api/member/games/tictactoe/lobbies/${code}/leave`, {
+    method: 'POST'
+  });
+  return {
+    left: true,
+    lobby: data && data.lobby ? validateTicTacToeLobby(data.lobby) : null
+  };
 });
 
 ipcMain.handle('member:logout', async (event) => {

@@ -59,7 +59,7 @@ The Account Manager can restore that file by uploading it to this service over H
 
 ### Member App authentication
 
-Member credentials are stored separately from staff credentials in `MONGODB_ADMIN.memberAccounts`. The `/member-app` bot command provisions accounts only for Discord IDs already present in `MONGODB_HOEDOWNINFO.Members`; it does not change an existing account. There is no public registration endpoint. Each account stores a normalized username, bcrypt password hash, Discord ID, Discord username, validated Discord avatar URL, active status, token version, and whether a temporary password must be changed. The command creates a 15-minute, one-use installer link from the beta release channel and returns it with the temporary password in an ephemeral Discord response. The Member App receives only the linked Discord username, avatar, and ID as profile data.
+Member credentials are stored separately from staff credentials in `MONGODB_ADMIN.memberAccounts`. The `/member-app` bot command provisions accounts only for Discord IDs already present in `MONGODB_HOEDOWNINFO.Members`; it does not change an existing account. There is no public registration endpoint. Each account stores a normalized username, bcrypt password hash, Discord ID, Discord username, validated Discord avatar URL, active status, token version, and whether a temporary password must be changed. The command creates a 15-minute, one-use installer link from the beta release channel and returns it with the temporary password in an ephemeral Discord response. The Member App receives only the linked Discord username, avatar, and ID as profile data. Tic-Tac-Toe lobby state is stored separately in `MONGODB_ADMIN.memberGameLobbies`; each bounded lobby document contains its code, up to three participants, board, turn, and expiry.
 
 - `POST /api/member/auth/login` — JSON `{ username, password }`; returns a short-lived password-change token when the account still has a temporary password, otherwise a member session token and Discord-only profile.
 - `POST /api/member/auth/change-password` — bearer password-change token and JSON `{ password }`; enforces the password policy and issues a member session after a successful change.
@@ -69,8 +69,14 @@ Member credentials are stored separately from staff credentials in `MONGODB_ADMI
 - `PUT /api/member/auth/settings/theme-colors` — bearer member session and JSON `{ colors }`; validates and saves the seven supported hex colors to the member account.
 - `DELETE /api/member/auth/settings/theme-colors` — bearer member session; removes the saved theme so the app returns to its defaults.
 - `POST /api/member/auth/logout` — bearer member session; revokes the active member session.
+- `POST /api/member/games/tictactoe/lobbies` — bearer member session; creates a six-character lobby with the creator as X.
+- `GET /api/member/games/tictactoe/my-lobby` — bearer member session; finds the member's active lobby for reconnecting.
+- `POST /api/member/games/tictactoe/lobbies/:code/join` — bearer member session; joins as X/O, or as the single spectator once both player seats are taken.
+- `GET /api/member/games/tictactoe/lobbies/:code` — bearer member session; returns the current board to a lobby participant.
+- `POST /api/member/games/tictactoe/lobbies/:code/moves` — bearer member session and JSON `{ cell }`; accepts a move only for the current player and an empty square.
+- `POST /api/member/games/tictactoe/lobbies/:code/leave` — bearer member session; removes that participant, resets the board if a player leaves, and deletes the lobby immediately when it becomes empty.
 
-Member tokens cannot authorize Team or Admin endpoints. The Member App keeps its session token in Electron `safeStorage`; it is not exposed to renderer code. Successful sign-in, password change, and sign-out rotate the account token version to invalidate older tokens. Appearance preferences are embedded in each member account so they follow the member across devices.
+Member tokens cannot authorize Team or Admin endpoints. The Member App keeps its session token in Electron `safeStorage`; it is not exposed to renderer code. Successful sign-in, password change, and sign-out rotate the account token version to invalidate older tokens. Appearance preferences are embedded in each member account so they follow the member across devices. Lobby participants can reconnect after app or service restarts; lobbies expire 24 hours after their most recent join, move, or leave. MongoDB indexes enforce unique lobby codes and one lobby per account, and automatically remove expired lobbies.
 
 Run `npm ci` and `npm test` here. Admin and login endpoints are rate-limited; all admin audit events are retained permanently. A single active session per staff user is enforced through a versioned signed token; admin passkey sessions are separate and do not alter staff sessions.
 

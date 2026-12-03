@@ -6,6 +6,7 @@ const test = require('node:test');
 const appDirectory = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(appDirectory, 'index.html'), 'utf8');
 const renderer = fs.readFileSync(path.join(appDirectory, 'renderer.js'), 'utf8');
+const preload = fs.readFileSync(path.join(appDirectory, 'preload.cjs'), 'utf8');
 
 test('signed-in Member App shell exposes navigation, account settings, and app updates', () => {
   assert.match(html, /id="app-shell" class="app-shell" hidden/);
@@ -42,9 +43,38 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
   assert.match(renderer, /window\.memberApp\.saveThemeColors/);
 });
 
-test('planned feature pages are clearly marked as coming soon', () => {
+test('Tic-Tac-Toe view supports creating, joining, reconnecting, and playing in a lobby', () => {
+  for (const id of [
+    'tictactoe-view',
+    'tictactoe-status',
+    'create-tictactoe-lobby',
+    'join-tictactoe-lobby-form',
+    'tictactoe-join-code',
+    'tictactoe-room',
+    'tictactoe-lobby-code',
+    'tictactoe-participants',
+    'tictactoe-turn',
+    'tictactoe-board',
+    'leave-tictactoe-lobby'
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+  assert.equal((html.match(/class="tictactoe-cell"/g) || []).length, 9);
+  for (const api of [
+    'getMyTicTacToeLobby',
+    'createTicTacToeLobby',
+    'joinTicTacToeLobby',
+    'getTicTacToeLobby',
+    'makeTicTacToeMove',
+    'leaveTicTacToeLobby'
+  ]) {
+    assert.match(preload, new RegExp(`${api}:`));
+  }
+  assert.match(renderer, /setInterval\(refreshTicTacToeLobby, 2000\)/);
+});
+
+test('unfinished Custom Bingo and Live Streamers pages are marked as coming soon', () => {
   assert.match(html, /class="coming-soon">Coming soon</);
-  assert.match(html, /Tic-Tac-Toe/);
   assert.match(html, /Custom Bingo/);
   assert.match(html, /Live Streamers/);
 });
