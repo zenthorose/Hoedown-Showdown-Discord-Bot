@@ -113,17 +113,15 @@ test('Tic-Tac-Toe view supports creating, joining, reconnecting, and playing in 
   assert.match(html, /Everyone joins as a spectator/);
 });
 
-test('Custom Bingo supports joining a live lobby and marking an individual card', () => {
+test('Custom Bingo uses one shared lobby, a personal reset cooldown, and a live winner label', () => {
   for (const id of [
     'bingo-view',
     'bingo-status',
-    'bingo-lobby-actions',
-    'create-bingo-lobby',
-    'join-bingo-lobby-form',
-    'bingo-join-code',
     'bingo-card-heading',
     'bingo-room',
-    'bingo-lobby-code',
+    'bingo-last-winner',
+    'reset-bingo-card',
+    'bingo-reset-status',
     'bingo-players'
   ]) {
     assert.match(html, new RegExp(`id="${id}"`));
@@ -132,24 +130,27 @@ test('Custom Bingo supports joining a live lobby and marking an individual card'
   assert.equal((html.match(/<td(?:\s[^>]*)?>/g) || []).length, 25);
   assert.equal((html.match(/class="bingo-cell(?:\s[^"]*)?"/g) || []).length, 25);
   assert.equal((html.match(/class="bingo-cell bingo-free-space"/g) || []).length, 1);
-  assert.match(html, /<section id="bingo-room"[\s\S]*<header class="bingo-room-header"[\s\S]*<section class="bingo-card-panel"[\s\S]*<h3>Players<\/h3>[\s\S]*<ul id="bingo-players"/);
+  assert.match(html, /<section id="bingo-room"[\s\S]*LAST BINGO WINNER[\s\S]*<section class="bingo-card-panel"[\s\S]*Reset board[\s\S]*<h3>Playing now<\/h3>[\s\S]*<ul id="bingo-players"/);
   assert.match(html, /random selection of prompts from the shared Hoedown bingo pool/);
-  assert.doesNotMatch(html, /id="create-bingo-lobby"[^>]*disabled/);
-  assert.match(html, /id="bingo-lobby-code"[^>]*Copy Bingo lobby code/);
+  assert.doesNotMatch(html, /create-bingo-lobby|join-bingo-lobby|bingo-lobby-code|leave-bingo-lobby/);
+  assert.match(html, /saved when you leave this tab/);
+  assert.match(html, /once per hour/);
   assert.match(renderer, /const isBingo = page === 'bingo'/);
   assert.match(renderer, /bingoView\.hidden = !isBingo/);
   assert.match(renderer, /renderBingoLobby\(lobby\)/);
-  assert.match(renderer, /startBingoLiveUpdates\(result\.lobby\.code\)/);
-  assert.match(renderer, /toggleBingoMark\(\{ code, cell \}\)/);
+  assert.match(renderer, /startBingoLiveUpdates\(\)/);
+  assert.match(renderer, /toggleBingoMark\(cell\)/);
+  assert.match(renderer, /updateBingoResetAvailability/);
   const bingoMarkHandler = renderer.slice(
     renderer.lastIndexOf("document.querySelectorAll('.bingo-cell')"),
-    renderer.lastIndexOf("document.getElementById('leave-bingo-lobby')")
+    renderer.lastIndexOf('window.memberApp.onUpdateStatus')
   );
   assert.ok(
     bingoMarkHandler.indexOf('renderBingoLobby(optimisticLobby)') <
-      bingoMarkHandler.indexOf('toggleBingoMark({ code, cell })')
+      bingoMarkHandler.indexOf('toggleBingoMark(cell)')
   );
-  assert.match(bingoMarkHandler, /getBingoLobby\(code\)/);
+  assert.match(bingoMarkHandler, /getBingoLobby\(\)/);
+  assert.match(renderer, /resetBingoCard\(\)/);
   assert.match(renderer, /player\.wins/);
   const styles = fs.readFileSync(path.join(appDirectory, 'styles.css'), 'utf8');
   assert.match(styles, /\.bingo-card \{ width: min\(100%, 580px\)/);
@@ -160,17 +161,16 @@ test('Custom Bingo supports joining a live lobby and marking an individual card'
     'onBingoLobbyUpdate',
     'onBingoStreamStatus',
     'rejoinBingoLobby',
-    'createBingoLobby',
-    'joinBingoLobby',
     'getBingoLobby',
-    'copyBingoLobbyCode',
     'toggleBingoMark',
-    'leaveBingoLobby'
+    'resetBingoCard'
   ]) {
     assert.match(preload, new RegExp(`${api}:`));
   }
   assert.match(main, /\/api\/member\/games\/bingo\/lobbies\/\$\{code\}\/stream/);
-  assert.match(main, /\/api\/member\/games\/bingo\/lobbies\/\$\{code\}\/marks/);
+  assert.match(main, /\/api\/member\/games\/bingo\/lobbies\/\$\{BINGO_GLOBAL_LOBBY_CODE\}\/marks/);
+  assert.match(main, /\/api\/member\/games\/bingo\/lobbies\/\$\{BINGO_GLOBAL_LOBBY_CODE\}\/reset/);
+  assert.match(main, /card\.markedAt/);
   assert.match(main, /validateBingoLobby\(data\.lobby\)/);
 });
 

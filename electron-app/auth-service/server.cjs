@@ -133,8 +133,10 @@ const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a
 const MEMBER_ID_PATTERN = /^\d{17,20}$/;
 const TIC_TAC_TOE_LOBBY_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
 const TIC_TAC_TOE_LOBBY_TTL_MS = 5 * 60 * 1000;
-const BINGO_LOBBY_TTL_MS = 24 * 60 * 60 * 1000;
 const BINGO_PLAYER_PAGE_SIZE = 50;
+const BINGO_GLOBAL_LOBBY_CODE = 'GLOBAL_BINGO';
+const BINGO_RESET_COOLDOWN_MS = 60 * 60 * 1000;
+const BINGO_PRESENCE_TTL_MS = 60 * 1000;
 const SUPPORT_REPLY_PREFIX = '📩 **Support Reply:** ';
 const TICKET_PAGE_SIZE = 50;
 const MEMBER_FIELD_LIMITS = {
@@ -630,6 +632,7 @@ function createApp({
   memberGameResults,
   memberBingoLobbies,
   memberBingoPlayers,
+  memberBingoEvents,
   memberBingoPrompts,
   devices,
   audit,
@@ -2145,14 +2148,38 @@ function createApp({
   const readBingoSession = async (req, res) => {
     const session = await readMemberSession(req, res);
     if (!session) return null;
-    if (!memberBingoLobbies || !memberBingoPlayers || !memberBingoPrompts || !memberGameResults) {
+    if (!memberBingoLobbies || !memberBingoPlayers || !memberBingoEvents ||
+        !memberBingoPrompts || !memberGameResults) {
       res.status(503).json({ error: 'Custom Bingo is not configured.' });
       return null;
     }
     return session;
   };
-  const findBingoLobby = (code, now = new Date()) =>
-    memberBingoLobbies.findOne({ code, expiresAt: { $gt: now } });
+  const findBingoLobby = (code) => code === BINGO_GLOBAL_LOBBY_CODE
+    ? memberBingoLobbies.findOne({ code: BINGO_GLOBAL_LOBBY_CODE })
+    : null;
+  const getOrCreateBingoLobby = async (now) => {
+    let lobby = await findBingoLobby(BINGO_GLOBAL_LOBBY_CODE);
+    if (lobby) return lobby;
+    lobby = {
+      _id: new ObjectId(),
+      code: BINGO_GLOBAL_LOBBY_CODE,
+      status: 'playing',
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      lastBingo: null
+    };
+    try {
+      await memberBingoLobbies.insertOne(lobby);
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      const existing = await findBingoLobby(BINGO_GLOBAL_LOBBY_CODE);
+      if (existing) return existing;
+      throw error;
+    }
+    return lobby;
+  };
   const getBingoPrompts = async () => {
     if (typeof memberBingoPrompts.aggregate === 'function') {
       const sampled = await memberBingoPrompts.aggregate([
@@ -2213,7 +2240,7 @@ function createApp({
     const now = new Date();
     const playerCursor = memberBingoPlayers.find({
       lobbyId: lobby._id,
-      expiresAt: { $gt: now }
+      presenceExpiresAt: { $gt: now }
     }).sort({ joinedAt: 1 }).limit(BINGO_PLAYER_PAGE_SIZE + 1);
     const visiblePlayers = await playerCursor.toArray();
     const hasMorePlayers = visiblePlayers.length > BINGO_PLAYER_PAGE_SIZE;
@@ -2226,14 +2253,16 @@ function createApp({
     const wins = await loadBingoWins(accountIds);
     const ownPlayer = await memberBingoPlayers.findOne({
       lobbyId: lobby._id,
-      accountId,
-      expiresAt: { $gt: now }
+      accountId
     });
     const playerCount = typeof memberBingoPlayers.countDocuments === 'function'
-      ? await memberBingoPlayers.countDocuments({ lobbyId: lobby._id, expiresAt: { $gt: now } })
+      ? await memberBingoPlayers.countDocuments({
+        lobbyId: lobby._id,
+        presenceExpiresAt: { $gt: now }
+      })
       : (await memberBingoPlayers.find({
         lobbyId: lobby._id,
-        expiresAt: { $gt: now }
+        presenceExpiresAt: { $gt: now }
       }).toArray()).length;
     return {
       code: lobby.code,
@@ -2241,7 +2270,6 @@ function createApp({
       version: lobby.version,
       createdAt: lobby.createdAt.toISOString(),
       updatedAt: lobby.updatedAt.toISOString(),
-      expiresAt: lobby.expiresAt.toISOString(),
       playerCount,
       players: players.map((player) => ({
         username: player.username,
@@ -2254,7 +2282,13 @@ function createApp({
       myCard: ownPlayer ? {
         cells: ownPlayer.cells,
         marks: ownPlayer.marks,
-        generation: ownPlayer.cardGeneration
+        markedAt: (ownPlayer.markedAt || Array(25).fill(null)).map((time) =>
+          time instanceof Date ? time.toISOString() : null),
+        generation: ownPlayer.cardGeneration,
+        createdAt: (ownPlayer.cardCreatedAt || ownPlayer.joinedAt || now).toISOString(),
+        resetAvailableAt: ownPlayer.resetAvailableAt instanceof Date
+          ? ownPlayer.resetAvailableAt.toISOString()
+          : null
       } : null,
       lastBingo: lobby.lastBingo || null
     };
@@ -2278,8 +2312,7 @@ function createApp({
       if (stream.code !== code) continue;
       const player = lobby && await memberBingoPlayers.findOne({
         lobbyId: lobby._id,
-        accountId: new ObjectId(stream.accountId),
-        expiresAt: { $gt: new Date() }
+        accountId: new ObjectId(stream.accountId)
       });
       if (!player) {
         writeBingoLobbyEvent(stream, null, null);
@@ -2291,32 +2324,54 @@ function createApp({
       }
     }
   };
-  const removeExpiredBingoMembership = async (accountId, now) => {
-    const player = await memberBingoPlayers.findOne({ accountId });
-    if (!player) return;
-    const lobby = await memberBingoLobbies.findOne({
-      _id: player.lobbyId,
-      expiresAt: { $gt: now }
-    });
-    if (!lobby || player.expiresAt <= now) {
-      await memberBingoPlayers.deleteOne({ _id: player._id });
-    }
-  };
   const refreshBingoLobby = async (lobby, now, lobbyFields = {}) => {
     const updated = await memberBingoLobbies.updateOne({
       _id: lobby._id,
-      status: 'playing',
-      expiresAt: { $gt: now }
+      status: 'playing'
     }, {
       $set: {
         ...lobbyFields,
-        updatedAt: now,
-        expiresAt: new Date(now.getTime() + BINGO_LOBBY_TTL_MS)
+        updatedAt: now
       },
       $inc: { version: 1 }
     });
     if (!updated.matchedCount) return null;
     return memberBingoLobbies.findOne({ _id: lobby._id });
+  };
+  const endBingoPresence = async (lobby, player, presenceId) => {
+    const now = new Date();
+    const cleared = await memberBingoPlayers.updateOne({
+      _id: player._id,
+      presenceId
+    }, {
+      $set: { presenceExpiresAt: new Date(0) },
+      $unset: { presenceId: '' }
+    });
+    if (!cleared.matchedCount) return;
+    const updatedLobby = await refreshBingoLobby(lobby, now);
+    if (updatedLobby) await publishBingoLobby(updatedLobby);
+  };
+  const clearExpiredBingoPresence = async (lobby) => {
+    const now = new Date();
+    const players = await memberBingoPlayers.find({ lobbyId: lobby._id }).toArray();
+    let changed = false;
+    for (const player of players) {
+      if (!player.presenceId || !(player.presenceExpiresAt instanceof Date) ||
+          player.presenceExpiresAt > now) continue;
+      const cleared = await memberBingoPlayers.updateOne({
+        _id: player._id,
+        presenceId: player.presenceId,
+        presenceExpiresAt: player.presenceExpiresAt
+      }, {
+        $set: { presenceExpiresAt: new Date(0) },
+        $unset: { presenceId: '' }
+      });
+      changed = changed || Boolean(cleared.matchedCount);
+    }
+    if (!changed) return lobby;
+    const updatedLobby = await refreshBingoLobby(lobby, now);
+    if (updatedLobby) await publishBingoLobby(updatedLobby);
+    return updatedLobby || lobby;
   };
   const removeExpiredTicTacToeMembership = async (accountId, now) => {
     const lobby = await memberTicTacToeLobbies.findOne({ 'participants.accountId': accountId });
@@ -3890,12 +3945,52 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       avatarUrl: profile.avatarUrl,
       cells: card.cells,
       marks: card.marks,
+      markedAt: Array(25).fill(null),
       cardGeneration: 0,
       version: 1,
+      cardCreatedAt: now,
+      presenceExpiresAt: new Date(0),
       joinedAt: now,
-      updatedAt: now,
-      expiresAt: new Date(now.getTime() + BINGO_LOBBY_TTL_MS)
+      updatedAt: now
     };
+  };
+  const getOrCreateBingoPlayer = async (lobby, account, now) => {
+    let player = await memberBingoPlayers.findOne({ accountId: account._id });
+    if (player) {
+      const profile = serializeMemberAccount(account);
+      const needsMigration = String(player.lobbyId) !== String(lobby._id);
+      await memberBingoPlayers.updateOne({ _id: player._id }, {
+        $set: {
+          lobbyId: lobby._id,
+          username: profile.username,
+          avatarUrl: profile.avatarUrl,
+          markedAt: Array.isArray(player.markedAt) ? player.markedAt : Array(25).fill(null),
+          cardCreatedAt: player.cardCreatedAt || player.joinedAt || now,
+          updatedAt: now
+        },
+        $unset: {
+          code: '',
+          expiresAt: '',
+          ...(needsMigration ? { presenceId: '' } : {})
+        }
+      });
+      if (needsMigration) {
+        await memberBingoPlayers.updateOne({ _id: player._id }, {
+          $set: { presenceExpiresAt: new Date(0) }
+        });
+      }
+      return memberBingoPlayers.findOne({ _id: player._id });
+    }
+    const newPlayer = await createBingoPlayer(lobby, account, now);
+    try {
+      await memberBingoPlayers.insertOne(newPlayer);
+      return newPlayer;
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      player = await memberBingoPlayers.findOne({ accountId: account._id });
+      if (!player) throw error;
+      return getOrCreateBingoPlayer(lobby, account, now);
+    }
   };
 
   app.get('/api/member/games/bingo/my-lobby', limited(120), async (req, res) => {
@@ -3903,19 +3998,10 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const session = await readBingoSession(req, res);
       if (!session) return;
       const now = new Date();
-      await removeExpiredBingoMembership(session.account._id, now);
-      const player = await memberBingoPlayers.findOne({
-        accountId: session.account._id,
-        expiresAt: { $gt: now }
-      });
-      const lobby = player ? await memberBingoLobbies.findOne({
-        _id: player.lobbyId,
-        expiresAt: { $gt: now }
-      }) : null;
+      const lobby = await getOrCreateBingoLobby(now);
+      await getOrCreateBingoPlayer(lobby, session.account, now);
       noStore(res);
-      return res.status(200).json({
-        lobby: lobby ? await serializeBingoLobby(lobby, session.account._id) : null
-      });
+      return res.status(200).json({ lobby: await serializeBingoLobby(lobby, session.account._id) });
     } catch (error) {
       return sendBingoError(res, error, 'Custom Bingo lobby lookup failed:');
     }
@@ -3926,19 +4012,26 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const session = await readBingoSession(req, res);
       if (!session) return;
       const code = String(req.params.code || '').toUpperCase();
-      if (!TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(code)) {
-        return res.status(400).json({ error: 'Enter a valid six-character lobby code.' });
-      }
+      if (code !== BINGO_GLOBAL_LOBBY_CODE) return res.status(404).json({ error: 'The shared Bingo game was not found.' });
       const now = new Date();
-      const lobby = await findBingoLobby(code, now);
-      if (!lobby) return res.status(404).json({ error: 'That Bingo lobby was not found or has expired.' });
+      const lobby = await findBingoLobby(code);
+      if (!lobby) return res.status(404).json({ error: 'The shared Bingo game was not found.' });
       const player = await memberBingoPlayers.findOne({
         lobbyId: lobby._id,
-        accountId: session.account._id,
-        expiresAt: { $gt: now }
+        accountId: session.account._id
       });
-      if (!player) return res.status(403).json({ error: 'Join this lobby before receiving game updates.' });
-      const serializedLobby = await serializeBingoLobby(lobby, session.account._id);
+      if (!player) return res.status(403).json({ error: 'Open the shared Bingo game before receiving updates.' });
+      const presenceId = new ObjectId().toHexString();
+      const activated = await memberBingoPlayers.updateOne({ _id: player._id }, {
+        $set: {
+          presenceId,
+          presenceExpiresAt: new Date(now.getTime() + BINGO_PRESENCE_TTL_MS)
+        }
+      });
+      if (!activated.matchedCount) return res.status(409).json({ error: 'Your Bingo card changed. Reopen the game.' });
+      const activeLobby = await refreshBingoLobby(lobby, now);
+      if (!activeLobby) return res.status(503).json({ error: 'The shared Bingo game could not be refreshed.' });
+      const serializedLobby = await serializeBingoLobby(activeLobby, session.account._id);
 
       noStore(res);
       res.status(200).set({
@@ -3950,8 +4043,10 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       res.flushHeaders();
       const stream = {
         code,
-        lobbyId: String(lobby._id),
+        lobbyId: String(activeLobby._id),
         accountId: String(session.account._id),
+        playerId: player._id,
+        presenceId,
         response: res,
         request: req,
         version: 0,
@@ -3959,20 +4054,29 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         checking: false
       };
       bingoStreams.add(stream);
-      writeBingoLobbyEvent(stream, lobby, serializedLobby);
-      res.on('close', () => removeBingoStream(stream));
+      writeBingoLobbyEvent(stream, activeLobby, serializedLobby);
+      res.on('close', () => {
+        removeBingoStream(stream);
+        endBingoPresence(lobby, player, presenceId).catch((error) => {
+          console.error('Could not clear Custom Bingo presence:', error);
+        });
+      });
+      publishBingoLobby(activeLobby).catch((error) => {
+        console.error('Could not publish a Custom Bingo presence update:', error);
+      });
       stream.heartbeat = setInterval(async () => {
         if (stream.checking || res.writableEnded || res.destroyed) return;
         stream.checking = true;
         try {
           res.write(': keep-alive\n\n');
-          const currentLobby = await findBingoLobby(code);
+          let currentLobby = await findBingoLobby(code);
           const currentPayload = readToken(bearerToken(req), jwtSecret);
           const account = await memberAccounts.findOne({ _id: session.account._id });
           const currentPlayer = currentLobby && await memberBingoPlayers.findOne({
+            _id: stream.playerId,
             lobbyId: currentLobby._id,
             accountId: session.account._id,
-            expiresAt: { $gt: new Date() }
+            presenceId: stream.presenceId
           });
           if (!currentPayload || currentPayload.sub !== session.payload.sub ||
               currentPayload.ver !== session.payload.ver ||
@@ -3987,11 +4091,25 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
             return;
           }
           if (!currentLobby || !currentPlayer) {
-            writeBingoLobbyEvent(stream, null, null);
             removeBingoStream(stream);
             res.end();
             return;
           }
+          const heartbeatAt = new Date();
+          const touched = await memberBingoPlayers.updateOne({
+            _id: stream.playerId,
+            presenceId: stream.presenceId
+          }, {
+            $set: {
+              presenceExpiresAt: new Date(heartbeatAt.getTime() + BINGO_PRESENCE_TTL_MS)
+            }
+          });
+          if (!touched.matchedCount) {
+            removeBingoStream(stream);
+            res.end();
+            return;
+          }
+          currentLobby = await clearExpiredBingoPresence(currentLobby);
           if (currentLobby.version > stream.version) await publishBingoLobby(currentLobby);
         } catch (error) {
           console.error('Custom Bingo live-update check failed:', error);
@@ -4012,64 +4130,10 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const session = await readBingoSession(req, res);
       if (!session) return;
       const now = new Date();
-      await removeExpiredBingoMembership(session.account._id, now);
-      const existing = await memberBingoPlayers.findOne({
-        accountId: session.account._id,
-        expiresAt: { $gt: now }
-      });
-      if (existing) {
-        return res.status(409).json({ error: `You are already in Bingo lobby ${existing.code}. Rejoin it first.` });
-      }
-      const card = await createBingoPlayerCard();
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        const code = createTicTacToeLobbyCode(crypto.randomInt);
-        const lobbyId = new ObjectId();
-        const lobby = {
-          _id: lobbyId,
-          code,
-          status: 'playing',
-          version: 1,
-          createdAt: now,
-          updatedAt: now,
-          expiresAt: new Date(now.getTime() + BINGO_LOBBY_TTL_MS),
-          lastBingo: null
-        };
-        const profile = serializeMemberAccount(session.account);
-        const player = {
-          _id: new ObjectId(),
-          lobbyId,
-          code,
-          accountId: session.account._id,
-          username: profile.username,
-          avatarUrl: profile.avatarUrl,
-          cells: card.cells,
-          marks: card.marks,
-          cardGeneration: 0,
-          version: 1,
-          joinedAt: now,
-          updatedAt: now,
-          expiresAt: new Date(now.getTime() + BINGO_LOBBY_TTL_MS)
-        };
-        try {
-          await memberBingoLobbies.insertOne(lobby);
-          try {
-            await memberBingoPlayers.insertOne(player);
-          } catch (error) {
-            await memberBingoLobbies.deleteOne({ _id: lobbyId });
-            throw error;
-          }
-          const serialized = await serializeBingoLobby(lobby, session.account._id);
-          noStore(res);
-          return res.status(200).json({ lobby: serialized });
-        } catch (error) {
-          if (error.code === 11000 && !await memberBingoLobbies.findOne({ code })) continue;
-          if (error.code === 11000) {
-            return res.status(409).json({ error: 'You are already in another Bingo lobby.' });
-          }
-          throw error;
-        }
-      }
-      return res.status(503).json({ error: 'Could not create a unique Bingo lobby code. Try again.' });
+      const lobby = await getOrCreateBingoLobby(now);
+      await getOrCreateBingoPlayer(lobby, session.account, now);
+      noStore(res);
+      return res.status(200).json({ lobby: await serializeBingoLobby(lobby, session.account._id) });
     } catch (error) {
       return sendBingoError(res, error, 'Custom Bingo lobby creation failed:');
     }
@@ -4080,47 +4144,13 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const session = await readBingoSession(req, res);
       if (!session) return;
       const code = String(req.params.code || '').toUpperCase();
-      if (!TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(code)) {
-        return res.status(400).json({ error: 'Enter a valid six-character lobby code.' });
-      }
+      if (code !== BINGO_GLOBAL_LOBBY_CODE) return res.status(404).json({ error: 'The shared Bingo game was not found.' });
       const now = new Date();
-      await removeExpiredBingoMembership(session.account._id, now);
-      const lobby = await findBingoLobby(code, now);
-      if (!lobby) return res.status(404).json({ error: 'That Bingo lobby was not found or has expired.' });
-      const existing = await memberBingoPlayers.findOne({
-        accountId: session.account._id,
-        expiresAt: { $gt: now }
-      });
-      if (existing) {
-        if (String(existing.lobbyId) !== String(lobby._id)) {
-          return res.status(409).json({ error: `You are already in Bingo lobby ${existing.code}. Leave it before joining another.` });
-        }
-        await memberBingoPlayers.updateOne({ _id: existing._id }, {
-          $set: { expiresAt: new Date(now.getTime() + BINGO_LOBBY_TTL_MS), updatedAt: now }
-        });
-        const refreshedLobby = await refreshBingoLobby(lobby, now);
-        return res.status(200).json({
-          lobby: refreshedLobby
-            ? await serializeBingoLobby(refreshedLobby, session.account._id)
-            : null
-        });
-      }
-      const player = await createBingoPlayer(lobby, session.account, now);
-      player.code = code;
-      try {
-        await memberBingoPlayers.insertOne(player);
-      } catch (error) {
-        if (error.code === 11000) return res.status(409).json({ error: 'You are already in another Bingo lobby.' });
-        throw error;
-      }
-      const updatedLobby = await refreshBingoLobby(lobby, now);
-      if (!updatedLobby) {
-        await memberBingoPlayers.deleteOne({ _id: player._id });
-        return res.status(404).json({ error: 'That Bingo lobby was closed before you joined.' });
-      }
-      await publishBingoLobby(updatedLobby);
+      const lobby = await findBingoLobby(code);
+      if (!lobby) return res.status(404).json({ error: 'The shared Bingo game was not found.' });
+      await getOrCreateBingoPlayer(lobby, session.account, now);
       return res.status(200).json({
-        lobby: await serializeBingoLobby(updatedLobby, session.account._id)
+        lobby: await serializeBingoLobby(lobby, session.account._id)
       });
     } catch (error) {
       return sendBingoError(res, error, 'Custom Bingo lobby join failed:');
@@ -4132,17 +4162,14 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const session = await readBingoSession(req, res);
       if (!session) return;
       const code = String(req.params.code || '').toUpperCase();
-      if (!TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(code)) {
-        return res.status(400).json({ error: 'Enter a valid six-character lobby code.' });
-      }
+      if (code !== BINGO_GLOBAL_LOBBY_CODE) return res.status(404).json({ error: 'The shared Bingo game was not found.' });
       const lobby = await findBingoLobby(code);
-      if (!lobby) return res.status(404).json({ error: 'That Bingo lobby was not found or has expired.' });
+      if (!lobby) return res.status(404).json({ error: 'The shared Bingo game was not found.' });
       const player = await memberBingoPlayers.findOne({
         lobbyId: lobby._id,
-        accountId: session.account._id,
-        expiresAt: { $gt: new Date() }
+        accountId: session.account._id
       });
-      if (!player) return res.status(403).json({ error: 'Join this lobby before viewing its game.' });
+      if (!player) return res.status(403).json({ error: 'Open the shared Bingo game before viewing your card.' });
       noStore(res);
       return res.status(200).json({
         lobby: await serializeBingoLobby(lobby, session.account._id)
@@ -4158,40 +4185,43 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       if (!session) return;
       const code = String(req.params.code || '').toUpperCase();
       const cell = req.body?.cell;
-      if (!TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(code)) {
-        return res.status(400).json({ error: 'Enter a valid six-character lobby code.' });
-      }
+      if (code !== BINGO_GLOBAL_LOBBY_CODE) return res.status(404).json({ error: 'The shared Bingo game was not found.' });
       if (!Number.isInteger(cell) || cell < 0 || cell > 24 || cell === BINGO_FREE_INDEX) {
         return res.status(400).json({ error: 'Choose a valid, non-free Bingo square.' });
       }
       const now = new Date();
-      const lobby = await findBingoLobby(code, now);
-      if (!lobby) return res.status(404).json({ error: 'That Bingo lobby was not found or has expired.' });
+      const lobby = await findBingoLobby(code);
+      if (!lobby) return res.status(404).json({ error: 'The shared Bingo game was not found.' });
       const player = await memberBingoPlayers.findOne({
         lobbyId: lobby._id,
-        accountId: session.account._id,
-        expiresAt: { $gt: now }
+        accountId: session.account._id
       });
-      if (!player) return res.status(403).json({ error: 'Join this lobby before marking a square.' });
+      if (!player) return res.status(403).json({ error: 'Open the shared Bingo game before marking your card.' });
       const marks = [...player.marks];
       marks[cell] = !marks[cell];
       marks[BINGO_FREE_INDEX] = true;
+      const markedAt = Array.isArray(player.markedAt) ? [...player.markedAt] : Array(25).fill(null);
+      markedAt[cell] = marks[cell] ? now : null;
       const winningLine = findBingoLine(marks);
       const completedCard = Boolean(winningLine);
       const nextCard = completedCard ? await createBingoPlayerCard() : null;
       const nextPlayerState = completedCard
-        ? { cells: nextCard.cells, marks: nextCard.marks, cardGeneration: player.cardGeneration + 1 }
-        : { marks };
+        ? {
+          cells: nextCard.cells,
+          marks: nextCard.marks,
+          markedAt: Array(25).fill(null),
+          cardGeneration: player.cardGeneration + 1,
+          cardCreatedAt: now
+        }
+        : { marks, markedAt };
       const playerUpdate = await memberBingoPlayers.updateOne({
         _id: player._id,
         version: player.version,
-        cardGeneration: player.cardGeneration,
-        expiresAt: { $gt: now }
+        cardGeneration: player.cardGeneration
       }, {
         $set: {
           ...nextPlayerState,
-          updatedAt: now,
-          expiresAt: new Date(now.getTime() + BINGO_LOBBY_TTL_MS)
+          updatedAt: now
         },
         $inc: { version: 1 }
       });
@@ -4207,17 +4237,33 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
             accountId: session.account._id,
             outcome: 'win',
             lobbyId: lobby._id,
+            cardGeneration: player.cardGeneration,
+            cardCreatedAt: player.cardCreatedAt || player.joinedAt,
             completedAt: now
           });
         } catch (error) {
           if (error.code !== 11000) throw error;
         }
       }
+      await memberBingoEvents.insertOne({
+        accountId: session.account._id,
+        lobbyId: lobby._id,
+        playerId: player._id,
+        cardGeneration: player.cardGeneration,
+        action: marks[cell] ? 'mark' : 'unmark',
+        cell,
+        markedAt: marks[cell] ? now : null,
+        cardCreatedAt: player.cardCreatedAt || player.joinedAt,
+        elapsedMs: Math.max(0, now.getTime() -
+          (player.cardCreatedAt || player.joinedAt || now).getTime()),
+        completedCard,
+        createdAt: now
+      });
       const updatedLobby = await refreshBingoLobby(lobby, now, completedCard
         ? { lastBingo: { username: player.username, completedAt: now } }
         : {});
       if (!updatedLobby) {
-        return res.status(404).json({ error: 'That Bingo lobby expired while you were marking your card.' });
+        return res.status(503).json({ error: 'The shared Bingo game changed while you were marking your card.' });
       }
       const currentLobby = await memberBingoLobbies.findOne({ _id: lobby._id });
       await publishBingoLobby(currentLobby);
@@ -4231,46 +4277,83 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.post('/api/member/games/bingo/lobbies/:code/reset', limited(20), async (req, res) => {
+    try {
+      const session = await readBingoSession(req, res);
+      if (!session) return;
+      const code = String(req.params.code || '').toUpperCase();
+      if (code !== BINGO_GLOBAL_LOBBY_CODE) return res.status(404).json({ error: 'The shared Bingo game was not found.' });
+      const now = new Date();
+      const lobby = await findBingoLobby(code);
+      if (!lobby) return res.status(404).json({ error: 'The shared Bingo game was not found.' });
+      const player = await memberBingoPlayers.findOne({
+        lobbyId: lobby._id,
+        accountId: session.account._id
+      });
+      if (!player) return res.status(403).json({ error: 'Open the shared Bingo game before resetting your card.' });
+      if (player.resetAvailableAt instanceof Date && player.resetAvailableAt > now) {
+        return res.status(429).json({
+          error: `You can reset your Bingo card again at ${player.resetAvailableAt.toISOString()}.`
+        });
+      }
+      const card = await createBingoPlayerCard();
+      const resetAvailableAt = new Date(now.getTime() + BINGO_RESET_COOLDOWN_MS);
+      const updated = await memberBingoPlayers.updateOne({
+        _id: player._id,
+        version: player.version,
+        cardGeneration: player.cardGeneration
+      }, {
+        $set: {
+          cells: card.cells,
+          marks: card.marks,
+          markedAt: Array(25).fill(null),
+          cardGeneration: player.cardGeneration + 1,
+          cardCreatedAt: now,
+          resetAvailableAt,
+          updatedAt: now
+        },
+        $inc: { version: 1 }
+      });
+      if (!updated.matchedCount) {
+        return res.status(409).json({ error: 'Your Bingo card changed. Refresh and try again.' });
+      }
+      await memberBingoEvents.insertOne({
+        accountId: session.account._id,
+        lobbyId: lobby._id,
+        playerId: player._id,
+        cardGeneration: player.cardGeneration,
+        action: 'reset',
+        cardCreatedAt: player.cardCreatedAt || player.joinedAt,
+        elapsedMs: Math.max(0, now.getTime() -
+          (player.cardCreatedAt || player.joinedAt || now).getTime()),
+        createdAt: now
+      });
+      const updatedLobby = await refreshBingoLobby(lobby, now);
+      if (!updatedLobby) return res.status(503).json({ error: 'The shared Bingo game could not be refreshed.' });
+      await publishBingoLobby(updatedLobby);
+      noStore(res);
+      return res.status(200).json({
+        lobby: await serializeBingoLobby(updatedLobby, session.account._id)
+      });
+    } catch (error) {
+      return sendBingoError(res, error, 'Custom Bingo card reset failed:');
+    }
+  });
+
   app.post('/api/member/games/bingo/lobbies/:code/leave', limited(40), async (req, res) => {
     try {
       const session = await readBingoSession(req, res);
       if (!session) return;
       const code = String(req.params.code || '').toUpperCase();
-      if (!TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(code)) {
-        return res.status(400).json({ error: 'Enter a valid six-character lobby code.' });
-      }
-      const now = new Date();
-      const lobby = await findBingoLobby(code, now);
-      if (!lobby) return res.status(404).json({ error: 'That Bingo lobby was not found or has expired.' });
+      if (code !== BINGO_GLOBAL_LOBBY_CODE) return res.status(404).json({ error: 'The shared Bingo game was not found.' });
+      const lobby = await findBingoLobby(code);
+      if (!lobby) return res.status(404).json({ error: 'The shared Bingo game was not found.' });
       const player = await memberBingoPlayers.findOne({
         lobbyId: lobby._id,
         accountId: session.account._id
       });
-      if (!player) return res.status(403).json({ error: 'You are not in this Bingo lobby.' });
-      await memberBingoPlayers.deleteOne({ _id: player._id });
-      const refreshedLobby = await refreshBingoLobby(lobby, now);
-      if (!refreshedLobby) {
-        noStore(res);
-        return res.status(200).json({ left: true, lobby: null });
-      }
-      const remainingPlayers = await memberBingoPlayers.countDocuments({
-        lobbyId: lobby._id,
-        expiresAt: { $gt: now }
-      });
-      if (remainingPlayers === 0) {
-        const deleted = await memberBingoLobbies.deleteOne({
-          _id: lobby._id,
-          version: refreshedLobby.version
-        });
-        if (deleted.deletedCount) {
-          await memberBingoPlayers.deleteMany({ lobbyId: lobby._id });
-          await publishBingoLobby(null, code);
-          noStore(res);
-          return res.status(200).json({ left: true, lobby: null });
-        }
-      }
-      const currentLobby = await memberBingoLobbies.findOne({ _id: lobby._id });
-      if (currentLobby) await publishBingoLobby(currentLobby);
+      if (!player) return res.status(403).json({ error: 'You do not have a saved card in this Bingo game.' });
+      if (player.presenceId) await endBingoPresence(lobby, player, player.presenceId);
       noStore(res);
       return res.status(200).json({ left: true, lobby: null });
     } catch (error) {
@@ -7055,6 +7138,7 @@ async function createRuntime({
     const memberGameResults = gamesDatabase.collection('memberGameResults');
     const memberBingoLobbies = gamesDatabase.collection('memberBingoLobbies');
     const memberBingoPlayers = gamesDatabase.collection('memberBingoPlayers');
+    const memberBingoEvents = gamesDatabase.collection('memberBingoEvents');
     const memberBingoPrompts = gamesDatabase.collection('memberBingoPrompts');
     const devices = database.collection('userDevices');
     const audit = database.collection('adminAudit');
@@ -7946,6 +8030,8 @@ async function createRuntime({
     await memberBingoPlayers.createIndex({ accountId: 1 }, { unique: true });
     await memberBingoPlayers.createIndex({ lobbyId: 1, joinedAt: 1 });
     await memberBingoPlayers.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+    await memberBingoEvents.createIndex({ accountId: 1, createdAt: -1 });
+    await memberBingoEvents.createIndex({ lobbyId: 1, createdAt: -1 });
     await memberBingoPrompts.createIndex({ normalizedText: 1 }, { unique: true });
     await memberBingoPrompts.createIndex({ active: 1 });
     const bingoPromptSeed = await seedBingoTestPromptsIfMissing(memberBingoPrompts);
@@ -8055,6 +8141,7 @@ async function createRuntime({
       memberGameResults,
       memberBingoLobbies,
       memberBingoPlayers,
+      memberBingoEvents,
       memberBingoPrompts,
       devices,
       audit,

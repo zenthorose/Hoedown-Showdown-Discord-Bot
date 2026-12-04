@@ -303,6 +303,7 @@ async function withServer(run, options = {}) {
   const memberGameResults = new MemoryCollection();
   const memberBingoLobbies = new MemoryCollection();
   const memberBingoPlayers = new MemoryCollection();
+  const memberBingoEvents = new MemoryCollection();
   const memberBingoPrompts = new MemoryCollection(options.bingoPrompts || []);
   const devices = new MemoryCollection();
   const audit = new MemoryCollection();
@@ -355,6 +356,7 @@ async function withServer(run, options = {}) {
     memberGameResults,
     memberBingoLobbies,
     memberBingoPlayers,
+    memberBingoEvents,
     memberBingoPrompts,
     devices,
     audit,
@@ -417,6 +419,7 @@ async function withServer(run, options = {}) {
       memberGameResults,
       memberBingoLobbies,
       memberBingoPlayers,
+      memberBingoEvents,
       memberBingoPrompts,
       devices,
       adminSessions,
@@ -2221,7 +2224,7 @@ test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, an
   }, { memberAccountDocuments: accounts });
 });
 
-test('Custom Bingo cards are private, toggle marks, allow repeated winners, and clean up empty lobbies', async () => {
+test('Custom Bingo shares one active lobby while preserving each member card and timestamping marks', async () => {
   const accounts = await Promise.all([
     memberAccount({ username: 'bingo.one', discordUsername: 'Bingo One' }),
     memberAccount({
@@ -2240,7 +2243,13 @@ test('Custom Bingo cards are private, toggle marks, allow repeated winners, and 
     text: `Bingo prompt ${index + 1}`,
     active: true
   }));
-  await withServer(async ({ baseUrl, memberBingoLobbies, memberGameResults }) => {
+  await withServer(async ({
+    baseUrl,
+    memberBingoLobbies,
+    memberBingoPlayers,
+    memberBingoEvents,
+    memberGameResults
+  }) => {
     const signIn = async (account) => {
       const response = await fetch(`${baseUrl}/api/member/auth/login`, {
         method: 'POST',
@@ -2255,18 +2264,26 @@ test('Custom Bingo cards are private, toggle marks, allow repeated winners, and 
       authorization: `Bearer ${token}`,
       ...(contentType ? { 'content-type': 'application/json' } : {})
     });
-    const createdResponse = await fetch(`${baseUrl}/api/member/games/bingo/lobbies`, {
+    const createCard = (token) => fetch(`${baseUrl}/api/member/games/bingo/lobbies`, {
       method: 'POST',
-      headers: auth(hostToken)
+      headers: auth(token)
     });
+    const createdResponse = await createCard(hostToken);
     assert.equal(createdResponse.status, 200);
     const created = (await createdResponse.json()).lobby;
+    const secondCardResponse = await createCard(secondToken);
+    assert.equal(secondCardResponse.status, 200);
+    const secondCard = (await secondCardResponse.json()).lobby;
+    assert.equal(secondCard.code, created.code);
+    assert.equal(memberBingoLobbies.items.length, 1);
+    assert.equal(memberBingoPlayers.items.length, 2);
     assert.equal(created.status, 'playing');
-    assert.equal(created.playerCount, 1);
-    assert.equal(created.players[0].isYou, true);
+    assert.equal(created.playerCount, 0);
     assert.equal(created.myCard.cells.length, 25);
     assert.equal(created.myCard.cells[12], 'FREE');
     assert.equal(created.myCard.marks[12], true);
+    assert.equal(created.myCard.markedAt.length, 25);
+    assert.equal(created.myCard.markedAt[12], null);
     assert.equal(created.myWins, 0);
 
     const streamResponse = await fetch(
@@ -2294,17 +2311,34 @@ test('Custom Bingo cards are private, toggle marks, allow repeated winners, and 
     const initialEvent = await readStreamEvent();
     assert.equal(initialEvent.code, created.code);
     assert.equal(initialEvent.lobby.playerCount, 1);
+    assert.equal(initialEvent.lobby.players[0].isYou, true);
 
-    const joinResponse = await fetch(
-      `${baseUrl}/api/member/games/bingo/lobbies/${created.code}/join`,
-      { method: 'POST', headers: auth(secondToken) }
+    const secondStreamResponse = await fetch(
+      `${baseUrl}/api/member/games/bingo/lobbies/${created.code}/stream`,
+      { headers: auth(secondToken) }
     );
-    assert.equal(joinResponse.status, 200);
-    const joined = (await joinResponse.json()).lobby;
-    assert.equal(joined.playerCount, 2);
-    assert.equal(joined.players.find((player) => player.isYou).username, 'Bingo Two');
+    assert.equal(secondStreamResponse.status, 200);
+    const secondStreamReader = secondStreamResponse.body.getReader();
+    const secondStreamDecoder = new TextDecoder();
+    let secondStreamBuffer = '';
+    const readSecondStreamEvent = async () => {
+      while (true) {
+        const boundary = secondStreamBuffer.indexOf('\n\n');
+        if (boundary !== -1) {
+          const event = secondStreamBuffer.slice(0, boundary);
+          secondStreamBuffer = secondStreamBuffer.slice(boundary + 2);
+          return JSON.parse(event.split('\n').find((line) => line.startsWith('data: ')).slice(6));
+        }
+        const { done, value } = await secondStreamReader.read();
+        assert.equal(done, false);
+        secondStreamBuffer += secondStreamDecoder.decode(value, { stream: true });
+      }
+    };
+    const secondInitialEvent = await readSecondStreamEvent();
+    assert.equal(secondInitialEvent.lobby.playerCount, 2);
     const liveJoinEvent = await readStreamEvent();
     assert.equal(liveJoinEvent.lobby.playerCount, 2);
+    assert.equal(liveJoinEvent.lobby.players.length, 2);
     const forbiddenRead = await fetch(
       `${baseUrl}/api/member/games/bingo/lobbies/${created.code}`,
       { headers: auth(outsiderToken) }
@@ -2323,13 +2357,22 @@ test('Custom Bingo cards are private, toggle marks, allow repeated winners, and 
     assert.equal(freeMark.status, 400);
     const firstMark = await mark(hostToken, created.code, 0);
     assert.equal(firstMark.status, 200);
-    assert.equal((await firstMark.json()).lobby.myCard.marks[0], true);
+    const firstMarkLobby = (await firstMark.json()).lobby;
+    assert.equal(firstMarkLobby.myCard.marks[0], true);
+    assert.ok(firstMarkLobby.myCard.markedAt[0]);
+    const markEvent = memberBingoEvents.items.find((item) =>
+      item.accountId.equals(accounts[0]._id) && item.action === 'mark' && item.cell === 0);
+    assert.ok(markEvent.createdAt instanceof Date);
+    assert.equal(markEvent.markedAt.getTime(), Date.parse(firstMarkLobby.myCard.markedAt[0]));
     const liveMarkEvent = await readStreamEvent();
     assert.equal(liveMarkEvent.lobby.myCard.marks[0], true);
-    await streamReader.cancel();
     const unmark = await mark(hostToken, created.code, 0);
     assert.equal(unmark.status, 200);
-    assert.equal((await unmark.json()).lobby.myCard.marks[0], false);
+    const unmarkedLobby = (await unmark.json()).lobby;
+    assert.equal(unmarkedLobby.myCard.marks[0], false);
+    assert.equal(unmarkedLobby.myCard.markedAt[0], null);
+    assert.ok(memberBingoEvents.items.some((item) =>
+      item.accountId.equals(accounts[0]._id) && item.action === 'unmark' && item.cell === 0));
 
     let completed;
     for (const cell of [0, 1, 2, 3, 4]) completed = await mark(hostToken, created.code, cell);
@@ -2338,6 +2381,7 @@ test('Custom Bingo cards are private, toggle marks, allow repeated winners, and 
     assert.equal(hostLobby.myWins, 1);
     assert.equal(hostLobby.myCard.generation, 1);
     assert.equal(hostLobby.playerCount, 2);
+    assert.ok(hostLobby.lastBingo.completedAt);
     assert.equal(memberBingoLobbies.items.length, 1);
     assert.equal((await memberGameResults.find({
       gameType: 'bingo',
@@ -2345,10 +2389,16 @@ test('Custom Bingo cards are private, toggle marks, allow repeated winners, and 
       outcome: 'win'
     }).toArray()).length, 1);
 
+    let secondLobby;
     for (const cell of [0, 1, 2, 3, 4]) {
       const response = await mark(secondToken, created.code, cell);
       assert.equal(response.status, 200);
+      secondLobby = (await response.json()).lobby;
     }
+    const savedMarkResponse = await mark(secondToken, created.code, 6);
+    assert.equal(savedMarkResponse.status, 200);
+    secondLobby = (await savedMarkResponse.json()).lobby;
+    assert.equal(secondLobby.myCard.marks[6], true);
     const hostRefresh = await fetch(
       `${baseUrl}/api/member/games/bingo/lobbies/${created.code}`,
       { headers: auth(hostToken) }
@@ -2357,24 +2407,99 @@ test('Custom Bingo cards are private, toggle marks, allow repeated winners, and 
     assert.equal(hostLobby.myWins, 1);
     assert.equal(hostLobby.players.find((player) => player.username === 'Bingo Two').wins, 1);
 
-    const leave = async (token) => fetch(
-      `${baseUrl}/api/member/games/bingo/lobbies/${created.code}/leave`,
-      { method: 'POST', headers: auth(token) }
+    await secondStreamReader.cancel();
+    let activeRosterAfterClose;
+    for (let index = 0; index < 20; index += 1) {
+      activeRosterAfterClose = await readStreamEvent();
+      if (activeRosterAfterClose.lobby.playerCount === 1) break;
+    }
+    assert.equal(activeRosterAfterClose.lobby.playerCount, 1);
+    const savedSecondCardResponse = await fetch(
+      `${baseUrl}/api/member/games/bingo/my-lobby`,
+      { headers: auth(secondToken) }
     );
-    assert.equal((await leave(secondToken)).status, 200);
-    assert.equal((await leave(hostToken)).status, 200);
-    assert.equal(memberBingoLobbies.items.length, 0);
+    assert.equal(savedSecondCardResponse.status, 200);
+    const savedSecondCard = (await savedSecondCardResponse.json()).lobby;
+    assert.deepEqual(savedSecondCard.myCard.cells, secondLobby.myCard.cells);
+    assert.deepEqual(savedSecondCard.myCard.marks, secondLobby.myCard.marks);
+    assert.equal(savedSecondCard.playerCount, 1);
+    assert.equal(memberBingoPlayers.items.length, 2);
+    await streamReader.cancel();
   }, { memberAccountDocuments: accounts, bingoPrompts });
 });
 
-test('Custom Bingo creation reports an insufficient active prompt pool', async () => {
+test('Custom Bingo manual resets use a one-hour cooldown that natural wins do not bypass', async () => {
+  const account = await memberAccount({ username: 'bingo.reset' });
+  const bingoPrompts = Array.from({ length: 24 }, (_, index) => ({
+    normalizedText: `reset-prompt-${index + 1}`,
+    text: `Reset prompt ${index + 1}`,
+    active: true
+  }));
+  await withServer(async ({ baseUrl, memberBingoEvents, memberGameResults }) => {
+    const login = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+    });
+    const { token } = await login.json();
+    const auth = { authorization: `Bearer ${token}` };
+    const createdResponse = await fetch(`${baseUrl}/api/member/games/bingo/lobbies`, {
+      method: 'POST',
+      headers: auth
+    });
+    const created = (await createdResponse.json()).lobby;
+    const reset = () => fetch(
+      `${baseUrl}/api/member/games/bingo/lobbies/${created.code}/reset`,
+      { method: 'POST', headers: auth }
+    );
+    const firstReset = await reset();
+    assert.equal(firstReset.status, 200);
+    let lobby = (await firstReset.json()).lobby;
+    assert.equal(lobby.myCard.generation, 1);
+    assert.equal(lobby.myCard.marks.filter(Boolean).length, 1);
+    const resetAvailableAt = lobby.myCard.resetAvailableAt;
+    const resetEvent = memberBingoEvents.items.find((item) => item.action === 'reset');
+    assert.ok(resetEvent);
+    assert.equal(
+      Date.parse(lobby.myCard.resetAvailableAt) - resetEvent.createdAt.getTime(),
+      60 * 60 * 1000
+    );
+    const cooldownResponse = await reset();
+    assert.equal(cooldownResponse.status, 429);
+
+    const mark = async (cell) => fetch(
+      `${baseUrl}/api/member/games/bingo/lobbies/${created.code}/marks`,
+      {
+        method: 'POST',
+        headers: { ...auth, 'content-type': 'application/json' },
+        body: JSON.stringify({ cell })
+      }
+    );
+    for (const cell of [0, 1, 2, 3, 4]) {
+      const response = await mark(cell);
+      assert.equal(response.status, 200);
+      lobby = (await response.json()).lobby;
+    }
+    assert.equal(lobby.myWins, 1);
+    assert.equal(lobby.myCard.generation, 2);
+    assert.equal(lobby.myCard.resetAvailableAt, resetAvailableAt);
+    assert.equal((await reset()).status, 429);
+    assert.equal((await memberGameResults.find({
+      gameType: 'bingo',
+      accountId: account._id,
+      outcome: 'win'
+    }).toArray()).length, 1);
+  }, { memberAccountDocuments: [account], bingoPrompts });
+});
+
+test('Custom Bingo reports an insufficient active prompt pool without creating a player card', async () => {
   const account = await memberAccount({ username: 'bingo.pool' });
   const bingoPrompts = Array.from({ length: 23 }, (_, index) => ({
     normalizedText: `prompt-${index + 1}`,
     text: `Bingo prompt ${index + 1}`,
     active: true
   }));
-  await withServer(async ({ baseUrl, memberBingoLobbies }) => {
+  await withServer(async ({ baseUrl, memberBingoLobbies, memberBingoPlayers }) => {
     const login = await fetch(`${baseUrl}/api/member/auth/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -2387,7 +2512,8 @@ test('Custom Bingo creation reports an insufficient active prompt pool', async (
     });
     assert.equal(response.status, 503);
     assert.match((await response.json()).error, /at least 24 active prompts/);
-    assert.equal(memberBingoLobbies.items.length, 0);
+    assert.equal(memberBingoLobbies.items.length, 1);
+    assert.equal(memberBingoPlayers.items.length, 0);
   }, { memberAccountDocuments: [account], bingoPrompts });
 });
 
