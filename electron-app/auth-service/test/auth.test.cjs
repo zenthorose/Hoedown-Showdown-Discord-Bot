@@ -299,7 +299,7 @@ async function withServer(run, options = {}) {
   };
   const users = new MemoryCollection([user]);
   const memberAccounts = new MemoryCollection(options.memberAccountDocuments || []);
-  const memberGameLobbies = new MemoryCollection();
+  const memberTicTacToeLobbies = new MemoryCollection();
   const memberGameResults = new MemoryCollection();
   const memberBingoLobbies = new MemoryCollection();
   const memberBingoPlayers = new MemoryCollection();
@@ -351,7 +351,7 @@ async function withServer(run, options = {}) {
   const app = createApp({
     teamAccounts: users,
     memberAccounts,
-    memberGameLobbies,
+    memberTicTacToeLobbies,
     memberGameResults,
     memberBingoLobbies,
     memberBingoPlayers,
@@ -413,7 +413,7 @@ async function withServer(run, options = {}) {
       user,
       users,
       memberAccounts,
-      memberGameLobbies,
+      memberTicTacToeLobbies,
       memberGameResults,
       memberBingoLobbies,
       memberBingoPlayers,
@@ -1958,7 +1958,7 @@ test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, an
       discordUsername: 'Player Four'
     })
   ]);
-  await withServer(async ({ baseUrl, memberGameLobbies }) => {
+  await withServer(async ({ baseUrl, memberTicTacToeLobbies }) => {
     const signIn = async (account) => {
       const response = await fetch(`${baseUrl}/api/member/auth/login`, {
         method: 'POST',
@@ -2190,7 +2190,7 @@ test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, an
     );
     assert.equal(leavePlayer.status, 200);
     assert.equal((await leavePlayer.json()).lobby, null);
-    const waiting = memberGameLobbies.items[0];
+    const waiting = memberTicTacToeLobbies.items[0];
     assert.equal(waiting.participants.length, 2);
     assert.equal(waiting.status, 'waiting');
     assert.equal(waiting.currentTurn, null);
@@ -2204,8 +2204,8 @@ test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, an
     );
     assert.equal(leaveSpectator.status, 200);
     assert.equal((await leaveSpectator.json()).lobby, null);
-    assert.equal(memberGameLobbies.items[0].participants.length, 1);
-    assert.equal(memberGameLobbies.items[0].participants[0].role, 'player');
+    assert.equal(memberTicTacToeLobbies.items[0].participants.length, 1);
+    assert.equal(memberTicTacToeLobbies.items[0].participants[0].role, 'player');
 
     const leaveSecond = await fetch(
       `${baseUrl}/api/member/games/tictactoe/lobbies/${created.code}/leave`,
@@ -2213,7 +2213,7 @@ test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, an
     );
     assert.equal(leaveSecond.status, 200);
     assert.equal((await leaveSecond.json()).lobby, null);
-    assert.equal(memberGameLobbies.items.length, 0);
+    assert.equal(memberTicTacToeLobbies.items.length, 0);
     const noReconnection = await fetch(`${baseUrl}/api/member/games/tictactoe/my-lobby`, {
       headers: auth(hostToken)
     });
