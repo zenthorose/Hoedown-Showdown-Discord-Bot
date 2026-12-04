@@ -7,6 +7,8 @@ them complete when finished.
 IN PROGRESS
 
 PENDING
+- [ ] Remove the temporary Custom Bingo Prompt 1-100 startup seeder and test
+  prompts from `Games.memberBingoPrompts` once the real prompt pool is ready.
 - [x] (2026-12-04) Add Tic-Tac-Toe head-to-head player avatars and names,
   per-member wins/losses/ties tracking.
 - [ ] Add an option to hide a member's Tic-Tac-Toe record.

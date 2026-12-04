@@ -24,6 +24,7 @@ const {
   normalizeNotificationSettings
 } = require('./notification-settings.cjs');
 const { classifyTicketChange } = require('./ticket-notifications.cjs');
+const { seedBingoTestPromptsIfMissing } = require('./bingo-test-prompts.cjs');
 const {
   ensureAuditPermanence,
   withPermanentAuditTimestamp
@@ -7947,6 +7948,10 @@ async function createRuntime({
     await memberBingoPlayers.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
     await memberBingoPrompts.createIndex({ normalizedText: 1 }, { unique: true });
     await memberBingoPrompts.createIndex({ active: 1 });
+    const bingoPromptSeed = await seedBingoTestPromptsIfMissing(memberBingoPrompts);
+    if (bingoPromptSeed.insertedCount > 0) {
+      console.info(`[custom-bingo-test-prompts] Seeded ${bingoPromptSeed.insertedCount} active test prompts.`);
+    }
     await devices.createIndex({ userId: 1, deviceId: 1 }, { unique: true });
     await devices.createIndex({ userId: 1, lastSeenAt: -1 });
     await ensureAuditPermanence(audit);
