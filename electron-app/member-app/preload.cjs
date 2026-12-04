@@ -35,6 +35,27 @@ contextBridge.exposeInMainWorld('memberApp', {
   resetTicTacToeGame: (code) => ipcRenderer.invoke('member:tictactoe-reset-game', code),
   setTicTacToeRole: (values) => ipcRenderer.invoke('member:tictactoe-set-role', values),
   leaveTicTacToeLobby: (code) => ipcRenderer.invoke('member:tictactoe-leave-lobby', code),
+  startBingoLiveUpdates: (code) => ipcRenderer.send('member:bingo-watch-lobby', code),
+  stopBingoLiveUpdates: () => ipcRenderer.send('member:bingo-stop-live-updates'),
+  onBingoLobbyUpdate: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('Custom Bingo update callback must be a function.');
+    const listener = (_event, update) => callback(update);
+    ipcRenderer.on('member:bingo-lobby-update', listener);
+    return () => ipcRenderer.removeListener('member:bingo-lobby-update', listener);
+  },
+  onBingoStreamStatus: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('Custom Bingo status callback must be a function.');
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('member:bingo-stream-status', listener);
+    return () => ipcRenderer.removeListener('member:bingo-stream-status', listener);
+  },
+  rejoinBingoLobby: () => ipcRenderer.invoke('member:bingo-rejoin-lobby'),
+  createBingoLobby: () => ipcRenderer.invoke('member:bingo-create-lobby'),
+  joinBingoLobby: (code) => ipcRenderer.invoke('member:bingo-join-lobby', code),
+  getBingoLobby: (code) => ipcRenderer.invoke('member:bingo-get-lobby', code),
+  copyBingoLobbyCode: (code) => ipcRenderer.invoke('member:bingo-copy-lobby-code', code),
+  toggleBingoMark: (values) => ipcRenderer.invoke('member:bingo-toggle-mark', values),
+  leaveBingoLobby: (code) => ipcRenderer.invoke('member:bingo-leave-lobby', code),
   logout: () => ipcRenderer.invoke('member:logout'),
   checkForUpdates: () => ipcRenderer.invoke('member:check-updates'),
   downloadUpdate: () => ipcRenderer.invoke('member:download-update'),

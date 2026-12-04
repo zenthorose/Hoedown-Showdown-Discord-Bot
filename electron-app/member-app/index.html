@@ -167,6 +167,10 @@
                 <button id="leave-tictactoe-lobby" class="secondary" type="button">Leave lobby</button>
               </header>
               <ul id="tictactoe-participants" class="lobby-participants" aria-label="Clickable X, O, and Spectator roles"></ul>
+              <section class="tictactoe-records" aria-labelledby="tictactoe-records-heading">
+                <h3 id="tictactoe-records-heading">Tic-Tac-Toe records</h3>
+                <ul id="tictactoe-records-list" aria-label="Member win, loss, and tie records"></ul>
+              </section>
               <p id="tictactoe-turn" class="tictactoe-turn"></p>
               <div id="tictactoe-board" class="tictactoe-board" role="group" aria-label="Tic-Tac-Toe board">
                 <button class="tictactoe-cell" type="button" data-cell="0" aria-label="Square 1"></button>
@@ -180,6 +184,61 @@
                 <button class="tictactoe-cell" type="button" data-cell="8" aria-label="Square 9"></button>
               </div>
               <button id="reset-tictactoe-game" class="secondary" type="button" hidden>Reset game</button>
+            </section>
+          </section>
+          <section id="bingo-view" class="bingo-view" aria-labelledby="bingo-heading" hidden>
+            <header class="game-header">
+              <p class="eyebrow">MEMBER GAME</p>
+              <h2 id="bingo-heading">Custom Bingo</h2>
+              <p class="muted">Each card uses a random selection of prompts from the shared Hoedown bingo pool.</p>
+            </header>
+            <p id="bingo-status" class="game-status" role="status" aria-live="polite"></p>
+            <div class="bingo-layout">
+              <section id="bingo-lobby-actions" class="bingo-lobby-panel" aria-labelledby="bingo-lobby-heading">
+                <h3 id="bingo-lobby-heading">Start a game</h3>
+                <p class="muted">Create a lobby for friends or join a game with its code.</p>
+                <button id="create-bingo-lobby" type="button">Create lobby</button>
+                <form id="join-bingo-lobby-form">
+                  <label for="bingo-join-code">Join with lobby code</label>
+                  <div class="join-code-row">
+                    <input id="bingo-join-code" name="code" maxlength="6" autocomplete="off"
+                      autocapitalize="characters" placeholder="6-character code" required>
+                    <button type="submit">Join lobby</button>
+                  </div>
+                </form>
+              </section>
+              <section class="bingo-card-panel" aria-labelledby="bingo-card-heading">
+                <header class="bingo-card-header">
+                  <div>
+                    <p class="eyebrow">YOUR CARD</p>
+                    <h3 id="bingo-card-heading">Your Bingo card</h3>
+                  </div>
+                  <span id="bingo-my-wins" class="bingo-card-caption">Wins: 0</span>
+                </header>
+                <p class="muted bingo-card-note">Prompts will be drawn from the shared pool and shuffled into each card.</p>
+                <table class="bingo-card" aria-label="Your 5 by 5 Custom Bingo card">
+                  <thead><tr><th scope="col">B</th><th scope="col">I</th><th scope="col">N</th><th scope="col">G</th><th scope="col">O</th></tr></thead>
+                  <tbody>
+                    <tr><td><button class="bingo-cell" data-cell="0" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="1" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="2" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="3" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="4" type="button" disabled>Prompt</button></td></tr>
+                    <tr><td><button class="bingo-cell" data-cell="5" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="6" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="7" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="8" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="9" type="button" disabled>Prompt</button></td></tr>
+                    <tr><td><button class="bingo-cell" data-cell="10" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="11" type="button" disabled>Prompt</button></td><td><button class="bingo-cell bingo-free-space" data-cell="12" type="button" disabled>FREE</button></td><td><button class="bingo-cell" data-cell="13" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="14" type="button" disabled>Prompt</button></td></tr>
+                    <tr><td><button class="bingo-cell" data-cell="15" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="16" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="17" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="18" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="19" type="button" disabled>Prompt</button></td></tr>
+                    <tr><td><button class="bingo-cell" data-cell="20" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="21" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="22" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="23" type="button" disabled>Prompt</button></td><td><button class="bingo-cell" data-cell="24" type="button" disabled>Prompt</button></td></tr>
+                  </tbody>
+                </table>
+              </section>
+            </div>
+            <section id="bingo-room" class="bingo-room" aria-label="Custom Bingo lobby" hidden>
+              <header class="bingo-room-header">
+                <div>
+                  <p class="eyebrow">LOBBY CODE</p>
+                  <button id="bingo-lobby-code" class="bingo-lobby-code" type="button"
+                    aria-label="Copy Bingo lobby code to clipboard" title="Copy lobby code">------</button>
+                </div>
+                <button id="leave-bingo-lobby" class="secondary" type="button" disabled>Leave lobby</button>
+              </header>
+              <h3>Players</h3>
+              <ul id="bingo-players" class="bingo-players" aria-label="Players in this Bingo lobby"></ul>
             </section>
           </section>
           <section id="feature-view" class="page-card" aria-live="polite" hidden>

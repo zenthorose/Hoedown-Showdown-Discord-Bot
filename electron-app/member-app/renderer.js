@@ -13,6 +13,7 @@ const addProfileButton = document.getElementById('add-profile');
 const profileDeleteDialog = document.getElementById('profile-delete-confirmation');
 const homeView = document.getElementById('home-view');
 const tictactoeView = document.getElementById('tictactoe-view');
+const bingoView = document.getElementById('bingo-view');
 const featureView = document.getElementById('feature-view');
 const settingsView = document.getElementById('settings-view');
 const settingsFeedback = document.getElementById('settings-feedback');
@@ -27,6 +28,10 @@ const tictactoeRoom = document.getElementById('tictactoe-room');
 const tictactoeParticipants = document.getElementById('tictactoe-participants');
 const tictactoeTurn = document.getElementById('tictactoe-turn');
 const tictactoeResetButton = document.getElementById('reset-tictactoe-game');
+const bingoStatus = document.getElementById('bingo-status');
+const bingoLobbyActions = document.getElementById('bingo-lobby-actions');
+const bingoRoom = document.getElementById('bingo-room');
+const bingoPlayers = document.getElementById('bingo-players');
 const DEFAULT_THEME_COLORS = {
   background: '#101413',
   surface: '#171d19',
@@ -46,11 +51,6 @@ const THEME_VARIABLES = {
   border: '--theme-border'
 };
 const pageDetails = {
-  bingo: {
-    title: 'Custom Bingo',
-    icon: '▦',
-    description: 'Create and play bingo with custom Hoedown cards.'
-  },
   streamers: {
     title: 'Live Streamers',
     icon: '📺',
@@ -59,6 +59,7 @@ const pageDetails = {
 };
 let currentPage = 'home';
 let currentTicTacToeLobby = null;
+let currentBingoLobby = null;
 let profilePendingDeletion = null;
 
 window.memberApp.onTicTacToeLobbyUpdate(({ code, lobby }) => {
@@ -74,16 +75,32 @@ window.memberApp.onTicTacToeStreamStatus(({ code, message, isError }) => {
   }
 });
 
+window.memberApp.onBingoLobbyUpdate(({ code, lobby }) => {
+  if (currentPage !== 'bingo' || !currentBingoLobby ||
+      currentBingoLobby.code !== code) return;
+  if (lobby) renderBingoLobby(lobby);
+  else renderBingoLobby(null, 'This Bingo lobby expired or was closed.');
+});
+
+window.memberApp.onBingoStreamStatus(({ code, message, isError }) => {
+  if (currentBingoLobby && currentBingoLobby.code === code) {
+    setBingoStatus(message, isError);
+  }
+});
+
 function showPage(page) {
   const isHome = page === 'home';
   const isTicTacToe = page === 'tictactoe';
+  const isBingo = page === 'bingo';
   const isSettings = page === 'settings';
   const previousPage = currentPage;
   currentPage = page;
   if (!isTicTacToe) window.memberApp.stopTicTacToeLiveUpdates();
+  if (!isBingo) window.memberApp.stopBingoLiveUpdates();
   homeView.hidden = !isHome;
   tictactoeView.hidden = !isTicTacToe;
-  featureView.hidden = isHome || isTicTacToe || isSettings;
+  bingoView.hidden = !isBingo;
+  featureView.hidden = isHome || isTicTacToe || isBingo || isSettings;
   settingsView.hidden = !isSettings;
   document.querySelectorAll('.nav-item').forEach((button) => {
     const active = button.dataset.page === page;
@@ -102,6 +119,11 @@ function showPage(page) {
   if (isTicTacToe) {
     document.getElementById('page-title').textContent = 'Tic-Tac-Toe';
     if (previousPage !== 'tictactoe') openTicTacToePage();
+    return;
+  }
+  if (isBingo) {
+    document.getElementById('page-title').textContent = 'Custom Bingo';
+    if (previousPage !== 'bingo') openBingoPage();
     return;
   }
   const details = pageDetails[page];
@@ -159,6 +181,7 @@ function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with
   if (!lobby) {
     window.memberApp.stopTicTacToeLiveUpdates();
     tictactoeResetButton.hidden = true;
+    document.getElementById('tictactoe-records-list').replaceChildren();
     setTicTacToeStatus(emptyMessage);
     tictactoeTurn.textContent = '';
     return;
@@ -236,6 +259,26 @@ function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with
     tictactoeParticipants.append(item);
   });
 
+  const recordsList = document.getElementById('tictactoe-records-list');
+  recordsList.replaceChildren();
+  lobby.participants.forEach((participant) => {
+    const item = document.createElement('li');
+    item.className = 'tictactoe-record';
+    const identity = document.createElement('span');
+    identity.className = 'tictactoe-record-identity';
+    identity.append(createTicTacToeAvatar(participant));
+    const username = document.createElement('span');
+    username.className = 'role-slot-username';
+    username.textContent = participant.username;
+    identity.append(username);
+    const record = participant.gameRecords.tictactoe;
+    const totals = document.createElement('span');
+    totals.className = 'tictactoe-record-totals';
+    totals.textContent = `W ${record.wins} | L ${record.losses} | T ${record.ties}`;
+    item.append(identity, totals);
+    recordsList.append(item);
+  });
+
   tictactoeTurn.textContent = describeTicTacToeState(lobby);
   document.querySelectorAll('.tictactoe-cell').forEach((button) => {
     const cell = Number(button.dataset.cell);
@@ -251,6 +294,77 @@ function renderTicTacToeLobby(lobby, emptyMessage = 'Create a lobby or join with
   setTicTacToeStatus('');
 }
 
+function setBingoStatus(message, isError = false) {
+  bingoStatus.textContent = message;
+  bingoStatus.dataset.error = String(isError);
+}
+
+function renderBingoLobby(lobby, emptyMessage = 'Create a lobby or join with a code to play.') {
+  if (lobby && currentBingoLobby && lobby.code === currentBingoLobby.code &&
+      lobby.version < currentBingoLobby.version) return;
+  currentBingoLobby = lobby;
+  bingoLobbyActions.hidden = Boolean(lobby);
+  bingoRoom.hidden = !lobby;
+  document.getElementById('bingo-my-wins').textContent = `Wins: ${lobby ? lobby.myWins : 0}`;
+  document.getElementById('leave-bingo-lobby').disabled = !lobby;
+  const cells = document.querySelectorAll('.bingo-cell');
+  if (!lobby) {
+    document.getElementById('bingo-lobby-code').textContent = '------';
+    bingoPlayers.replaceChildren();
+    cells.forEach((button) => {
+      const cell = Number(button.dataset.cell);
+      button.textContent = cell === 12 ? 'FREE' : 'Prompt';
+      button.disabled = true;
+      button.classList.remove('bingo-marked');
+      button.setAttribute('aria-pressed', 'false');
+    });
+    setBingoStatus(emptyMessage);
+    return;
+  }
+
+  document.getElementById('bingo-lobby-code').textContent = lobby.code;
+  const playerItems = lobby.players.map((player) => {
+    const item = document.createElement('li');
+    item.className = 'bingo-player';
+    if (player.avatarUrl) {
+      const avatar = document.createElement('img');
+      avatar.className = 'bingo-player-avatar';
+      avatar.src = player.avatarUrl;
+      avatar.alt = '';
+      avatar.referrerPolicy = 'no-referrer';
+      item.append(avatar);
+    }
+    const name = document.createElement('span');
+    name.className = 'bingo-player-name';
+    name.textContent = `${player.username}${player.isYou ? ' (you)' : ''}`;
+    const wins = document.createElement('span');
+    wins.className = 'bingo-player-wins';
+    wins.textContent = `${player.wins} ${player.wins === 1 ? 'win' : 'wins'}`;
+    item.append(name, wins);
+    return item;
+  });
+  if (lobby.hasMorePlayers) {
+    const more = document.createElement('li');
+    more.className = 'bingo-player-more';
+    more.textContent = `Showing ${lobby.players.length} of ${lobby.playerCount} players`;
+    playerItems.push(more);
+  }
+  bingoPlayers.replaceChildren(...playerItems);
+
+  cells.forEach((button) => {
+    const cell = Number(button.dataset.cell);
+    const marked = lobby.myCard.marks[cell];
+    button.textContent = lobby.myCard.cells[cell];
+    button.disabled = cell === 12;
+    button.classList.toggle('bingo-marked', marked && cell !== 12);
+    button.setAttribute('aria-pressed', String(marked));
+    button.setAttribute('aria-label', `${lobby.myCard.cells[cell]}${marked ? ', marked' : ', not marked'}`);
+  });
+  setBingoStatus(lobby.lastBingo
+    ? `${lobby.lastBingo.username} got Bingo! Mark the prompts on your card that apply to you.`
+    : 'Mark the prompts on your card that apply to you. Click a marked square again to unmark it.');
+}
+
 async function openTicTacToePage() {
   setTicTacToeStatus('Checking for your active lobby…');
   tictactoeRoom.hidden = true;
@@ -263,6 +377,21 @@ async function openTicTacToePage() {
   } catch (error) {
     if (currentPage !== 'tictactoe') return;
     setTicTacToeStatus(error.message || 'Could not load your active lobby.', true);
+  }
+}
+
+async function openBingoPage() {
+  setBingoStatus('Checking for your active lobby…');
+  bingoRoom.hidden = true;
+  bingoLobbyActions.hidden = false;
+  try {
+    const result = await window.memberApp.rejoinBingoLobby();
+    if (currentPage !== 'bingo') return;
+    renderBingoLobby(result.lobby);
+    if (result.lobby) window.memberApp.startBingoLiveUpdates(result.lobby.code);
+  } catch (error) {
+    if (currentPage !== 'bingo') return;
+    setBingoStatus(error.message || 'Could not load your active Bingo lobby.', true);
   }
 }
 
@@ -283,14 +412,39 @@ async function runTicTacToeAction(action, successMessage) {
   }
 }
 
+async function runBingoAction(action, successMessage) {
+  try {
+    const result = await action();
+    if (result.lobby) {
+      renderBingoLobby(result.lobby);
+      window.memberApp.startBingoLiveUpdates(result.lobby.code);
+      if (successMessage) setBingoStatus(successMessage);
+    } else {
+      window.memberApp.stopBingoLiveUpdates();
+      renderBingoLobby(null, successMessage || 'You left the lobby.');
+    }
+    return true;
+  } catch (error) {
+    setBingoStatus(error.message || 'The Bingo action could not be completed.', true);
+    return false;
+  }
+}
+
 function stopTicTacToeLiveUpdates() {
   window.memberApp.stopTicTacToeLiveUpdates();
   currentTicTacToeLobby = null;
   renderTicTacToeLobby(null);
 }
 
+function stopBingoLiveUpdates() {
+  window.memberApp.stopBingoLiveUpdates();
+  currentBingoLobby = null;
+  renderBingoLobby(null);
+}
+
 function showProfileSelection(profiles = [], message = '') {
   stopTicTacToeLiveUpdates();
+  stopBingoLiveUpdates();
   authView.hidden = false;
   appShell.hidden = true;
   profilePicker.hidden = false;
@@ -569,6 +723,83 @@ document.getElementById('leave-tictactoe-lobby').addEventListener('click', async
   await runTicTacToeAction(
     () => window.memberApp.leaveTicTacToeLobby(code),
     'You left the lobby.'
+  );
+  button.disabled = false;
+});
+
+document.getElementById('bingo-lobby-code').addEventListener('click', async (event) => {
+  if (!currentBingoLobby) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await window.memberApp.copyBingoLobbyCode(currentBingoLobby.code);
+    setBingoStatus('Lobby code copied to the clipboard.');
+  } catch (error) {
+    setBingoStatus(error.message || 'Could not copy the Bingo lobby code.', true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.getElementById('create-bingo-lobby').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  setBingoStatus('Creating Bingo lobby…');
+  await runBingoAction(
+    () => window.memberApp.createBingoLobby(),
+    'Lobby created. Share the code with other members.'
+  );
+  button.disabled = false;
+});
+
+document.getElementById('join-bingo-lobby-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  setBingoStatus('Joining Bingo lobby…');
+  try {
+    const result = await window.memberApp.joinBingoLobby(
+      document.getElementById('bingo-join-code').value
+    );
+    renderBingoLobby(result.lobby);
+    window.memberApp.startBingoLiveUpdates(result.lobby.code);
+    form.reset();
+  } catch (error) {
+    setBingoStatus(error.message || 'Could not join that Bingo lobby.', true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.querySelectorAll('.bingo-cell').forEach((button) => {
+  button.addEventListener('click', async () => {
+    if (!currentBingoLobby || button.disabled) return;
+    const code = currentBingoLobby.code;
+    const cell = Number(button.dataset.cell);
+    const marked = !currentBingoLobby.myCard.marks[cell];
+    document.querySelectorAll('.bingo-cell').forEach((control) => { control.disabled = true; });
+    setBingoStatus(marked ? 'Marking square…' : 'Unmarking square…');
+    const completed = await runBingoAction(
+      () => window.memberApp.toggleBingoMark({ code, cell })
+    );
+    if (!completed && currentBingoLobby && currentBingoLobby.code === code) {
+      const message = bingoStatus.textContent;
+      renderBingoLobby(currentBingoLobby);
+      setBingoStatus(message, true);
+    }
+  });
+});
+
+document.getElementById('leave-bingo-lobby').addEventListener('click', async (event) => {
+  if (!currentBingoLobby) return;
+  const button = event.currentTarget;
+  const code = currentBingoLobby.code;
+  button.disabled = true;
+  setBingoStatus('Leaving Bingo lobby…');
+  await runBingoAction(
+    () => window.memberApp.leaveBingoLobby(code),
+    'You left the Bingo lobby.'
   );
   button.disabled = false;
 });

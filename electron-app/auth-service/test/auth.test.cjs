@@ -71,6 +71,10 @@ class MemoryCollection {
     return this.items.find((item) => this.matches(item, filter)) || null;
   }
 
+  async countDocuments(filter = {}) {
+    return this.items.filter((item) => this.matches(item, filter)).length;
+  }
+
   async insertOne(item) {
     this.items.push({ _id: new ObjectId(), ...item });
     return { insertedId: this.items[this.items.length - 1]._id };
@@ -296,6 +300,10 @@ async function withServer(run, options = {}) {
   const users = new MemoryCollection([user]);
   const memberAccounts = new MemoryCollection(options.memberAccountDocuments || []);
   const memberGameLobbies = new MemoryCollection();
+  const memberGameResults = new MemoryCollection();
+  const memberBingoLobbies = new MemoryCollection();
+  const memberBingoPlayers = new MemoryCollection();
+  const memberBingoPrompts = new MemoryCollection(options.bingoPrompts || []);
   const devices = new MemoryCollection();
   const audit = new MemoryCollection();
   const adminPasskeyCredentials = new MemoryCollection(options.passkeyCredentials || []);
@@ -344,6 +352,10 @@ async function withServer(run, options = {}) {
     teamAccounts: users,
     memberAccounts,
     memberGameLobbies,
+    memberGameResults,
+    memberBingoLobbies,
+    memberBingoPlayers,
+    memberBingoPrompts,
     devices,
     audit,
     members,
@@ -402,6 +414,10 @@ async function withServer(run, options = {}) {
       users,
       memberAccounts,
       memberGameLobbies,
+      memberGameResults,
+      memberBingoLobbies,
+      memberBingoPlayers,
+      memberBingoPrompts,
       devices,
       adminSessions,
       adminPasskeyTickets,
@@ -2202,6 +2218,289 @@ test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, an
       headers: auth(hostToken)
     });
     assert.equal((await noReconnection.json()).lobby, null);
+  }, { memberAccountDocuments: accounts });
+});
+
+test('Custom Bingo cards are private, toggle marks, allow repeated winners, and clean up empty lobbies', async () => {
+  const accounts = await Promise.all([
+    memberAccount({ username: 'bingo.one', discordUsername: 'Bingo One' }),
+    memberAccount({
+      username: 'bingo.two',
+      discordId: '123456789012345679',
+      discordUsername: 'Bingo Two'
+    }),
+    memberAccount({
+      username: 'bingo.outsider',
+      discordId: '123456789012345680',
+      discordUsername: 'Bingo Outsider'
+    })
+  ]);
+  const bingoPrompts = Array.from({ length: 24 }, (_, index) => ({
+    normalizedText: `prompt-${index + 1}`,
+    text: `Bingo prompt ${index + 1}`,
+    active: true
+  }));
+  await withServer(async ({ baseUrl, memberBingoLobbies, memberGameResults }) => {
+    const signIn = async (account) => {
+      const response = await fetch(`${baseUrl}/api/member/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()).token;
+    };
+    const [hostToken, secondToken, outsiderToken] = await Promise.all(accounts.map(signIn));
+    const auth = (token, contentType = false) => ({
+      authorization: `Bearer ${token}`,
+      ...(contentType ? { 'content-type': 'application/json' } : {})
+    });
+    const createdResponse = await fetch(`${baseUrl}/api/member/games/bingo/lobbies`, {
+      method: 'POST',
+      headers: auth(hostToken)
+    });
+    assert.equal(createdResponse.status, 200);
+    const created = (await createdResponse.json()).lobby;
+    assert.equal(created.status, 'playing');
+    assert.equal(created.playerCount, 1);
+    assert.equal(created.players[0].isYou, true);
+    assert.equal(created.myCard.cells.length, 25);
+    assert.equal(created.myCard.cells[12], 'FREE');
+    assert.equal(created.myCard.marks[12], true);
+    assert.equal(created.myWins, 0);
+
+    const streamResponse = await fetch(
+      `${baseUrl}/api/member/games/bingo/lobbies/${created.code}/stream`,
+      { headers: auth(hostToken) }
+    );
+    assert.equal(streamResponse.status, 200);
+    assert.match(streamResponse.headers.get('content-type'), /text\/event-stream/);
+    const streamReader = streamResponse.body.getReader();
+    const streamDecoder = new TextDecoder();
+    let streamBuffer = '';
+    const readStreamEvent = async () => {
+      while (true) {
+        const boundary = streamBuffer.indexOf('\n\n');
+        if (boundary !== -1) {
+          const event = streamBuffer.slice(0, boundary);
+          streamBuffer = streamBuffer.slice(boundary + 2);
+          return JSON.parse(event.split('\n').find((line) => line.startsWith('data: ')).slice(6));
+        }
+        const { done, value } = await streamReader.read();
+        assert.equal(done, false);
+        streamBuffer += streamDecoder.decode(value, { stream: true });
+      }
+    };
+    const initialEvent = await readStreamEvent();
+    assert.equal(initialEvent.code, created.code);
+    assert.equal(initialEvent.lobby.playerCount, 1);
+
+    const joinResponse = await fetch(
+      `${baseUrl}/api/member/games/bingo/lobbies/${created.code}/join`,
+      { method: 'POST', headers: auth(secondToken) }
+    );
+    assert.equal(joinResponse.status, 200);
+    const joined = (await joinResponse.json()).lobby;
+    assert.equal(joined.playerCount, 2);
+    assert.equal(joined.players.find((player) => player.isYou).username, 'Bingo Two');
+    const liveJoinEvent = await readStreamEvent();
+    assert.equal(liveJoinEvent.lobby.playerCount, 2);
+    const forbiddenRead = await fetch(
+      `${baseUrl}/api/member/games/bingo/lobbies/${created.code}`,
+      { headers: auth(outsiderToken) }
+    );
+    assert.equal(forbiddenRead.status, 403);
+
+    const mark = async (token, code, cell) => fetch(
+      `${baseUrl}/api/member/games/bingo/lobbies/${code}/marks`,
+      {
+        method: 'POST',
+        headers: auth(token, true),
+        body: JSON.stringify({ cell })
+      }
+    );
+    const freeMark = await mark(hostToken, created.code, 12);
+    assert.equal(freeMark.status, 400);
+    const firstMark = await mark(hostToken, created.code, 0);
+    assert.equal(firstMark.status, 200);
+    assert.equal((await firstMark.json()).lobby.myCard.marks[0], true);
+    const liveMarkEvent = await readStreamEvent();
+    assert.equal(liveMarkEvent.lobby.myCard.marks[0], true);
+    await streamReader.cancel();
+    const unmark = await mark(hostToken, created.code, 0);
+    assert.equal(unmark.status, 200);
+    assert.equal((await unmark.json()).lobby.myCard.marks[0], false);
+
+    let completed;
+    for (const cell of [0, 1, 2, 3, 4]) completed = await mark(hostToken, created.code, cell);
+    assert.equal(completed.status, 200);
+    let hostLobby = (await completed.json()).lobby;
+    assert.equal(hostLobby.myWins, 1);
+    assert.equal(hostLobby.myCard.generation, 1);
+    assert.equal(hostLobby.playerCount, 2);
+    assert.equal(memberBingoLobbies.items.length, 1);
+    assert.equal((await memberGameResults.find({
+      gameType: 'bingo',
+      accountId: accounts[0]._id,
+      outcome: 'win'
+    }).toArray()).length, 1);
+
+    for (const cell of [0, 1, 2, 3, 4]) {
+      const response = await mark(secondToken, created.code, cell);
+      assert.equal(response.status, 200);
+    }
+    const hostRefresh = await fetch(
+      `${baseUrl}/api/member/games/bingo/lobbies/${created.code}`,
+      { headers: auth(hostToken) }
+    );
+    hostLobby = (await hostRefresh.json()).lobby;
+    assert.equal(hostLobby.myWins, 1);
+    assert.equal(hostLobby.players.find((player) => player.username === 'Bingo Two').wins, 1);
+
+    const leave = async (token) => fetch(
+      `${baseUrl}/api/member/games/bingo/lobbies/${created.code}/leave`,
+      { method: 'POST', headers: auth(token) }
+    );
+    assert.equal((await leave(secondToken)).status, 200);
+    assert.equal((await leave(hostToken)).status, 200);
+    assert.equal(memberBingoLobbies.items.length, 0);
+  }, { memberAccountDocuments: accounts, bingoPrompts });
+});
+
+test('Custom Bingo creation reports an insufficient active prompt pool', async () => {
+  const account = await memberAccount({ username: 'bingo.pool' });
+  const bingoPrompts = Array.from({ length: 23 }, (_, index) => ({
+    normalizedText: `prompt-${index + 1}`,
+    text: `Bingo prompt ${index + 1}`,
+    active: true
+  }));
+  await withServer(async ({ baseUrl, memberBingoLobbies }) => {
+    const login = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+    });
+    const { token } = await login.json();
+    const response = await fetch(`${baseUrl}/api/member/games/bingo/lobbies`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` }
+    });
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error, /at least 24 active prompts/);
+    assert.equal(memberBingoLobbies.items.length, 0);
+  }, { memberAccountDocuments: [account], bingoPrompts });
+});
+
+test('Tic-Tac-Toe records count completed wins and ties once per game type', async () => {
+  const accounts = await Promise.all([
+    memberAccount({ username: 'record.x', discordUsername: 'Record X' }),
+    memberAccount({
+      username: 'record.o',
+      discordId: '123456789012345679',
+      discordUsername: 'Record O'
+    }),
+    memberAccount({
+      username: 'record.spectator',
+      discordId: '123456789012345680',
+      discordUsername: 'Record Spectator'
+    })
+  ]);
+  await withServer(async ({ baseUrl, memberGameResults }) => {
+    const signIn = async (account) => {
+      const response = await fetch(`${baseUrl}/api/member/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()).token;
+    };
+    const tokens = await Promise.all(accounts.map(signIn));
+    const auth = (token, contentType = false) => ({
+      authorization: `Bearer ${token}`,
+      ...(contentType ? { 'content-type': 'application/json' } : {})
+    });
+    const createResponse = await fetch(`${baseUrl}/api/member/games/tictactoe/lobbies`, {
+      method: 'POST',
+      headers: auth(tokens[0])
+    });
+    assert.equal(createResponse.status, 200);
+    const code = (await createResponse.json()).lobby.code;
+    await fetch(`${baseUrl}/api/member/games/tictactoe/lobbies/${code}/join`, {
+      method: 'POST',
+      headers: auth(tokens[1])
+    });
+    await fetch(`${baseUrl}/api/member/games/tictactoe/lobbies/${code}/join`, {
+      method: 'POST',
+      headers: auth(tokens[2])
+    });
+    const setRole = async (token, role) => {
+      const response = await fetch(`${baseUrl}/api/member/games/tictactoe/lobbies/${code}/role`, {
+        method: 'POST',
+        headers: auth(token, true),
+        body: JSON.stringify({ role })
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()).lobby;
+    };
+    await setRole(tokens[0], 'X');
+    await setRole(tokens[1], 'O');
+
+    await memberGameResults.insertOne({
+      _id: 'bingo-result',
+      gameType: 'bingo',
+      participants: [{ accountId: accounts[0]._id, outcome: 'win' }]
+    });
+    const makeMove = async (token, cell) => {
+      const response = await fetch(`${baseUrl}/api/member/games/tictactoe/lobbies/${code}/moves`, {
+        method: 'POST',
+        headers: auth(token, true),
+        body: JSON.stringify({ cell })
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()).lobby;
+    };
+    await makeMove(tokens[0], 0);
+    await makeMove(tokens[1], 3);
+    await makeMove(tokens[0], 1);
+    await makeMove(tokens[1], 4);
+    const firstFinish = await makeMove(tokens[0], 2);
+    assert.equal(firstFinish.status, 'finished');
+    assert.deepEqual(firstFinish.participants.map((participant) => participant.gameRecords.tictactoe), [
+      { wins: 1, losses: 0, ties: 0 },
+      { wins: 0, losses: 1, ties: 0 },
+      { wins: 0, losses: 0, ties: 0 }
+    ]);
+
+    const resetResponse = await fetch(`${baseUrl}/api/member/games/tictactoe/lobbies/${code}/reset`, {
+      method: 'POST',
+      headers: auth(tokens[0])
+    });
+    assert.equal(resetResponse.status, 200);
+    const tieMoves = [
+      [tokens[0], 0], [tokens[1], 1], [tokens[0], 2],
+      [tokens[1], 4], [tokens[0], 3], [tokens[1], 5],
+      [tokens[0], 7], [tokens[1], 6], [tokens[0], 8]
+    ];
+    let tie;
+    for (const [token, cell] of tieMoves) tie = await makeMove(token, cell);
+    assert.equal(tie.status, 'finished');
+    assert.equal(tie.winner, null);
+    assert.deepEqual(tie.participants.map((participant) => participant.gameRecords.tictactoe), [
+      { wins: 1, losses: 0, ties: 1 },
+      { wins: 0, losses: 1, ties: 1 },
+      { wins: 0, losses: 0, ties: 0 }
+    ]);
+
+    const lobbyResponse = await fetch(`${baseUrl}/api/member/games/tictactoe/lobbies/${code}`, {
+      headers: auth(tokens[0])
+    });
+    assert.equal(lobbyResponse.status, 200);
+    assert.deepEqual(
+      (await lobbyResponse.json()).lobby.participants[0].gameRecords.tictactoe,
+      { wins: 1, losses: 0, ties: 1 }
+    );
+    assert.equal(memberGameResults.items.filter((result) => result.gameType === 'tictactoe').length, 2);
   }, { memberAccountDocuments: accounts });
 });
 

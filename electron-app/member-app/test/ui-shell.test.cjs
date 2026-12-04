@@ -69,6 +69,7 @@ test('Tic-Tac-Toe view supports creating, joining, reconnecting, and playing in 
     'tictactoe-room',
     'tictactoe-lobby-code',
     'tictactoe-participants',
+    'tictactoe-records-list',
     'tictactoe-turn',
     'tictactoe-board',
     'reset-tictactoe-game',
@@ -112,8 +113,56 @@ test('Tic-Tac-Toe view supports creating, joining, reconnecting, and playing in 
   assert.match(html, /Everyone joins as a spectator/);
 });
 
-test('unfinished Custom Bingo and Live Streamers pages are marked as coming soon', () => {
+test('Custom Bingo supports joining a live lobby and marking an individual card', () => {
+  for (const id of [
+    'bingo-view',
+    'bingo-status',
+    'bingo-lobby-actions',
+    'create-bingo-lobby',
+    'join-bingo-lobby-form',
+    'bingo-join-code',
+    'bingo-card-heading',
+    'bingo-room',
+    'bingo-lobby-code',
+    'bingo-players'
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+  assert.equal((html.match(/<th scope="col">[BINGO]<\/th>/g) || []).length, 5);
+  assert.equal((html.match(/<td(?:\s[^>]*)?>/g) || []).length, 25);
+  assert.equal((html.match(/class="bingo-cell(?:\s[^"]*)?"/g) || []).length, 25);
+  assert.equal((html.match(/class="bingo-cell bingo-free-space"/g) || []).length, 1);
+  assert.match(html, /random selection of prompts from the shared Hoedown bingo pool/);
+  assert.doesNotMatch(html, /id="create-bingo-lobby"[^>]*disabled/);
+  assert.match(html, /id="bingo-lobby-code"[^>]*Copy Bingo lobby code/);
+  assert.match(renderer, /const isBingo = page === 'bingo'/);
+  assert.match(renderer, /bingoView\.hidden = !isBingo/);
+  assert.match(renderer, /renderBingoLobby\(lobby\)/);
+  assert.match(renderer, /startBingoLiveUpdates\(result\.lobby\.code\)/);
+  assert.match(renderer, /toggleBingoMark\(\{ code, cell \}\)/);
+  assert.match(renderer, /player\.wins/);
+  for (const api of [
+    'startBingoLiveUpdates',
+    'stopBingoLiveUpdates',
+    'onBingoLobbyUpdate',
+    'onBingoStreamStatus',
+    'rejoinBingoLobby',
+    'createBingoLobby',
+    'joinBingoLobby',
+    'getBingoLobby',
+    'copyBingoLobbyCode',
+    'toggleBingoMark',
+    'leaveBingoLobby'
+  ]) {
+    assert.match(preload, new RegExp(`${api}:`));
+  }
+  assert.match(main, /\/api\/member\/games\/bingo\/lobbies\/\$\{code\}\/stream/);
+  assert.match(main, /\/api\/member\/games\/bingo\/lobbies\/\$\{code\}\/marks/);
+  assert.match(main, /validateBingoLobby\(data\.lobby\)/);
+});
+
+test('Live Streamers remains marked as coming soon', () => {
   assert.match(html, /class="coming-soon">Coming soon</);
-  assert.match(html, /Custom Bingo/);
   assert.match(html, /Live Streamers/);
+  assert.doesNotMatch(renderer, /bingo:\s*\{/);
 });

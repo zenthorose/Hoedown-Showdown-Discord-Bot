@@ -15,6 +15,9 @@ let passwordChangeToken = null;
 let ticTacToeLobbyStreamController = null;
 let ticTacToeLobbyStreamCode = null;
 let ticTacToeLobbyStreamGeneration = 0;
+let bingoLobbyStreamController = null;
+let bingoLobbyStreamCode = null;
+let bingoLobbyStreamGeneration = 0;
 
 function sessionFile(profileId = activeProfileId) {
   if (!profileStore || !profileId) throw new Error('Select a Member App profile first.');
@@ -88,6 +91,7 @@ async function clearSavedSession() {
 
 function clearActiveProfile() {
   stopTicTacToeLobbyStream();
+  stopBingoLobbyStream();
   activeProfileId = null;
   activeProfile = null;
   sessionToken = null;
@@ -196,6 +200,11 @@ function validateTicTacToeLobby(lobby) {
     typeof participant.avatarUrl === 'string' && participant.avatarUrl.length <= 512 &&
     (!participant.avatarUrl || /^https:\/\/cdn\.discordapp\.com\//.test(participant.avatarUrl)) &&
     typeof participant.isYou === 'boolean' && typeof participant.isHost === 'boolean' &&
+    participant.gameRecords && typeof participant.gameRecords === 'object' &&
+    participant.gameRecords.tictactoe &&
+    ['wins', 'losses', 'ties'].every((result) =>
+      Number.isSafeInteger(participant.gameRecords.tictactoe[result]) &&
+      participant.gameRecords.tictactoe[result] >= 0) &&
     (participant.role === 'player'
       ? participant.mark === 'X' || participant.mark === 'O'
       : participant.role === 'spectator' && participant.mark === null));
@@ -228,12 +237,80 @@ function validateTicTacToeLobby(lobby) {
       role: participant.role,
       mark: participant.mark,
       isYou: participant.isYou,
-      isHost: participant.isHost
+      isHost: participant.isHost,
+      gameRecords: {
+        tictactoe: {
+          wins: participant.gameRecords.tictactoe.wins,
+          losses: participant.gameRecords.tictactoe.losses,
+          ties: participant.gameRecords.tictactoe.ties
+        }
+      }
     }))
   };
 }
 
+function validateBingoLobby(lobby) {
+  const players = lobby && Array.isArray(lobby.players) ? lobby.players : [];
+  const card = lobby && lobby.myCard;
+  const validPlayers = players.every((player) =>
+    player && typeof player.username === 'string' &&
+    typeof player.avatarUrl === 'string' && player.avatarUrl.length <= 512 &&
+    (!player.avatarUrl || /^https:\/\/cdn\.discordapp\.com\//.test(player.avatarUrl)) &&
+    Number.isSafeInteger(player.wins) && player.wins >= 0 &&
+    typeof player.isYou === 'boolean');
+  if (!lobby || typeof lobby !== 'object' ||
+      typeof lobby.code !== 'string' || !TIC_TAC_TOE_LOBBY_CODE_PATTERN.test(lobby.code) ||
+      lobby.status !== 'playing' || !Number.isSafeInteger(lobby.version) ||
+      !Number.isSafeInteger(lobby.playerCount) || lobby.playerCount < 1 ||
+      players.length > 50 || !validPlayers ||
+      typeof lobby.hasMorePlayers !== 'boolean' ||
+      !Number.isSafeInteger(lobby.myWins) || lobby.myWins < 0 ||
+      !card || !Array.isArray(card.cells) || card.cells.length !== 25 ||
+      card.cells.some((cell) => typeof cell !== 'string' || !cell || cell.length > 256) ||
+      card.cells[12] !== 'FREE' ||
+      !Array.isArray(card.marks) || card.marks.length !== 25 ||
+      card.marks.some((mark) => typeof mark !== 'boolean') ||
+      card.marks[12] !== true ||
+      !Number.isSafeInteger(card.generation) || card.generation < 0 ||
+      (lobby.lastBingo !== null && (!lobby.lastBingo ||
+        typeof lobby.lastBingo.username !== 'string' ||
+        typeof lobby.lastBingo.completedAt !== 'string'))) {
+    throw new Error('The Member App service returned an invalid Custom Bingo lobby.');
+  }
+  return {
+    code: lobby.code,
+    status: lobby.status,
+    version: lobby.version,
+    createdAt: lobby.createdAt,
+    updatedAt: lobby.updatedAt,
+    expiresAt: lobby.expiresAt,
+    playerCount: lobby.playerCount,
+    players: players.map((player) => ({
+      username: player.username,
+      avatarUrl: player.avatarUrl,
+      wins: player.wins,
+      isYou: player.isYou
+    })),
+    hasMorePlayers: lobby.hasMorePlayers,
+    myWins: lobby.myWins,
+    myCard: {
+      cells: lobby.myCard.cells,
+      marks: lobby.myCard.marks,
+      generation: lobby.myCard.generation
+    },
+    lastBingo: lobby.lastBingo
+      ? { username: lobby.lastBingo.username, completedAt: lobby.lastBingo.completedAt }
+      : null
+  };
+}
+
 async function requestTicTacToeApi(route, { notFoundAsNull = false, ...options } = {}) {
+  const result = await requestApi(route, { ...options, token: requireSessionToken() });
+  if (notFoundAsNull && result.response.status === 404) return null;
+  return requireSuccessfulResponse(result);
+}
+
+async function requestBingoApi(route, { notFoundAsNull = false, ...options } = {}) {
   const result = await requestApi(route, { ...options, token: requireSessionToken() });
   if (notFoundAsNull && result.response.status === 404) return null;
   return requireSuccessfulResponse(result);
@@ -246,15 +323,34 @@ function stopTicTacToeLobbyStream() {
   ticTacToeLobbyStreamCode = null;
 }
 
+function stopBingoLobbyStream() {
+  bingoLobbyStreamGeneration += 1;
+  bingoLobbyStreamController?.abort();
+  bingoLobbyStreamController = null;
+  bingoLobbyStreamCode = null;
+}
+
 function sendTicTacToeLobbyUpdate(code, lobby) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('member:tictactoe-lobby-update', { code, lobby });
   }
 }
 
+function sendBingoLobbyUpdate(code, lobby) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('member:bingo-lobby-update', { code, lobby });
+  }
+}
+
 function sendTicTacToeStreamStatus(code, message, isError = false) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('member:tictactoe-stream-status', { code, message, isError });
+  }
+}
+
+function sendBingoStreamStatus(code, message, isError = false) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('member:bingo-stream-status', { code, message, isError });
   }
 }
 
@@ -324,6 +420,79 @@ async function consumeTicTacToeLobbyStream(response, code) {
       }
       buffer += decoder.decode(value, { stream: true });
       if (buffer.length > 65536) throw new Error('The live game update was too large.');
+      let newline;
+      while ((newline = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, newline).replace(/\r$/, '');
+        buffer = buffer.slice(newline + 1);
+        if (!processLine(line)) return false;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function consumeBingoLobbyStream(response, code) {
+  if (!response.body) throw new Error('The Custom Bingo live-update stream has no response body.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let eventName = '';
+  let dataLines = [];
+  const dispatch = () => {
+    if (!dataLines.length) return true;
+    const data = dataLines.join('\n');
+    dataLines = [];
+    if (eventName === 'session-expired') {
+      let payload;
+      try {
+        payload = JSON.parse(data);
+      } catch {
+        throw new Error('The Custom Bingo stream returned invalid session data.');
+      }
+      sendBingoStreamStatus(code, payload.error || 'Member session expired. Please sign in again.', true);
+      return false;
+    }
+    if (eventName !== 'lobby') return true;
+    let payload;
+    try {
+      payload = JSON.parse(data);
+    } catch {
+      throw new Error('The Custom Bingo stream returned invalid lobby data.');
+    }
+    if (!payload || payload.code !== code ||
+        (payload.lobby !== null && typeof payload.lobby !== 'object')) {
+      throw new Error('The Custom Bingo stream returned an invalid lobby update.');
+    }
+    const lobby = payload.lobby === null ? null : validateBingoLobby(payload.lobby);
+    sendBingoLobbyUpdate(code, lobby);
+    return lobby !== null;
+  };
+  const processLine = (line) => {
+    if (!line) {
+      const keepReading = dispatch();
+      eventName = '';
+      return keepReading;
+    }
+    if (line.startsWith(':')) return true;
+    const separator = line.indexOf(':');
+    const field = separator < 0 ? line : line.slice(0, separator);
+    let value = separator < 0 ? '' : line.slice(separator + 1);
+    if (value.startsWith(' ')) value = value.slice(1);
+    if (field === 'event') eventName = value;
+    else if (field === 'data') dataLines.push(value);
+    return true;
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        buffer += decoder.decode();
+        if (buffer) processLine(buffer.replace(/\r$/, ''));
+        return dispatch();
+      }
+      buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > 65536) throw new Error('The Custom Bingo update was too large.');
       let newline;
       while ((newline = buffer.indexOf('\n')) !== -1) {
         const line = buffer.slice(0, newline).replace(/\r$/, '');
@@ -408,6 +577,63 @@ async function runTicTacToeLobbyStream(code, generation, controller) {
   }
 }
 
+async function runBingoLobbyStream(code, generation, controller) {
+  let retryDelay = 1000;
+  let connectedBefore = false;
+  while (generation === bingoLobbyStreamGeneration && !controller.signal.aborted) {
+    const connectionController = new AbortController();
+    const abortConnection = () => connectionController.abort();
+    controller.signal.addEventListener('abort', abortConnection, { once: true });
+    if (controller.signal.aborted) abortConnection();
+    try {
+      const response = await fetch(new URL(
+        `/api/member/games/bingo/lobbies/${code}/stream`,
+        `${serviceUrl()}/`
+      ), {
+        headers: {
+          Accept: 'text/event-stream',
+          Authorization: `Bearer ${requireSessionToken()}`
+        },
+        signal: connectionController.signal
+      });
+      if (!response.ok) {
+        const error = new Error(`The Custom Bingo stream returned HTTP ${response.status}.`);
+        error.status = response.status;
+        throw error;
+      }
+      if (!response.headers.get('content-type')?.startsWith('text/event-stream')) {
+        throw new Error('The Member App service returned an invalid Custom Bingo stream.');
+      }
+      if (connectedBefore) sendBingoStreamStatus(code, 'Live Bingo updates restored.');
+      connectedBefore = true;
+      retryDelay = 1000;
+      if (!await consumeBingoLobbyStream(response, code)) {
+        if (generation === bingoLobbyStreamGeneration) stopBingoLobbyStream();
+        return;
+      }
+      throw new Error('The Custom Bingo update stream closed unexpectedly.');
+    } catch (error) {
+      connectionController.abort();
+      if (generation !== bingoLobbyStreamGeneration || controller.signal.aborted) return;
+      if (error.status === 401) {
+        sendBingoStreamStatus(code, 'Member session expired. Please sign in again.', true);
+        stopBingoLobbyStream();
+        return;
+      }
+      if (error.status === 403 || error.status === 404) {
+        sendBingoLobbyUpdate(code, null);
+        stopBingoLobbyStream();
+        return;
+      }
+      sendBingoStreamStatus(code, 'Bingo live updates disconnected. Reconnecting…', true);
+      await waitForTicTacToeReconnect(retryDelay, controller.signal);
+      retryDelay = Math.min(retryDelay * 2, 10000);
+    } finally {
+      controller.signal.removeEventListener('abort', abortConnection);
+    }
+  }
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 900,
@@ -426,6 +652,7 @@ function createWindow() {
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
   mainWindow.on('closed', () => {
     stopTicTacToeLobbyStream();
+    stopBingoLobbyStream();
     mainWindow = null;
   });
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
@@ -486,6 +713,7 @@ ipcMain.handle('member:profile-select', async (event, profileId) => {
     return getProfileSelectionState('That saved profile could not be found.');
   }
   stopTicTacToeLobbyStream();
+  stopBingoLobbyStream();
   activeProfileId = profile.id;
   activeProfile = profile;
   sessionToken = null;
@@ -696,6 +924,7 @@ ipcMain.on('member:tictactoe-watch-lobby', (event, rawCode) => {
     if (ticTacToeLobbyStreamCode === code &&
         ticTacToeLobbyStreamController && !ticTacToeLobbyStreamController.signal.aborted) return;
     stopTicTacToeLobbyStream();
+    stopBingoLobbyStream();
     const controller = new AbortController();
     const generation = ticTacToeLobbyStreamGeneration;
     ticTacToeLobbyStreamController = controller;
@@ -799,6 +1028,94 @@ ipcMain.handle('member:tictactoe-leave-lobby', async (event, rawCode) => {
   };
 });
 
+ipcMain.on('member:bingo-watch-lobby', (event, rawCode) => {
+  if (!isTrustedSender(event)) return;
+  try {
+    const code = normalizeTicTacToeLobbyCode(rawCode);
+    if (bingoLobbyStreamCode === code &&
+        bingoLobbyStreamController && !bingoLobbyStreamController.signal.aborted) return;
+    stopBingoLobbyStream();
+    stopTicTacToeLobbyStream();
+    const controller = new AbortController();
+    const generation = bingoLobbyStreamGeneration;
+    bingoLobbyStreamController = controller;
+    bingoLobbyStreamCode = code;
+    runBingoLobbyStream(code, generation, controller).catch((error) => {
+      if (generation !== bingoLobbyStreamGeneration) return;
+      sendBingoStreamStatus(code, error.message || 'Could not receive live Bingo updates.', true);
+      stopBingoLobbyStream();
+    });
+  } catch (error) {
+    sendBingoStreamStatus('', error.message || 'Could not start live Bingo updates.', true);
+  }
+});
+
+ipcMain.on('member:bingo-stop-live-updates', (event) => {
+  if (!isTrustedSender(event)) return;
+  stopBingoLobbyStream();
+});
+
+ipcMain.handle('member:bingo-rejoin-lobby', async (event) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Custom Bingo request.');
+  const data = await requestBingoApi('/api/member/games/bingo/my-lobby');
+  return { lobby: data && data.lobby ? validateBingoLobby(data.lobby) : null };
+});
+
+ipcMain.handle('member:bingo-create-lobby', async (event) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Custom Bingo request.');
+  const data = await requestBingoApi('/api/member/games/bingo/lobbies', { method: 'POST' });
+  return { lobby: validateBingoLobby(data.lobby) };
+});
+
+ipcMain.handle('member:bingo-join-lobby', async (event, rawCode) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Custom Bingo request.');
+  const code = normalizeTicTacToeLobbyCode(rawCode);
+  const data = await requestBingoApi(`/api/member/games/bingo/lobbies/${code}/join`, { method: 'POST' });
+  return { lobby: validateBingoLobby(data.lobby) };
+});
+
+ipcMain.handle('member:bingo-get-lobby', async (event, rawCode) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Custom Bingo request.');
+  const code = normalizeTicTacToeLobbyCode(rawCode);
+  const data = await requestBingoApi(`/api/member/games/bingo/lobbies/${code}`, {
+    notFoundAsNull: true
+  });
+  return { lobby: data && data.lobby ? validateBingoLobby(data.lobby) : null };
+});
+
+ipcMain.handle('member:bingo-copy-lobby-code', (event, rawCode) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Custom Bingo clipboard request.');
+  const code = normalizeTicTacToeLobbyCode(rawCode);
+  clipboard.writeText(code);
+  return { copied: true };
+});
+
+ipcMain.handle('member:bingo-toggle-mark', async (event, values) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Custom Bingo request.');
+  if (!values || !Number.isInteger(values.cell) || values.cell < 0 ||
+      values.cell > 24 || values.cell === 12) {
+    throw new TypeError('Choose a valid Bingo square.');
+  }
+  const code = normalizeTicTacToeLobbyCode(values.code);
+  const data = await requestBingoApi(`/api/member/games/bingo/lobbies/${code}/marks`, {
+    method: 'POST',
+    body: { cell: values.cell }
+  });
+  return { lobby: validateBingoLobby(data.lobby) };
+});
+
+ipcMain.handle('member:bingo-leave-lobby', async (event, rawCode) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Custom Bingo request.');
+  const code = normalizeTicTacToeLobbyCode(rawCode);
+  const data = await requestBingoApi(`/api/member/games/bingo/lobbies/${code}/leave`, {
+    method: 'POST'
+  });
+  return {
+    left: true,
+    lobby: data && data.lobby ? validateBingoLobby(data.lobby) : null
+  };
+});
+
 ipcMain.handle('member:logout', async (event) => {
   if (!isTrustedSender(event)) throw new Error('Untrusted Member App sign-out request.');
   if (!sessionToken) sessionToken = await readSavedSession();
@@ -830,4 +1147,7 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', stopTicTacToeLobbyStream);
+app.on('before-quit', () => {
+  stopTicTacToeLobbyStream();
+  stopBingoLobbyStream();
+});

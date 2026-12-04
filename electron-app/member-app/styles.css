@@ -482,6 +482,12 @@ button.secondary {
 .role-slot-username { min-width: 0; max-width: 110px; overflow: hidden; color: var(--theme-text); font-size: 11px; text-overflow: ellipsis; }
 .role-slot-avatars { flex-wrap: wrap; }
 .role-slot-avatar { display: grid; width: 28px; height: 28px; flex: 0 0 28px; place-items: center; border: 1px solid var(--theme-border); border-radius: 50%; color: var(--theme-muted); font-size: 10px; object-fit: cover; background: var(--theme-background); }
+.tictactoe-records { width: min(100%, 520px); }
+.tictactoe-records h3 { margin: 0 0 8px; color: var(--theme-text); font-size: 13px; text-align: center; }
+#tictactoe-records-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.tictactoe-record { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 10px; border: 1px solid var(--theme-border); border-radius: 7px; color: var(--theme-muted); font-size: 11px; }
+.tictactoe-record-identity { display: flex; min-width: 0; align-items: center; gap: 7px; }
+.tictactoe-record-totals { flex: 0 0 auto; color: var(--theme-text); font-variant-numeric: tabular-nums; }
 .tictactoe-turn { min-height: 1.3em; margin: 0; color: var(--theme-accent-text); font-weight: 700; text-align: center; }
 
 .tictactoe-board {
@@ -513,6 +519,61 @@ button.secondary {
 .tictactoe-cell.mark-o { color: #000; text-shadow: 0 0 1px #fff, 0 0 3px #fff; }
 .tictactoe-cell.winning-cell { border: 2px solid var(--theme-accent-text); }
 .tictactoe-cell:not(:disabled):hover { border-color: var(--theme-accent-text); background: #202a23; }
+
+.bingo-view { display: grid; align-content: start; gap: 16px; max-width: 1050px; }
+.bingo-layout { display: grid; grid-template-columns: minmax(220px, .7fr) minmax(340px, 1.3fr); align-items: start; gap: 16px; }
+.bingo-lobby-panel, .bingo-card-panel, .bingo-room {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--theme-border);
+  border-radius: 10px;
+  background: var(--theme-surface);
+}
+.bingo-lobby-panel h3, .bingo-room h3 { margin: 0; font-size: 15px; }
+.bingo-lobby-panel p, .bingo-card-note { margin: 0; font-size: 12px; line-height: 1.5; }
+.bingo-lobby-panel form { gap: 8px; margin: 0; }
+.bingo-card-header, .bingo-room-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.bingo-card-header .eyebrow, .bingo-room-header .eyebrow { margin: 0 0 4px; font-size: 10px; }
+.bingo-card-header h3 { margin: 0; font-size: 17px; }
+.bingo-card-caption { color: var(--theme-muted); font-size: 12px; }
+.bingo-card { width: 100%; table-layout: fixed; border-spacing: 5px; text-align: center; }
+.bingo-card th { color: var(--theme-accent-text); font-size: 13px; }
+.bingo-card td {
+  height: clamp(48px, 7vw, 72px);
+  padding: 0;
+  border: 1px solid var(--theme-border);
+  border-radius: 6px;
+  background: var(--theme-background);
+}
+.bingo-cell {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  min-height: clamp(48px, 7vw, 72px);
+  place-items: center;
+  padding: 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--theme-muted);
+  font-size: clamp(9px, 1vw, 12px);
+  overflow-wrap: anywhere;
+}
+.bingo-cell:disabled { cursor: default; opacity: 1; }
+.bingo-cell:not(:disabled):hover { border-color: var(--theme-accent-text); background: #202a23; }
+.bingo-cell.bingo-marked { background: #302919; color: var(--theme-accent-text); box-shadow: inset 0 0 0 2px var(--theme-accent); }
+.bingo-cell.bingo-free-space { background: #302919; color: var(--theme-accent-text); font-weight: 800; letter-spacing: .08em; }
+.bingo-lobby-code { margin: 0; padding: 0; border: 0; background: transparent; color: var(--theme-accent-text); font-size: 22px; font-weight: 800; letter-spacing: .14em; }
+.bingo-lobby-code:hover { color: var(--theme-text); }
+.bingo-players { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.bingo-players li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; color: var(--theme-muted); font-size: 12px; }
+.bingo-player-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bingo-player-wins { flex: 0 0 auto; color: var(--theme-accent-text); }
+.bingo-player-avatar { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 50%; object-fit: cover; }
+.bingo-players .bingo-player-more { justify-content: center; color: var(--theme-muted); font-size: 11px; }
 
 .coming-soon {
   display: inline-block;
@@ -593,6 +654,7 @@ button.secondary {
   .app-shell { min-height: calc(100vh - 24px); grid-template-columns: 200px minmax(0, 1fr); }
   .workspace-header { padding: 22px 22px 18px; }
   .workspace-content { padding: 22px; }
+  .bingo-layout { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 700px) {
