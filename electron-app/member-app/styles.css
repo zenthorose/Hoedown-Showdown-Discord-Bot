@@ -521,7 +521,7 @@ button.secondary {
 .tictactoe-cell:not(:disabled):hover { border-color: var(--theme-accent-text); background: #202a23; }
 
 .bingo-view { display: grid; align-content: start; gap: 16px; max-width: 1050px; }
-.bingo-layout { display: grid; grid-template-columns: minmax(220px, .7fr) minmax(340px, 1.3fr); align-items: start; gap: 16px; }
+.bingo-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px; max-width: 650px; }
 .bingo-lobby-panel, .bingo-card-panel, .bingo-room {
   display: grid;
   align-content: start;
@@ -535,14 +535,16 @@ button.secondary {
 .bingo-lobby-panel h3, .bingo-room h3 { margin: 0; font-size: 15px; }
 .bingo-lobby-panel p, .bingo-card-note { margin: 0; font-size: 12px; line-height: 1.5; }
 .bingo-lobby-panel form { gap: 8px; margin: 0; }
+.bingo-room { width: 100%; box-sizing: border-box; }
+.bingo-card-panel { background: var(--theme-background); }
 .bingo-card-header, .bingo-room-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .bingo-card-header .eyebrow, .bingo-room-header .eyebrow { margin: 0 0 4px; font-size: 10px; }
 .bingo-card-header h3 { margin: 0; font-size: 17px; }
 .bingo-card-caption { color: var(--theme-muted); font-size: 12px; }
-.bingo-card { width: 100%; table-layout: fixed; border-spacing: 5px; text-align: center; }
+.bingo-card { width: min(100%, 580px); margin: 0 auto; table-layout: fixed; border-spacing: 5px; text-align: center; }
 .bingo-card th { color: var(--theme-accent-text); font-size: 13px; }
 .bingo-card td {
-  height: clamp(48px, 7vw, 72px);
+  height: clamp(64px, 8vw, 104px);
   padding: 0;
   border: 1px solid var(--theme-border);
   border-radius: 6px;
@@ -552,7 +554,7 @@ button.secondary {
   display: grid;
   width: 100%;
   height: 100%;
-  min-height: clamp(48px, 7vw, 72px);
+  min-height: clamp(64px, 8vw, 104px);
   place-items: center;
   padding: 4px;
   border: 0;
@@ -654,7 +656,6 @@ button.secondary {
   .app-shell { min-height: calc(100vh - 24px); grid-template-columns: 200px minmax(0, 1fr); }
   .workspace-header { padding: 22px 22px 18px; }
   .workspace-content { padding: 22px; }
-  .bingo-layout { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 700px) {

@@ -207,6 +207,16 @@
                   </div>
                 </form>
               </section>
+            </div>
+            <section id="bingo-room" class="bingo-room" aria-label="Custom Bingo lobby" hidden>
+              <header class="bingo-room-header">
+                <div>
+                  <p class="eyebrow">LOBBY CODE</p>
+                  <button id="bingo-lobby-code" class="bingo-lobby-code" type="button"
+                    aria-label="Copy Bingo lobby code to clipboard" title="Copy lobby code">------</button>
+                </div>
+                <button id="leave-bingo-lobby" class="secondary" type="button" disabled>Leave lobby</button>
+              </header>
               <section class="bingo-card-panel" aria-labelledby="bingo-card-heading">
                 <header class="bingo-card-header">
                   <div>
@@ -227,16 +237,6 @@
                   </tbody>
                 </table>
               </section>
-            </div>
-            <section id="bingo-room" class="bingo-room" aria-label="Custom Bingo lobby" hidden>
-              <header class="bingo-room-header">
-                <div>
-                  <p class="eyebrow">LOBBY CODE</p>
-                  <button id="bingo-lobby-code" class="bingo-lobby-code" type="button"
-                    aria-label="Copy Bingo lobby code to clipboard" title="Copy lobby code">------</button>
-                </div>
-                <button id="leave-bingo-lobby" class="secondary" type="button" disabled>Leave lobby</button>
-              </header>
               <h3>Players</h3>
               <ul id="bingo-players" class="bingo-players" aria-label="Players in this Bingo lobby"></ul>
             </section>

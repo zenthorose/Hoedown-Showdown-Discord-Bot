@@ -775,18 +775,42 @@ document.getElementById('join-bingo-lobby-form').addEventListener('submit', asyn
 document.querySelectorAll('.bingo-cell').forEach((button) => {
   button.addEventListener('click', async () => {
     if (!currentBingoLobby || button.disabled) return;
-    const code = currentBingoLobby.code;
+    const previousLobby = currentBingoLobby;
+    const code = previousLobby.code;
     const cell = Number(button.dataset.cell);
-    const marked = !currentBingoLobby.myCard.marks[cell];
+    const marked = !previousLobby.myCard.marks[cell];
+    const optimisticLobby = {
+      ...previousLobby,
+      myCard: {
+        ...previousLobby.myCard,
+        marks: [...previousLobby.myCard.marks]
+      }
+    };
+    optimisticLobby.myCard.marks[cell] = marked;
+    renderBingoLobby(optimisticLobby);
     document.querySelectorAll('.bingo-cell').forEach((control) => { control.disabled = true; });
     setBingoStatus(marked ? 'Marking square…' : 'Unmarking square…');
     const completed = await runBingoAction(
       () => window.memberApp.toggleBingoMark({ code, cell })
     );
     if (!completed && currentBingoLobby && currentBingoLobby.code === code) {
-      const message = bingoStatus.textContent;
-      renderBingoLobby(currentBingoLobby);
-      setBingoStatus(message, true);
+      const errorMessage = bingoStatus.textContent;
+      try {
+        const result = await window.memberApp.getBingoLobby(code);
+        if (currentBingoLobby && currentBingoLobby.code === code) {
+          renderBingoLobby(result.lobby);
+          setBingoStatus(errorMessage, true);
+        }
+      } catch (refreshError) {
+        if (currentBingoLobby && currentBingoLobby.code === code &&
+            currentBingoLobby.version === previousLobby.version) {
+          renderBingoLobby(previousLobby);
+        }
+        setBingoStatus(
+          `${errorMessage} Could not confirm the saved card: ${refreshError.message || 'refresh failed.'}`,
+          true
+        );
+      }
     }
   });
 });

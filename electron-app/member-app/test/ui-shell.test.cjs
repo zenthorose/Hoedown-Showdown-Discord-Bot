@@ -132,6 +132,7 @@ test('Custom Bingo supports joining a live lobby and marking an individual card'
   assert.equal((html.match(/<td(?:\s[^>]*)?>/g) || []).length, 25);
   assert.equal((html.match(/class="bingo-cell(?:\s[^"]*)?"/g) || []).length, 25);
   assert.equal((html.match(/class="bingo-cell bingo-free-space"/g) || []).length, 1);
+  assert.match(html, /<section id="bingo-room"[\s\S]*<header class="bingo-room-header"[\s\S]*<section class="bingo-card-panel"[\s\S]*<h3>Players<\/h3>[\s\S]*<ul id="bingo-players"/);
   assert.match(html, /random selection of prompts from the shared Hoedown bingo pool/);
   assert.doesNotMatch(html, /id="create-bingo-lobby"[^>]*disabled/);
   assert.match(html, /id="bingo-lobby-code"[^>]*Copy Bingo lobby code/);
@@ -140,7 +141,19 @@ test('Custom Bingo supports joining a live lobby and marking an individual card'
   assert.match(renderer, /renderBingoLobby\(lobby\)/);
   assert.match(renderer, /startBingoLiveUpdates\(result\.lobby\.code\)/);
   assert.match(renderer, /toggleBingoMark\(\{ code, cell \}\)/);
+  const bingoMarkHandler = renderer.slice(
+    renderer.lastIndexOf("document.querySelectorAll('.bingo-cell')"),
+    renderer.lastIndexOf("document.getElementById('leave-bingo-lobby')")
+  );
+  assert.ok(
+    bingoMarkHandler.indexOf('renderBingoLobby(optimisticLobby)') <
+      bingoMarkHandler.indexOf('toggleBingoMark({ code, cell })')
+  );
+  assert.match(bingoMarkHandler, /getBingoLobby\(code\)/);
   assert.match(renderer, /player\.wins/);
+  const styles = fs.readFileSync(path.join(appDirectory, 'styles.css'), 'utf8');
+  assert.match(styles, /\.bingo-card \{ width: min\(100%, 580px\)/);
+  assert.match(styles, /height: clamp\(64px, 8vw, 104px\)/);
   for (const api of [
     'startBingoLiveUpdates',
     'stopBingoLiveUpdates',
