@@ -32,7 +32,7 @@ const bingoStatus = document.getElementById('bingo-status');
 const bingoRoom = document.getElementById('bingo-room');
 const bingoPlayers = document.getElementById('bingo-players');
 const bingoResetButton = document.getElementById('reset-bingo-card');
-const bingoResetStatus = document.getElementById('bingo-reset-status');
+const bingoResetConfirmation = document.getElementById('bingo-reset-confirmation');
 const DEFAULT_THEME_COLORS = {
   background: '#101413',
   surface: '#171d19',
@@ -61,6 +61,7 @@ const pageDetails = {
 let currentPage = 'home';
 let currentTicTacToeLobby = null;
 let currentBingoLobby = null;
+let bingoResetAvailabilityTimeout = null;
 let profilePendingDeletion = null;
 
 window.memberApp.onTicTacToeLobbyUpdate(({ code, lobby }) => {
@@ -307,10 +308,9 @@ function renderBingoLobby(lobby, emptyMessage = 'Open Bingo to load your saved c
   document.getElementById('bingo-my-wins').textContent = `Wins: ${lobby ? lobby.myWins : 0}`;
   const cells = document.querySelectorAll('.bingo-cell');
   if (!lobby) {
-    document.getElementById('bingo-last-winner').textContent = 'No Bingo yet';
+    document.getElementById('bingo-last-winner').textContent = '';
     bingoPlayers.replaceChildren();
-    bingoResetButton.disabled = true;
-    bingoResetStatus.textContent = '';
+    updateBingoResetAvailability();
     cells.forEach((button) => {
       const cell = Number(button.dataset.cell);
       button.textContent = cell === 12 ? 'FREE' : 'Prompt';
@@ -324,7 +324,7 @@ function renderBingoLobby(lobby, emptyMessage = 'Open Bingo to load your saved c
 
   document.getElementById('bingo-last-winner').textContent = lobby.lastBingo
     ? `${lobby.lastBingo.username} — ${new Date(lobby.lastBingo.completedAt).toLocaleString()}`
-    : 'No Bingo yet';
+    : '';
   const playerItems = lobby.players.map((player) => {
     const item = document.createElement('li');
     item.className = 'bingo-player';
@@ -369,25 +369,22 @@ function renderBingoLobby(lobby, emptyMessage = 'Open Bingo to load your saved c
 }
 
 function updateBingoResetAvailability() {
+  if (bingoResetAvailabilityTimeout !== null) {
+    clearTimeout(bingoResetAvailabilityTimeout);
+    bingoResetAvailabilityTimeout = null;
+  }
   const resetAt = currentBingoLobby?.myCard.resetAvailableAt
     ? Date.parse(currentBingoLobby.myCard.resetAvailableAt)
     : 0;
   const remaining = resetAt - Date.now();
-  bingoResetButton.disabled = !currentBingoLobby || remaining > 0;
-  if (!currentBingoLobby) {
-    bingoResetStatus.textContent = '';
-  } else if (remaining > 0) {
-    const seconds = Math.ceil(remaining / 1000);
-    bingoResetStatus.textContent =
-      `You can reset again in ${Math.floor(seconds / 60)}m ${seconds % 60}s.`;
-  } else {
-    bingoResetStatus.textContent = 'You can reset your board now. A reset starts a one-hour cooldown.';
+  bingoResetButton.disabled = !currentBingoLobby || !Number.isFinite(remaining) || remaining > 0;
+  if (currentBingoLobby && Number.isFinite(remaining) && remaining > 0) {
+    bingoResetAvailabilityTimeout = setTimeout(() => {
+      bingoResetAvailabilityTimeout = null;
+      updateBingoResetAvailability();
+    }, remaining);
   }
 }
-
-setInterval(() => {
-  if (currentBingoLobby) updateBingoResetAvailability();
-}, 1000);
 
 async function openTicTacToePage() {
   setTicTacToeStatus('Checking for your active lobby…');
@@ -750,14 +747,27 @@ document.getElementById('leave-tictactoe-lobby').addEventListener('click', async
   button.disabled = false;
 });
 
-document.getElementById('reset-bingo-card').addEventListener('click', async (event) => {
-  if (!currentBingoLobby) return;
-  const button = event.currentTarget;
-  button.disabled = true;
+document.getElementById('reset-bingo-card').addEventListener('click', () => {
+  if (!currentBingoLobby || bingoResetButton.disabled) return;
+  bingoResetConfirmation.showModal();
+});
+
+document.getElementById('cancel-bingo-reset').addEventListener('click', () => {
+  bingoResetConfirmation.close();
+});
+
+document.getElementById('confirm-bingo-reset').addEventListener('click', async (event) => {
+  if (!currentBingoLobby || bingoResetButton.disabled) {
+    bingoResetConfirmation.close();
+    return;
+  }
+  const confirmButton = event.currentTarget;
+  confirmButton.disabled = true;
+  bingoResetButton.disabled = true;
   setBingoStatus('Resetting your Bingo card…');
   const completed = await runBingoAction(
     () => window.memberApp.resetBingoCard(),
-    'Your Bingo card was reset. You can manually reset again in one hour.'
+    'Your Bingo card was reset.'
   );
   if (!completed && currentBingoLobby) {
     const errorMessage = bingoStatus.textContent;
@@ -772,6 +782,8 @@ document.getElementById('reset-bingo-card').addEventListener('click', async (eve
       );
     }
   }
+  bingoResetConfirmation.close();
+  confirmButton.disabled = false;
   updateBingoResetAvailability();
 });
 

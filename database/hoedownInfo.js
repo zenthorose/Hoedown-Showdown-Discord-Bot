@@ -82,6 +82,12 @@ async function connectAdminDatabase() {
   return client.db(databaseName.trim());
 }
 
+async function connectGamesDatabase() {
+  const databaseName = process.env.MONGODB_GAMES;
+  const client = await connectMongoClient();
+  return client.db(databaseName && databaseName.trim() ? databaseName.trim() : 'Games');
+}
+
 async function closeHoedownInfo() {
   if (!clientPromise) return;
   const client = await clientPromise;
@@ -92,6 +98,7 @@ async function closeHoedownInfo() {
 module.exports = {
   closeHoedownInfo,
   connectAdminDatabase,
+  connectGamesDatabase,
   connectHoedownInfo,
   connectHoedownInfoDatabase
 };

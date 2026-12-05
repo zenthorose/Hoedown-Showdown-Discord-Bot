@@ -121,7 +121,9 @@ test('Custom Bingo uses one shared lobby, a personal reset cooldown, and a live 
     'bingo-room',
     'bingo-last-winner',
     'reset-bingo-card',
-    'bingo-reset-status',
+    'bingo-reset-confirmation',
+    'confirm-bingo-reset',
+    'cancel-bingo-reset',
     'bingo-players'
   ]) {
     assert.match(html, new RegExp(`id="${id}"`));
@@ -131,16 +133,20 @@ test('Custom Bingo uses one shared lobby, a personal reset cooldown, and a live 
   assert.equal((html.match(/class="bingo-cell(?:\s[^"]*)?"/g) || []).length, 25);
   assert.equal((html.match(/class="bingo-cell bingo-free-space"/g) || []).length, 1);
   assert.match(html, /<section id="bingo-room"[\s\S]*LAST BINGO WINNER[\s\S]*<section class="bingo-card-panel"[\s\S]*Reset board[\s\S]*<h3>Playing now<\/h3>[\s\S]*<ul id="bingo-players"/);
+  assert.match(html, /<h3 id="bingo-card-heading">Your Bingo card<\/h3>/);
+  assert.match(html, /Resetting your board will start a one-hour cooldown before you can manually reset again\./);
+  assert.doesNotMatch(html, /YOUR CARD|Your card and marks are saved when you leave this tab|bingo-reset-status/);
+  assert.doesNotMatch(renderer, /You can reset your board now|You can reset again in|setInterval/);
+  assert.doesNotMatch(html + renderer, /No Bingo yet/);
   assert.match(html, /random selection of prompts from the shared Hoedown bingo pool/);
   assert.doesNotMatch(html, /create-bingo-lobby|join-bingo-lobby|bingo-lobby-code|leave-bingo-lobby/);
-  assert.match(html, /saved when you leave this tab/);
-  assert.match(html, /once per hour/);
   assert.match(renderer, /const isBingo = page === 'bingo'/);
   assert.match(renderer, /bingoView\.hidden = !isBingo/);
   assert.match(renderer, /renderBingoLobby\(lobby\)/);
   assert.match(renderer, /startBingoLiveUpdates\(\)/);
   assert.match(renderer, /toggleBingoMark\(cell\)/);
   assert.match(renderer, /updateBingoResetAvailability/);
+  assert.match(renderer, /bingoResetAvailabilityTimeout = setTimeout/);
   const bingoMarkHandler = renderer.slice(
     renderer.lastIndexOf("document.querySelectorAll('.bingo-cell')"),
     renderer.lastIndexOf('window.memberApp.onUpdateStatus')

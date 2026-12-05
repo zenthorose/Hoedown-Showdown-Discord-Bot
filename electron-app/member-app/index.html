@@ -197,13 +197,12 @@
               <header class="bingo-room-header">
                 <div>
                   <p class="eyebrow">LAST BINGO WINNER</p>
-                  <p id="bingo-last-winner" class="bingo-last-winner">No Bingo yet</p>
+                  <p id="bingo-last-winner" class="bingo-last-winner"></p>
                 </div>
               </header>
               <section class="bingo-card-panel" aria-labelledby="bingo-card-heading">
                 <header class="bingo-card-header">
                   <div>
-                    <p class="eyebrow">YOUR CARD</p>
                     <h3 id="bingo-card-heading">Your Bingo card</h3>
                   </div>
                   <div class="bingo-card-actions">
@@ -211,8 +210,6 @@
                     <button id="reset-bingo-card" class="secondary" type="button" disabled>Reset board</button>
                   </div>
                 </header>
-                <p class="muted bingo-card-note">Your card and marks are saved when you leave this tab. A manual reset is available once per hour; getting Bingo gives you a new card automatically.</p>
-                <p id="bingo-reset-status" class="muted bingo-card-note" aria-live="polite"></p>
                 <table class="bingo-card" aria-label="Your 5 by 5 Custom Bingo card">
                   <thead><tr><th scope="col">B</th><th scope="col">I</th><th scope="col">N</th><th scope="col">G</th><th scope="col">O</th></tr></thead>
                   <tbody>
@@ -287,6 +284,14 @@
         </div>
       </div>
     </section>
+    <dialog id="bingo-reset-confirmation" class="settings-dialog">
+      <h2>Reset your Bingo card?</h2>
+      <p class="muted">Resetting your board will start a one-hour cooldown before you can manually reset again.</p>
+      <div class="dialog-actions">
+        <button id="confirm-bingo-reset" class="danger" type="button">Reset board</button>
+        <button id="cancel-bingo-reset" class="secondary" type="button" autofocus>Cancel</button>
+      </div>
+    </dialog>
   </main>
   <script src="renderer.js"></script>
 </body>

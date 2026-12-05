@@ -22,6 +22,8 @@ New member joins are recorded in `HoedownInfo.MemberJoinHistory`, including the 
 
 `/register` saves registration fields to `HoedownInfo.Members` and assigns Discord roles after the database write succeeds. Each `/update-info` subcommand changes only its selected field while refreshing the member's nickname and username.
 
+`/bingo-card` accepts one required text suggestion and saves it, with the submitter's Discord ID, username, guild ID, and submission time, to the `BingoCardSuggestions` collection in `MONGODB_GAMES` (default `Games`). The command is available to all users and confirms submissions privately.
+
 The desktop Members directory and Avoid Pairings list receive live refresh events from MongoDB change streams. The MongoDB deployment must support change streams. If another user changes a profile while it is being edited, the open draft is preserved, conflicting fields are identified, and saving only submits fields changed in that draft.
 
 Saving a nickname from the desktop app also updates the member's nickname on Discord before saving the MongoDB profile. The bot must be online, `GUILD_ID` must identify the server, and the bot needs Manage Nicknames permission with a role above the member. Discord nicknames are limited to 32 characters.
