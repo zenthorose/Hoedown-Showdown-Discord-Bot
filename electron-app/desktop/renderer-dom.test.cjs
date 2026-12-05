@@ -50,7 +50,6 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
     'bingo-history-title',
     'bingo-history-status',
     'bingo-history-cards',
-    'bingo-history-load-more',
     'close-bingo-history'
   ]) {
     assert.ok(html.includes(`id="${id}"`));
@@ -68,7 +67,10 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   assert.match(renderer, /createMemberDetail\('bingoWins', 'Bingo Wins'/);
   assert.match(renderer, /gameRecords: previousMember\?\.gameRecords/);
   assert.match(renderer, /getMemberBingoCardHistory/);
-  assert.match(renderer, /member-bingo-history-button/);
+  assert.match(renderer, /createMemberBingoHistoryDetail\(member\)/);
+  assert.match(renderer, /member-bingo-history-list/);
+  assert.match(renderer, /openMemberBingoCard\(member, card\)/);
+  assert.doesNotMatch(renderer, /member-bingo-history-button/);
   assert.match(renderer, /Marked · \$\{formatBingoHistoryDate\(card\.markedAt\[index\]\)\}/);
   assert.match(renderer, /'Joined Discord'/);
   assert.ok(html.includes('id="notification-sound"'));

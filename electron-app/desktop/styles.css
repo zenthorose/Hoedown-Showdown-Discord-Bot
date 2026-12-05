@@ -577,9 +577,25 @@ footer { margin-top: 20px; font-size: 12px; }
   text-underline-offset: 2px;
   cursor: pointer;
 }
-.member-invited-list summary { color: var(--theme-accent-text); cursor: pointer; }
-.member-invited-list ul { margin: 6px 0 0; padding-inline-start: 18px; }
-.member-invited-list li + li { margin-top: 4px; }
+.member-invited-list summary,
+.member-bingo-history-list summary { color: var(--theme-accent-text); cursor: pointer; }
+.member-invited-list ul,
+.member-bingo-history-list ul { margin: 6px 0 0; padding-inline-start: 18px; }
+.member-invited-list li + li,
+.member-bingo-history-list li + li { margin-top: 4px; }
+.member-bingo-history-status { margin: 6px 0 0; color: var(--theme-muted); font-size: 11px; }
+.member-bingo-history-load-more {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--theme-accent-text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.member-bingo-history-load-more:disabled { opacity: .65; cursor: wait; }
 .member-edit-input { min-width: 0; padding: 7px 8px; font-size: 12px; }
 .member-actions {
   display: flex;

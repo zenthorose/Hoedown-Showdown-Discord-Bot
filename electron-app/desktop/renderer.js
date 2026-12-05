@@ -35,10 +35,7 @@ let memberRecords = [];
 let membersLoaded = false;
 let membersLoading = false;
 let memberResyncPending = false;
-let bingoHistoryMember = null;
-let bingoHistoryOffset = 0;
-let bingoHistoryLoading = false;
-let bingoHistoryRequestId = 0;
+const bingoCardDateStates = new Map();
 let avoidRecords = [];
 let avoidsLoaded = false;
 let avoidsLoading = false;
@@ -2630,59 +2627,118 @@ function createBingoHistoryCard(card) {
   return entry;
 }
 
-async function loadBingoCardHistoryPage(reset = false) {
-  if (!bingoHistoryMember || bingoHistoryLoading) return;
-  const requestId = bingoHistoryRequestId;
-  const status = document.getElementById('bingo-history-status');
-  const list = document.getElementById('bingo-history-cards');
-  const loadMore = document.getElementById('bingo-history-load-more');
-  if (reset) {
-    bingoHistoryOffset = 0;
-    list.replaceChildren();
-    loadMore.hidden = true;
-  }
-  const offset = bingoHistoryOffset;
-  bingoHistoryLoading = true;
-  loadMore.disabled = true;
-  status.textContent = offset === 0 ? 'Loading archived cards…' : 'Loading older cards…';
+async function loadMemberBingoCardDates(member, state) {
+  if (state.loading || !state.hasMore) return;
+  const offset = state.nextOffset;
+  state.loading = true;
+  state.error = '';
+  state.render();
   try {
     const result = await window.hoedown.getMemberBingoCardHistory(
-      bingoHistoryMember.discordId,
+      member.discordId,
       offset
     );
-    if (requestId !== bingoHistoryRequestId) return;
     if (!result.ok) throw new Error(result.error || 'Could not load Bingo card history.');
-    if (offset === 0 && result.cards.length === 0) {
-      status.textContent = 'No Bingo cards have been archived for this member yet.';
-      return;
-    }
-    list.append(...result.cards.map(createBingoHistoryCard));
-    bingoHistoryOffset = result.nextOffset;
-    status.textContent = `Showing ${list.childElementCount} archived card(s).`;
-    loadMore.hidden = !result.hasMore;
+    state.cards.push(...result.cards);
+    state.nextOffset = result.nextOffset;
+    state.hasMore = result.hasMore;
+    state.loaded = true;
   } catch (error) {
-    if (requestId === bingoHistoryRequestId) {
-      status.textContent = error.message || 'Could not load Bingo card history.';
-    }
+    state.error = error.message || 'Could not load Bingo card history.';
   } finally {
-    if (requestId === bingoHistoryRequestId) {
-      bingoHistoryLoading = false;
-      loadMore.disabled = false;
-    }
+    state.loading = false;
+    state.render();
   }
 }
 
-function openMemberBingoCardHistory(member) {
-  bingoHistoryRequestId += 1;
-  bingoHistoryLoading = false;
-  bingoHistoryMember = member;
+function openMemberBingoCard(member, card) {
+  const outcome = card.outcome === 'win' ? 'Bingo win' : 'Manual reset';
   document.getElementById('bingo-history-title').textContent =
-    `Bingo card history · ${member.nickname || member.username || member.discordId}`;
-  document.getElementById('bingo-history-status').textContent = '';
-  document.getElementById('bingo-history-cards').replaceChildren();
-  document.getElementById('bingo-history-load-more').hidden = true;
+    `Bingo card · ${member.nickname || member.username || member.discordId}`;
+  document.getElementById('bingo-history-status').textContent =
+    `${outcome} · ${formatBingoHistoryDate(card.completedAt)}`;
+  const entry = createBingoHistoryCard(card);
+  entry.open = true;
+  document.getElementById('bingo-history-cards').replaceChildren(entry);
   document.getElementById('bingo-history-dialog').showModal();
-  void loadBingoCardHistoryPage(true);
+}
+
+function createMemberBingoHistoryDetail(member) {
+  let state = bingoCardDateStates.get(member.discordId);
+  if (!state) {
+    state = {
+      cards: [],
+      nextOffset: 0,
+      hasMore: true,
+      loaded: false,
+      loading: false,
+      error: '',
+      render: () => {}
+    };
+    bingoCardDateStates.set(member.discordId, state);
+  }
+
+  const detail = document.createElement('div');
+  detail.className = 'member-detail';
+  const term = document.createElement('span');
+  term.className = 'member-detail-label';
+  term.textContent = 'Bingo card history';
+  const description = document.createElement('div');
+  description.className = 'member-detail-value';
+  const listDetails = document.createElement('details');
+  listDetails.className = 'member-bingo-history-list';
+  const summary = document.createElement('summary');
+  const list = document.createElement('ul');
+  const status = document.createElement('p');
+  status.className = 'member-bingo-history-status';
+  status.setAttribute('role', 'status');
+  const loadMore = document.createElement('button');
+  loadMore.type = 'button';
+  loadMore.className = 'member-bingo-history-load-more';
+
+  state.render = () => {
+    list.replaceChildren(...state.cards.map((card) => {
+      const item = document.createElement('li');
+      const date = document.createElement('button');
+      const outcome = card.outcome === 'win' ? 'Bingo win' : 'Manual reset';
+      const completedAt = formatBingoHistoryDate(card.completedAt);
+      date.type = 'button';
+      date.className = 'member-relationship-link';
+      date.textContent = `${completedAt} · ${outcome}`;
+      date.setAttribute('aria-label', `View ${outcome.toLowerCase()} card from ${completedAt}`);
+      date.addEventListener('click', () => openMemberBingoCard(member, card));
+      item.append(date);
+      return item;
+    }));
+    summary.textContent = state.cards.length
+      ? `${state.cards.length}${state.hasMore ? '+' : ''} card${state.cards.length === 1 ? '' : 's'}`
+      : 'Bingo cards';
+    status.textContent = state.error || (state.loading
+      ? state.loaded ? 'Loading older dates…' : 'Loading card dates…'
+      : state.loaded && state.cards.length === 0
+        ? 'No Bingo cards have been archived for this member yet.'
+        : '');
+    status.hidden = !status.textContent;
+    loadMore.textContent = state.error
+      ? state.loaded ? 'Retry older dates' : 'Retry loading dates'
+      : 'Load older dates';
+    loadMore.hidden = state.loading || (!state.error && (!state.loaded || !state.hasMore));
+    loadMore.disabled = state.loading;
+  };
+  state.render();
+
+  listDetails.addEventListener('toggle', () => {
+    if (listDetails.open && !state.loaded && !state.loading) {
+      void loadMemberBingoCardDates(member, state);
+    }
+  });
+  loadMore.addEventListener('click', () => {
+    void loadMemberBingoCardDates(member, state);
+  });
+  listDetails.append(summary, list, status, loadMore);
+  description.append(listDetails);
+  detail.append(term, description);
+  return detail;
 }
 
 function renderMembers() {
@@ -2812,6 +2868,7 @@ function renderMembers() {
     details.append(
       createMemberDetail('tictactoeRecord', 'Tic-Tac-Toe Record (W-L-T)', ticTacToeStats),
       createMemberDetail('bingoWins', 'Bingo Wins', String(bingoWins)),
+      createMemberBingoHistoryDetail(member),
       createMemberDetail('joinedAt', 'Joined Discord', formatDiscordJoinDate(member.joinedAt)),
       createMemberInviteDetail('Invited by', member.invitedBy, [], memberIds),
       createMemberInviteDetail(
@@ -2824,8 +2881,6 @@ function renderMembers() {
     const actions = document.createElement('div');
     actions.className = 'member-actions';
     actions.append(
-      createMemberAction('Bingo cards', 'member-bingo-history-button secondary', () =>
-        openMemberBingoCardHistory(member)),
       createMemberAction('Edit', 'member-edit-button', () => editMemberRow(row, member)),
       createMemberAction('Save', 'member-save-button', () => { void saveMemberRow(member); }),
       createMemberAction('Cancel', 'member-cancel-button secondary', () => {
@@ -3936,13 +3991,6 @@ document.getElementById('member-search').addEventListener('input', renderMembers
 document.getElementById('member-sort').addEventListener('change', renderMembers);
 document.getElementById('member-region-filter').addEventListener('change', renderMembers);
 document.getElementById('members-list').addEventListener('click', (event) => {
-  const historyButton = event.target.closest('.member-bingo-history-button');
-  if (historyButton) {
-    const row = historyButton.closest('.member-row');
-    const member = memberRecords.find((entry) => entry.discordId === row?.dataset.discordId);
-    if (member) openMemberBingoCardHistory(member);
-    return;
-  }
   const link = event.target.closest('button[data-member-link]');
   if (!link || !memberRecords.some((member) => member.discordId === link.dataset.memberLink)) return;
   document.getElementById('member-search').value = '';
@@ -3954,16 +4002,8 @@ document.getElementById('members-list').addEventListener('click', (event) => {
   targetRow.focus({ preventScroll: true });
   targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
 });
-document.getElementById('bingo-history-load-more').addEventListener('click', () => {
-  void loadBingoCardHistoryPage();
-});
 document.getElementById('close-bingo-history').addEventListener('click', () => {
   document.getElementById('bingo-history-dialog').close();
-});
-document.getElementById('bingo-history-dialog').addEventListener('close', () => {
-  bingoHistoryRequestId += 1;
-  bingoHistoryLoading = false;
-  bingoHistoryMember = null;
 });
 document.getElementById('refresh-members').addEventListener('click', () => {
   membersLoaded = false;
