@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('hoedown', {
   createInvite: (requestedByDiscordId, roleChoice) =>
     ipcRenderer.invoke('members:create-invite', requestedByDiscordId, roleChoice),
   getMembers: () => ipcRenderer.invoke('members:list'),
+  getMemberBingoCardHistory: (discordId, offset) =>
+    ipcRenderer.invoke('members:bingo-card-history', discordId, offset),
   getAvoids: () => ipcRenderer.invoke('avoids:list'),
   grabRoundReactions: () => ipcRenderer.invoke('rounds:grab-reactions'),
   unoptInRoundMember: (targetDiscordId) =>

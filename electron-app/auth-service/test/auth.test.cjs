@@ -23,6 +23,17 @@ const { DEFAULT_BOT_SETTINGS } = require('../../../database/botSettings');
 const { getDefaultNotificationSettings } = require('../notification-settings.cjs');
 const config = require('../../../config.json');
 
+function cloneTransactionValue(value) {
+  if (value instanceof ObjectId) return new ObjectId(value.toHexString());
+  if (value instanceof Date) return new Date(value);
+  if (Array.isArray(value)) return value.map(cloneTransactionValue);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) =>
+      [key, cloneTransactionValue(entry)]));
+  }
+  return value;
+}
+
 class MemoryCollection {
   constructor(items = [], indexes = [{ name: '_id_', key: { _id: 1 } }]) {
     this.items = items;
@@ -189,6 +200,7 @@ class MemoryCollection {
     const cursor = {
       sort: () => cursor,
       limit: (count) => { items = items.slice(0, count); return cursor; },
+      skip: (count) => { items = items.slice(count); return cursor; },
       batchSize: () => cursor,
       toArray: async () => items,
       [Symbol.asyncIterator]: async function* () {
@@ -303,8 +315,31 @@ async function withServer(run, options = {}) {
   const memberGameResults = new MemoryCollection();
   const memberBingoLobbies = new MemoryCollection();
   const memberBingoPlayers = new MemoryCollection();
-  const memberBingoEvents = new MemoryCollection();
+  const memberBingoCardHistory = new MemoryCollection(options.memberBingoCardHistoryDocuments || []);
+  if (options.failBingoArchiveInsert) {
+    memberBingoCardHistory.insertOne = async () => {
+      throw new Error('Simulated Bingo archive insert failure.');
+    };
+  }
   const memberBingoPrompts = new MemoryCollection(options.bingoPrompts || []);
+  const mongoClient = {
+    startSession: () => ({
+      withTransaction: async (operation) => {
+        const collections = [memberBingoPlayers, memberBingoCardHistory, memberGameResults];
+        const snapshots = collections.map((collection) =>
+          collection.items.map(cloneTransactionValue));
+        try {
+          return await operation();
+        } catch (error) {
+          collections.forEach((collection, index) => {
+            collection.items = snapshots[index];
+          });
+          throw error;
+        }
+      },
+      endSession: async () => {}
+    })
+  };
   const devices = new MemoryCollection();
   const audit = new MemoryCollection();
   const adminPasskeyCredentials = new MemoryCollection(options.passkeyCredentials || []);
@@ -350,13 +385,14 @@ async function withServer(run, options = {}) {
   });
   const jwtSecret = 'test-secret-that-is-long-enough-to-sign-test-tokens';
   const app = createApp({
+    mongoClient,
     teamAccounts: users,
     memberAccounts,
     memberTicTacToeLobbies,
     memberGameResults,
     memberBingoLobbies,
     memberBingoPlayers,
-    memberBingoEvents,
+    memberBingoCardHistory,
     memberBingoPrompts,
     devices,
     audit,
@@ -419,7 +455,7 @@ async function withServer(run, options = {}) {
       memberGameResults,
       memberBingoLobbies,
       memberBingoPlayers,
-      memberBingoEvents,
+      memberBingoCardHistory,
       memberBingoPrompts,
       devices,
       adminSessions,
@@ -2224,7 +2260,7 @@ test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, an
   }, { memberAccountDocuments: accounts });
 });
 
-test('Custom Bingo shares one active lobby while preserving each member card and timestamping marks', async () => {
+test('Custom Bingo shares one active lobby and archives completed cards', async () => {
   const accounts = await Promise.all([
     memberAccount({ username: 'bingo.one', discordUsername: 'Bingo One' }),
     memberAccount({
@@ -2247,7 +2283,7 @@ test('Custom Bingo shares one active lobby while preserving each member card and
     baseUrl,
     memberBingoLobbies,
     memberBingoPlayers,
-    memberBingoEvents,
+    memberBingoCardHistory,
     memberGameResults
   }) => {
     const signIn = async (account) => {
@@ -2360,10 +2396,6 @@ test('Custom Bingo shares one active lobby while preserving each member card and
     const firstMarkLobby = (await firstMark.json()).lobby;
     assert.equal(firstMarkLobby.myCard.marks[0], true);
     assert.ok(firstMarkLobby.myCard.markedAt[0]);
-    const markEvent = memberBingoEvents.items.find((item) =>
-      item.accountId.equals(accounts[0]._id) && item.action === 'mark' && item.cell === 0);
-    assert.ok(markEvent.createdAt instanceof Date);
-    assert.equal(markEvent.markedAt.getTime(), Date.parse(firstMarkLobby.myCard.markedAt[0]));
     const liveMarkEvent = await readStreamEvent();
     assert.equal(liveMarkEvent.lobby.myCard.marks[0], true);
     const unmark = await mark(hostToken, created.code, 0);
@@ -2371,8 +2403,6 @@ test('Custom Bingo shares one active lobby while preserving each member card and
     const unmarkedLobby = (await unmark.json()).lobby;
     assert.equal(unmarkedLobby.myCard.marks[0], false);
     assert.equal(unmarkedLobby.myCard.markedAt[0], null);
-    assert.ok(memberBingoEvents.items.some((item) =>
-      item.accountId.equals(accounts[0]._id) && item.action === 'unmark' && item.cell === 0));
 
     let completed;
     for (const cell of [0, 1, 2, 3, 4]) completed = await mark(hostToken, created.code, cell);
@@ -2383,6 +2413,14 @@ test('Custom Bingo shares one active lobby while preserving each member card and
     assert.equal(hostLobby.playerCount, 2);
     assert.ok(hostLobby.lastBingo.completedAt);
     assert.equal(memberBingoLobbies.items.length, 1);
+    const archivedWin = memberBingoCardHistory.items.find((item) =>
+      item.accountId.equals(accounts[0]._id) && item.outcome === 'win');
+    assert.ok(archivedWin);
+    assert.deepEqual(archivedWin.winningLine, [0, 1, 2, 3, 4]);
+    assert.deepEqual(archivedWin.marks.slice(0, 5), [true, true, true, true, true]);
+    assert.equal(archivedWin.cells.length, 25);
+    assert.ok(archivedWin.markedAt[4] instanceof Date);
+    assert.equal(archivedWin.cardGeneration, 1);
     assert.equal((await memberGameResults.find({
       gameType: 'bingo',
       accountId: accounts[0]._id,
@@ -2435,7 +2473,7 @@ test('Custom Bingo manual resets use a one-hour cooldown that natural wins do no
     text: `Reset prompt ${index + 1}`,
     active: true
   }));
-  await withServer(async ({ baseUrl, memberBingoEvents, memberGameResults }) => {
+  await withServer(async ({ baseUrl, memberBingoCardHistory, memberGameResults }) => {
     const login = await fetch(`${baseUrl}/api/member/auth/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -2458,10 +2496,12 @@ test('Custom Bingo manual resets use a one-hour cooldown that natural wins do no
     assert.equal(lobby.myCard.generation, 1);
     assert.equal(lobby.myCard.marks.filter(Boolean).length, 1);
     const resetAvailableAt = lobby.myCard.resetAvailableAt;
-    const resetEvent = memberBingoEvents.items.find((item) => item.action === 'reset');
-    assert.ok(resetEvent);
+    const resetCard = memberBingoCardHistory.items.find((item) => item.outcome === 'reset');
+    assert.ok(resetCard);
+    assert.equal(resetCard.cardGeneration, 1);
+    assert.equal(resetCard.marks.filter(Boolean).length, 1);
     assert.equal(
-      Date.parse(lobby.myCard.resetAvailableAt) - resetEvent.createdAt.getTime(),
+      Date.parse(lobby.myCard.resetAvailableAt) - resetCard.completedAt.getTime(),
       60 * 60 * 1000
     );
     const cooldownResponse = await reset();
@@ -2490,6 +2530,47 @@ test('Custom Bingo manual resets use a one-hour cooldown that natural wins do no
       outcome: 'win'
     }).toArray()).length, 1);
   }, { memberAccountDocuments: [account], bingoPrompts });
+});
+
+test('Custom Bingo keeps the active card when archiving a reset fails', async () => {
+  const account = await memberAccount({ username: 'bingo.archive-failure' });
+  const bingoPrompts = Array.from({ length: 24 }, (_, index) => ({
+    normalizedText: `archive-failure-prompt-${index + 1}`,
+    text: `Archive failure prompt ${index + 1}`,
+    active: true
+  }));
+  await withServer(async ({ baseUrl, memberBingoPlayers, memberBingoCardHistory }) => {
+    const login = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+    });
+    assert.equal(login.status, 200);
+    const { token } = await login.json();
+    const auth = { authorization: `Bearer ${token}` };
+    const created = await fetch(`${baseUrl}/api/member/games/bingo/lobbies`, {
+      method: 'POST',
+      headers: auth
+    });
+    assert.equal(created.status, 200);
+    const { lobby } = await created.json();
+    const activeCardBeforeReset = memberBingoPlayers.items[0];
+    const originalCells = [...activeCardBeforeReset.cells];
+
+    const reset = await fetch(
+      `${baseUrl}/api/member/games/bingo/lobbies/${lobby.code}/reset`,
+      { method: 'POST', headers: auth }
+    );
+
+    assert.equal(reset.status, 503);
+    assert.equal(memberBingoPlayers.items[0].cardGeneration, 0);
+    assert.deepEqual(memberBingoPlayers.items[0].cells, originalCells);
+    assert.equal(memberBingoCardHistory.items.length, 0);
+  }, {
+    memberAccountDocuments: [account],
+    bingoPrompts,
+    failBingoArchiveInsert: true
+  });
 });
 
 test('Custom Bingo reports an insufficient active prompt pool without creating a player card', async () => {
@@ -3140,6 +3221,72 @@ test('member directory includes linked members Bingo and Tic-Tac-Toe records', a
       discordId: '123456789012345678'
     }]
   });
+});
+
+test('Team App can page through archived Bingo cards for a roster member', async () => {
+  const completedAt = new Date('2026-12-05T15:00:00.000Z');
+  const archivedCards = Array.from({ length: 26 }, (_, index) => ({
+    _id: `card-${index}`,
+    discordId: '123456789012345678',
+    accountId: new ObjectId(),
+    cardGeneration: index,
+    cells: Array.from({ length: 25 }, (_, cell) => `Prompt ${cell + 1}`),
+    marks: Array.from({ length: 25 }, (_, cell) => cell === 0 || cell === 12),
+    markedAt: Array.from({ length: 25 }, (_, cell) =>
+      cell === 0 ? completedAt : null),
+    outcome: index % 2 === 0 ? 'win' : 'reset',
+    winningLine: index % 2 === 0 ? [0, 1, 2, 3, 4] : null,
+    cardCreatedAt: new Date(completedAt.getTime() - 60000),
+    completedAt,
+    elapsedMs: 60000
+  }));
+  await withServer(async ({ baseUrl, password }) => {
+    const unauthorized = await fetch(
+      `${baseUrl}/api/members/123456789012345678/bingo-cards`
+    );
+    assert.equal(unauthorized.status, 401);
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab')
+      })
+    });
+    const { token } = await login.json();
+    const firstPageResponse = await fetch(
+      `${baseUrl}/api/members/123456789012345678/bingo-cards`,
+      { headers: { authorization: `Bearer ${token}` } }
+    );
+    const firstPage = await firstPageResponse.json();
+    assert.equal(firstPageResponse.status, 200);
+    assert.equal(firstPageResponse.headers.get('cache-control'), 'no-store');
+    assert.equal(firstPage.cards.length, 25);
+    assert.equal(firstPage.hasMore, true);
+    assert.equal(firstPage.nextOffset, 25);
+    assert.equal(firstPage.cards[0].cells.length, 25);
+    assert.deepEqual(firstPage.cards[0].winningLine, [0, 1, 2, 3, 4]);
+    assert.equal(firstPage.cards[0].completedAt, completedAt.toISOString());
+    assert.equal(Object.hasOwn(firstPage.cards[0], 'accountId'), false);
+
+    const secondPageResponse = await fetch(
+      `${baseUrl}/api/members/123456789012345678/bingo-cards?offset=25`,
+      { headers: { authorization: `Bearer ${token}` } }
+    );
+    const secondPage = await secondPageResponse.json();
+    assert.equal(secondPageResponse.status, 200);
+    assert.equal(secondPage.cards.length, 1);
+    assert.equal(secondPage.hasMore, false);
+    assert.equal(secondPage.nextOffset, 26);
+
+    const invalidOffset = await fetch(
+      `${baseUrl}/api/members/123456789012345678/bingo-cards?offset=-1`,
+      { headers: { authorization: `Bearer ${token}` } }
+    );
+    assert.equal(invalidOffset.status, 400);
+  }, { memberBingoCardHistoryDocuments: archivedCards });
 });
 
 test('member directory returns linked inviter and invitee relationships from matched invites', async () => {

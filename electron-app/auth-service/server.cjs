@@ -626,13 +626,14 @@ function normalizeAdminCeremonyContext(body) {
 }
 
 function createApp({
+  mongoClient,
   teamAccounts,
   memberAccounts,
   memberTicTacToeLobbies,
   memberGameResults,
   memberBingoLobbies,
   memberBingoPlayers,
-  memberBingoEvents,
+  memberBingoCardHistory,
   memberBingoPrompts,
   devices,
   audit,
@@ -2155,7 +2156,7 @@ function createApp({
   const readBingoSession = async (req, res) => {
     const session = await readMemberSession(req, res);
     if (!session) return null;
-    if (!memberBingoLobbies || !memberBingoPlayers || !memberBingoEvents ||
+    if (!memberBingoLobbies || !memberBingoPlayers ||
         !memberBingoPrompts || !memberGameResults) {
       res.status(503).json({ error: 'Custom Bingo is not configured.' });
       return null;
@@ -2221,6 +2222,59 @@ function createApp({
   };
   const createBingoPlayerCard = async () =>
     createBingoCard(await getBingoPrompts(), crypto.randomInt);
+  const createBingoCardArchive = ({
+    player,
+    account,
+    lobby,
+    outcome,
+    marks,
+    markedAt,
+    winningLine,
+    completedAt
+  }) => {
+    if (!memberBingoCardHistory) {
+      throw new Error('Bingo card history is not configured.');
+    }
+    const cardCreatedAt = player.cardCreatedAt || player.joinedAt;
+    return {
+      _id: `bingo:${String(player._id)}:${player.cardGeneration}`,
+      accountId: account._id,
+      discordId: account.discordId,
+      username: player.username,
+      lobbyId: lobby._id,
+      playerId: player._id,
+      cardGeneration: player.cardGeneration + 1,
+      cells: [...player.cells],
+      marks: [...marks],
+      markedAt: [...markedAt],
+      outcome,
+      winningLine: winningLine ? [...winningLine] : null,
+      cardCreatedAt,
+      completedAt,
+      elapsedMs: Math.max(0, completedAt.getTime() -
+        (cardCreatedAt || completedAt).getTime())
+    };
+  };
+  const persistBingoCardTransition = async ({ filter, update, archive, gameResult }) => {
+    if (!mongoClient || !memberBingoCardHistory) {
+      throw new Error('Bingo card history transactions are not configured.');
+    }
+    const session = mongoClient.startSession();
+    let matched = false;
+    try {
+      await session.withTransaction(async () => {
+        matched = false;
+        const result = await memberBingoPlayers.updateOne(filter, update, { session });
+        if (!result.matchedCount) return;
+        matched = true;
+        await memberBingoCardHistory.insertOne(archive, { session });
+        if (gameResult) await memberGameResults.insertOne(gameResult, { session });
+      });
+      return matched;
+    } finally {
+      await session.endSession();
+    }
+  };
   const loadBingoWins = async (accountIds) => {
     const wins = new Map(accountIds.map((accountId) => [String(accountId), 0]));
     if (!accountIds.length) return wins;
@@ -4221,24 +4275,34 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           cardCreatedAt: now
         }
         : { marks, markedAt };
-      const playerUpdate = await memberBingoPlayers.updateOne({
+      const playerFilter = {
         _id: player._id,
         version: player.version,
         cardGeneration: player.cardGeneration
-      }, {
+      };
+      const playerUpdate = {
         $set: {
           ...nextPlayerState,
           updatedAt: now
         },
         $inc: { version: 1 }
-      });
-      if (!playerUpdate.matchedCount) {
-        return res.status(409).json({ error: 'Your Bingo card changed. Refresh and try again.' });
-      }
+      };
       if (completedCard) {
         const resultId = `bingo:${String(player._id)}:${player.cardGeneration}`;
-        try {
-          await memberGameResults.insertOne({
+        const persisted = await persistBingoCardTransition({
+          filter: playerFilter,
+          update: playerUpdate,
+          archive: createBingoCardArchive({
+            player,
+            account: session.account,
+            lobby,
+            outcome: 'win',
+            marks,
+            markedAt,
+            winningLine,
+            completedAt: now
+          }),
+          gameResult: {
             _id: resultId,
             gameType: 'bingo',
             accountId: session.account._id,
@@ -4247,25 +4311,17 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
             cardGeneration: player.cardGeneration,
             cardCreatedAt: player.cardCreatedAt || player.joinedAt,
             completedAt: now
-          });
-        } catch (error) {
-          if (error.code !== 11000) throw error;
+          }
+        });
+        if (!persisted) {
+          return res.status(409).json({ error: 'Your Bingo card changed. Refresh and try again.' });
+        }
+      } else {
+        const updated = await memberBingoPlayers.updateOne(playerFilter, playerUpdate);
+        if (!updated.matchedCount) {
+          return res.status(409).json({ error: 'Your Bingo card changed. Refresh and try again.' });
         }
       }
-      await memberBingoEvents.insertOne({
-        accountId: session.account._id,
-        lobbyId: lobby._id,
-        playerId: player._id,
-        cardGeneration: player.cardGeneration,
-        action: marks[cell] ? 'mark' : 'unmark',
-        cell,
-        markedAt: marks[cell] ? now : null,
-        cardCreatedAt: player.cardCreatedAt || player.joinedAt,
-        elapsedMs: Math.max(0, now.getTime() -
-          (player.cardCreatedAt || player.joinedAt || now).getTime()),
-        completedCard,
-        createdAt: now
-      });
       const updatedLobby = await refreshBingoLobby(lobby, now, completedCard
         ? { lastBingo: { username: player.username, completedAt: now } }
         : {});
@@ -4305,11 +4361,12 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       }
       const card = await createBingoPlayerCard();
       const resetAvailableAt = new Date(now.getTime() + BINGO_RESET_COOLDOWN_MS);
-      const updated = await memberBingoPlayers.updateOne({
+      const playerFilter = {
         _id: player._id,
         version: player.version,
         cardGeneration: player.cardGeneration
-      }, {
+      };
+      const playerUpdate = {
         $set: {
           cells: card.cells,
           marks: card.marks,
@@ -4320,21 +4377,24 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           updatedAt: now
         },
         $inc: { version: 1 }
+      };
+      const persisted = await persistBingoCardTransition({
+        filter: playerFilter,
+        update: playerUpdate,
+        archive: createBingoCardArchive({
+          player,
+          account: session.account,
+          lobby,
+          outcome: 'reset',
+          marks: player.marks,
+          markedAt: Array.isArray(player.markedAt) ? player.markedAt : Array(25).fill(null),
+          winningLine: null,
+          completedAt: now
+        })
       });
-      if (!updated.matchedCount) {
+      if (!persisted) {
         return res.status(409).json({ error: 'Your Bingo card changed. Refresh and try again.' });
       }
-      await memberBingoEvents.insertOne({
-        accountId: session.account._id,
-        lobbyId: lobby._id,
-        playerId: player._id,
-        cardGeneration: player.cardGeneration,
-        action: 'reset',
-        cardCreatedAt: player.cardCreatedAt || player.joinedAt,
-        elapsedMs: Math.max(0, now.getTime() -
-          (player.cardCreatedAt || player.joinedAt || now).getTime()),
-        createdAt: now
-      });
       const updatedLobby = await refreshBingoLobby(lobby, now);
       if (!updatedLobby) return res.status(503).json({ error: 'The shared Bingo game could not be refreshed.' });
       await publishBingoLobby(updatedLobby);
@@ -4976,6 +5036,63 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       });
     } catch (error) {
       return sendError(res, error, 'Member list lookup failed:');
+    }
+  });
+
+  app.get('/api/members/:discordId/bingo-cards', limited(30), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      const discordId = String(req.params.discordId || '');
+      if (!MEMBER_ID_PATTERN.test(discordId)) {
+        return res.status(400).json({ error: 'A valid Discord ID is required.' });
+      }
+      if (!members || !memberBingoCardHistory) {
+        return res.status(503).json({ error: 'Bingo card history is not configured.' });
+      }
+      const profile = await members.findOne({ discordId }) ||
+        await members.findOne({ _id: discordId });
+      if (!profile) return res.status(404).json({ error: 'Member was not found.' });
+
+      const offsetText = req.query.offset;
+      const offset = offsetText === undefined ? 0 : Number(offsetText);
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) {
+        return res.status(400).json({ error: 'Bingo card history offset is invalid.' });
+      }
+      const pageSize = 25;
+      const records = await memberBingoCardHistory.find({ discordId }, {
+        projection: {
+          cardGeneration: 1,
+          cells: 1,
+          marks: 1,
+          markedAt: 1,
+          outcome: 1,
+          winningLine: 1,
+          cardCreatedAt: 1,
+          completedAt: 1,
+          elapsedMs: 1
+        }
+      }).sort({ completedAt: -1, _id: -1 }).skip(offset).limit(pageSize + 1).toArray();
+      const hasMore = records.length > pageSize;
+      const cards = records.slice(0, pageSize).map((record) => ({
+        cardGeneration: record.cardGeneration,
+        cells: record.cells,
+        marks: record.marks,
+        markedAt: record.markedAt,
+        outcome: record.outcome,
+        winningLine: record.winningLine,
+        cardCreatedAt: record.cardCreatedAt instanceof Date
+          ? record.cardCreatedAt.toISOString()
+          : null,
+        completedAt: record.completedAt instanceof Date
+          ? record.completedAt.toISOString()
+          : null,
+        elapsedMs: record.elapsedMs
+      }));
+      noStore(res);
+      return res.status(200).json({ cards, hasMore, nextOffset: offset + cards.length });
+    } catch (error) {
+      return sendError(res, error, 'Bingo card history lookup failed:');
     }
   });
 
@@ -7178,7 +7295,7 @@ async function createRuntime({
     const memberGameResults = gamesDatabase.collection('memberGameResults');
     const memberBingoLobbies = gamesDatabase.collection('memberBingoLobbies');
     const memberBingoPlayers = gamesDatabase.collection('memberBingoPlayers');
-    const memberBingoEvents = gamesDatabase.collection('memberBingoEvents');
+    const memberBingoCardHistory = gamesDatabase.collection('memberBingoCards');
     const memberBingoPrompts = gamesDatabase.collection('memberBingoPrompts');
     const devices = database.collection('userDevices');
     const audit = database.collection('adminAudit');
@@ -8070,8 +8187,7 @@ async function createRuntime({
     await memberBingoPlayers.createIndex({ accountId: 1 }, { unique: true });
     await memberBingoPlayers.createIndex({ lobbyId: 1, joinedAt: 1 });
     await memberBingoPlayers.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
-    await memberBingoEvents.createIndex({ accountId: 1, createdAt: -1 });
-    await memberBingoEvents.createIndex({ lobbyId: 1, createdAt: -1 });
+    await memberBingoCardHistory.createIndex({ discordId: 1, completedAt: -1 });
     await memberBingoPrompts.createIndex({ normalizedText: 1 }, { unique: true });
     await memberBingoPrompts.createIndex({ active: 1 });
     const bingoPromptSeed = await seedBingoTestPromptsIfMissing(memberBingoPrompts);
@@ -8175,13 +8291,14 @@ async function createRuntime({
       }
       : null;
     const app = createApp({
+      mongoClient: client,
       teamAccounts,
       memberAccounts,
       memberTicTacToeLobbies,
       memberGameResults,
       memberBingoLobbies,
       memberBingoPlayers,
-      memberBingoEvents,
+      memberBingoCardHistory,
       memberBingoPrompts,
       devices,
       audit,

@@ -963,6 +963,56 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.handle('members:bingo-card-history', async (event, discordId, offset = 0) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted Bingo card history request.');
+    }
+    if (typeof discordId !== 'string' || !/^\d{17,20}$/.test(discordId) ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset > 100000) {
+      return { ok: false, error: 'Enter a valid member and card-history offset.' };
+    }
+    try {
+      if (!sessionToken) sessionToken = await readToken();
+      if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
+      const route = `/api/members/${encodeURIComponent(discordId)}/bingo-cards?offset=${offset}`;
+      const { response, data } = await requestApi(route, { token: sessionToken });
+      if (response.status === 401) {
+        await clearToken();
+        sendStatus({ signedIn: false, error: data.error || 'Your session expired. Sign in again.' });
+        return { ok: false, error: data.error || 'Your session expired. Sign in again.' };
+      }
+      if (!response.ok) return { ok: false, error: data.error || 'Could not load Bingo card history.' };
+      const isValidDate = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value));
+      const isValidCard = (card) => card && Number.isSafeInteger(card.cardGeneration) &&
+        card.cardGeneration >= 0 &&
+        Array.isArray(card.cells) && card.cells.length === 25 &&
+        card.cells.every((cell) => typeof cell === 'string') &&
+        Array.isArray(card.marks) && card.marks.length === 25 &&
+        card.marks.every((mark) => typeof mark === 'boolean') &&
+        Array.isArray(card.markedAt) && card.markedAt.length === 25 &&
+        card.markedAt.every((time) => time === null || isValidDate(time)) &&
+        ['win', 'reset'].includes(card.outcome) &&
+        (card.winningLine === null ||
+          (Array.isArray(card.winningLine) && card.winningLine.every((cell) =>
+            Number.isInteger(cell) && cell >= 0 && cell < 25))) &&
+        isValidDate(card.cardCreatedAt) && isValidDate(card.completedAt) &&
+        Number.isSafeInteger(card.elapsedMs) && card.elapsedMs >= 0;
+      if (!Array.isArray(data.cards) || !data.cards.every(isValidCard) ||
+          typeof data.hasMore !== 'boolean' || !Number.isSafeInteger(data.nextOffset) ||
+          data.nextOffset < offset) {
+        throw new Error('The service returned invalid Bingo card history.');
+      }
+      return {
+        ok: true,
+        cards: data.cards,
+        hasMore: data.hasMore,
+        nextOffset: data.nextOffset
+      };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not reach the member service.' };
+    }
+  });
+
   ipcMain.handle('members:update', async (event, input) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
       throw new Error('Untrusted member update request.');

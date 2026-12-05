@@ -173,6 +173,16 @@
                 <button id="close-invite" class="secondary" type="button" autofocus>Close</button>
               </div>
             </dialog>
+            <dialog id="bingo-history-dialog" class="ticket-dialog bingo-history-dialog"
+              aria-labelledby="bingo-history-title">
+              <h2 id="bingo-history-title">Bingo card history</h2>
+              <p id="bingo-history-status" role="status" aria-live="polite"></p>
+              <div id="bingo-history-cards" class="bingo-history-cards"></div>
+              <div class="ticket-dialog-actions">
+                <button id="bingo-history-load-more" class="secondary" type="button" hidden>Load older cards</button>
+                <button id="close-bingo-history" class="secondary" type="button">Close</button>
+              </div>
+            </dialog>
             <section id="avoids-view" class="members-view" aria-label="Avoid relationships" hidden>
               <header class="members-toolbar">
                 <div>

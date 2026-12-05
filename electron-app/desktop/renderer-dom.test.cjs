@@ -45,6 +45,16 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   assert.match(html, /id="save-theme-colors"[\s\S]*?<\/div>\s*<\/div>\s*<\/section>\s*<section class="settings-section" aria-labelledby="notification-settings-title"/);
   assert.ok(html.indexOf('id="member-search"') < html.indexOf('id="invite-button"'));
   assert.ok(html.indexOf('id="invite-button"') < html.indexOf('id="refresh-members"'));
+  for (const id of [
+    'bingo-history-dialog',
+    'bingo-history-title',
+    'bingo-history-status',
+    'bingo-history-cards',
+    'bingo-history-load-more',
+    'close-bingo-history'
+  ]) {
+    assert.ok(html.includes(`id="${id}"`));
+  }
   assert.match(html, /<option value="games-won-asc">Games Won Low to High<\/option>/);
   assert.match(html, /<option value="games-won-desc">Games Won High to Low<\/option>/);
   assert.match(renderer, /sortOrder\.startsWith\('games-won-'\)/);
@@ -57,6 +67,9 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   assert.match(renderer, /createMemberDetail\('tictactoeRecord', 'Tic-Tac-Toe Record \(W-L-T\)'/);
   assert.match(renderer, /createMemberDetail\('bingoWins', 'Bingo Wins'/);
   assert.match(renderer, /gameRecords: previousMember\?\.gameRecords/);
+  assert.match(renderer, /getMemberBingoCardHistory/);
+  assert.match(renderer, /member-bingo-history-button/);
+  assert.match(renderer, /Marked · \$\{formatBingoHistoryDate\(card\.markedAt\[index\]\)\}/);
   assert.match(renderer, /'Joined Discord'/);
   assert.ok(html.includes('id="notification-sound"'));
   assert.ok(html.includes('id="round-unoptin-member"'));

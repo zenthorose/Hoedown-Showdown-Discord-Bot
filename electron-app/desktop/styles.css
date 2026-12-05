@@ -583,6 +583,7 @@ footer { margin-top: 20px; font-size: 12px; }
 .member-edit-input { min-width: 0; padding: 7px 8px; font-size: 12px; }
 .member-actions {
   display: flex;
+  flex-wrap: wrap;
   grid-column: 2;
   grid-row: 1;
   justify-content: flex-end;
@@ -590,6 +591,23 @@ footer { margin-top: 20px; font-size: 12px; }
 }
 .member-actions button { padding: 8px 11px; font-size: 12px; }
 .member-actions .member-edit-button { background: #3a4840; }
+.bingo-history-dialog {
+  width: min(940px, calc(100vw - 32px));
+  max-height: min(86vh, 900px);
+  overflow: auto;
+}
+.bingo-history-cards { display: grid; gap: 10px; max-height: 65vh; overflow: auto; margin: 14px 0; }
+.bingo-history-entry { padding: 12px; border: 1px solid var(--theme-border); border-radius: 8px; background: var(--theme-background); }
+.bingo-history-entry > summary { color: var(--theme-accent-text); font-size: 13px; font-weight: 700; cursor: pointer; }
+.bingo-history-card-info, .bingo-history-winning-line { margin: 10px 0 0 !important; }
+.bingo-history-winning-line { color: var(--theme-accent-text) !important; }
+.bingo-history-grid { width: 100%; min-width: 680px; margin-top: 12px; border-collapse: separate; border-spacing: 4px; table-layout: fixed; }
+.bingo-history-grid th { color: var(--theme-accent-text); font-size: 11px; }
+.bingo-history-cell { padding: 7px; border: 1px solid var(--theme-border); border-radius: 5px; background: var(--theme-surface); vertical-align: top; }
+.bingo-history-cell.is-marked { border-color: var(--theme-accent); background: #302919; }
+.bingo-history-cell span { display: block; min-height: 2.5em; overflow-wrap: anywhere; color: var(--theme-text); font-size: 11px; }
+.bingo-history-cell small { display: block; margin-top: 5px; color: var(--theme-muted); font-size: 9px; overflow-wrap: anywhere; }
+.bingo-history-cell.is-marked small { color: var(--theme-accent-text); }
 .member-edit-error { grid-column: 1 / -1; margin: 0; color: #ff9a8b; font-size: 12px; }
 .member-edit-conflict { grid-column: 1 / -1; margin: 0; color: var(--theme-accent-text); font-size: 12px; }
 .members-state { margin: 18px 0; color: var(--theme-muted); text-align: center; }
