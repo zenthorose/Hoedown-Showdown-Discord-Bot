@@ -1524,7 +1524,12 @@ byId('beta-tester-rows').addEventListener('click', async (event) => {
     const result = await window.admin.reviewBetaTester(discordId, action);
     await loadBetaTesters();
     await loadAudit();
-    showStatus('beta-tester-status', `${displayName}'s application was ${result.status}.`);
+    const welcomeNotice = result.welcomeMessageSent === true
+      ? ' The welcome message was sent.'
+      : result.welcomeMessageSent === false
+        ? ' The role was assigned, but the welcome message could not be sent; check the service logs.'
+        : '';
+    showStatus('beta-tester-status', `${displayName}'s application was ${result.status}.${welcomeNotice}`);
   } catch (error) {
     showStatus('beta-tester-status', error.message || 'Could not review the Beta Tester application.');
   } finally {

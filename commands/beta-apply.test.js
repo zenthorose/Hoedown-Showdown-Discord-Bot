@@ -8,6 +8,8 @@ const GUILD_ID = '234567890123456789';
 function createFixture({ existingApplication = null, guildId = GUILD_ID } = {}) {
   const replies = [];
   const calls = [];
+  const logs = [];
+  const fetchedLogChannelIds = [];
   const applications = new Map(
     existingApplication ? [[existingApplication._id, { ...existingApplication }]] : []
   );
@@ -30,6 +32,18 @@ function createFixture({ existingApplication = null, guildId = GUILD_ID } = {}) 
     }
   };
   const interaction = {
+    client: {
+      channels: {
+        async fetch(channelId) {
+          fetchedLogChannelIds.push(channelId);
+          return {
+            async send(message) {
+              logs.push(message);
+            }
+          };
+        }
+      }
+    },
     guild: { id: guildId },
     user: { id: DISCORD_ID, username: 'Beta.Player' },
     member: { displayName: 'Beta Nickname' },
@@ -48,6 +62,9 @@ function createFixture({ existingApplication = null, guildId = GUILD_ID } = {}) 
   };
   const dependencies = {
     env: { GUILD_ID },
+    async getBotSettings() {
+      return { channels: { LOG_CHANNEL_ID: '345678901234567890' } };
+    },
     async connectHoedownInfoDatabase() {
       return {
         collection(name) {
@@ -57,7 +74,7 @@ function createFixture({ existingApplication = null, guildId = GUILD_ID } = {}) 
       };
     }
   };
-  return { interaction, dependencies, replies, calls, applications };
+  return { interaction, dependencies, replies, calls, applications, logs, fetchedLogChannelIds };
 }
 
 test('/beta-apply is a no-option slash command', () => {
@@ -79,6 +96,11 @@ test('/beta-apply stores Discord identity and creates one pending application', 
   assert.ok(application.appliedAt instanceof Date);
   assert.match(fixture.replies[0], /pending review/);
   assert.equal(fixture.calls.filter(([name]) => name === 'updateOne').length, 1);
+  assert.match(fixture.logs[0].content, /\/beta-apply/);
+  assert.match(fixture.logs[0].content, /Beta\.Player\*\* \(123456789012345678\)/);
+  assert.match(fixture.logs[0].content, /Status: \*\*pending\*\*/);
+  assert.deepEqual(fixture.logs[0].allowedMentions, { parse: [] });
+  assert.deepEqual(fixture.fetchedLogChannelIds, ['345678901234567890']);
 });
 
 test('/beta-apply refreshes identity without resetting a denied application', async () => {
@@ -101,6 +123,7 @@ test('/beta-apply refreshes identity without resetting a denied application', as
   assert.equal(application.status, 'denied');
   assert.equal(application.appliedAt.toISOString(), '2026-01-01T00:00:00.000Z');
   assert.match(fixture.replies[0], /marked denied/);
+  assert.match(fixture.logs[0].content, /Status: \*\*denied\*\*/);
 });
 
 test('/beta-apply rejects requests outside the configured Hoedown server', async () => {
@@ -111,4 +134,5 @@ test('/beta-apply rejects requests outside the configured Hoedown server', async
   assert.match(fixture.replies[0], /only available in the configured Hoedown server/);
   assert.equal(fixture.calls.length, 0);
   assert.equal(fixture.applications.size, 0);
+  assert.equal(fixture.logs.length, 0);
 });

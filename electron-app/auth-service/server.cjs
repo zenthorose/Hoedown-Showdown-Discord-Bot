@@ -115,6 +115,8 @@ const ADMIN_HANDOFF_TTL_SECONDS = 60;
 const RESET_TTL_SECONDS = 15 * 60;
 const MAX_REPLACEMENT_CSV_BYTES = 10 * 1024 * 1024;
 const MEMBER_APP_BETA_TESTER_ROLE_ID = '1578816506458808373';
+const BETA_TESTER_WELCOME_CHANNEL_ID = '1578863297845796954';
+const BETA_TESTER_WELCOME_DELAY_MS = 5000;
 const ALERT_ME_INVITE_ROLE_IDS = new Map([
   ['alert-me', config.ALERT_ME_ROLE_ID],
   ['fill-in', config.FILL_IN_ROLE_ID]
@@ -355,6 +357,29 @@ function resolveGamesDatabaseName(value) {
   return typeof value === 'string' && value.trim()
     ? value.trim()
     : DEFAULT_GAMES_DATABASE_NAME;
+}
+
+async function sendBetaTesterWelcomeMessage(
+  discordClient,
+  discordId,
+  wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+) {
+  if (!MEMBER_ID_PATTERN.test(String(discordId))) {
+    throw new TypeError('A valid Discord user ID is required for the Beta Tester welcome message.');
+  }
+  await wait(BETA_TESTER_WELCOME_DELAY_MS);
+  if (!discordClient || typeof discordClient.isReady !== 'function' || !discordClient.isReady()) {
+    throw new Error('The Discord bot is not ready to send the Beta Tester welcome message.');
+  }
+  const channel = await discordClient.channels.fetch(BETA_TESTER_WELCOME_CHANNEL_ID);
+  if (!channel || typeof channel.isTextBased !== 'function' || !channel.isTextBased() ||
+      typeof channel.send !== 'function') {
+    throw new Error(`Beta Tester welcome channel ${BETA_TESTER_WELCOME_CHANNEL_ID} is unavailable.`);
+  }
+  await channel.send({
+    content: `Welcome <@${discordId}> to being a beta tester. I hope you are able to help me improve this app for everyone.`,
+    allowedMentions: { parse: [], users: [discordId] }
+  });
 }
 
 function stringifyExportRecord(record) {
@@ -634,6 +659,7 @@ function createApp({
   memberGameResults,
   betaTesters,
   manageBetaTesterRole: manageBetaTesterRoleCallback,
+  sendBetaTesterWelcome: sendBetaTesterWelcomeCallback,
   memberBingoLobbies,
   memberBingoPlayers,
   memberBingoCardHistory,
@@ -6801,13 +6827,14 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     let application;
     let previousStatus = 'pending';
     let roleSynchronized = false;
+    let roleSyncResult;
     try {
       application = await betaTesters.findOne({ _id: discordId });
       if (!application) return res.status(404).json({ error: 'Beta Tester application was not found.' });
       previousStatus = ['pending', 'approved', 'denied'].includes(application.status)
         ? application.status
         : 'pending';
-      await manageBetaTesterRoleCallback({
+      roleSyncResult = await manageBetaTesterRoleCallback({
         discordId,
         shouldHaveRole: nextStatus === 'approved'
       });
@@ -6836,7 +6863,25 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         previousStatus,
         roleId: MEMBER_APP_BETA_TESTER_ROLE_ID
       });
-      return res.status(200).json({ discordId, status: nextStatus, reviewedAt: now.toISOString() });
+      let welcomeMessageSent;
+      if (nextStatus === 'approved' && roleSyncResult?.changed) {
+        try {
+          if (typeof sendBetaTesterWelcomeCallback !== 'function') {
+            throw new Error('Beta Tester welcome message sending is not available.');
+          }
+          await sendBetaTesterWelcomeCallback({ discordId });
+          welcomeMessageSent = true;
+        } catch (welcomeError) {
+          console.error(`Could not send Beta Tester welcome message to ${discordId}:`, welcomeError);
+          welcomeMessageSent = false;
+        }
+      }
+      return res.status(200).json({
+        discordId,
+        status: nextStatus,
+        reviewedAt: now.toISOString(),
+        ...(typeof welcomeMessageSent === 'boolean' ? { welcomeMessageSent } : {})
+      });
     } catch (error) {
       if (roleSynchronized) {
         try {
@@ -8402,6 +8447,9 @@ async function createRuntime({
         return { changed: true };
       }
       : null;
+    const sendBetaTesterWelcome = discordClient
+      ? ({ discordId }) => sendBetaTesterWelcomeMessage(discordClient, discordId)
+      : null;
     const approveCurrentRound = discordClient && discordGuildId &&
       roundCollections?.teamCheck && roundsDatabase && hoedownDatabase
       ? async ({ generationId, actor }) => {
@@ -8431,6 +8479,7 @@ async function createRuntime({
       memberAccounts,
       betaTesters,
       manageBetaTesterRole,
+      sendBetaTesterWelcome,
       memberTicTacToeLobbies,
       memberGameResults,
       memberBingoLobbies,
@@ -8565,5 +8614,6 @@ module.exports = {
   readToken,
   resolveBackupDatabaseName,
   resolveGamesDatabaseName,
+  sendBetaTesterWelcomeMessage,
   validPassword
 };

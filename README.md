@@ -22,7 +22,7 @@ New member joins are recorded in `HoedownInfo.MemberJoinHistory`, including the 
 
 `/register` saves registration fields to `HoedownInfo.Members` and assigns Discord roles after the database write succeeds. Each `/update-info` subcommand changes only its selected field while refreshing the member's nickname and username.
 
-`/beta-apply` saves the applicant's Discord username, server nickname, and ID in `HoedownInfo.BetaTesters`. Admins review applications in Account Manager under Accounts. Approval assigns the Member App Beta Tester role (`1578816506458808373`); denial leaves the application in the list, and denying an approved member removes the role so the application can be approved later. The bot needs Manage Roles permission and the beta role must be below its highest role.
+`/beta-apply` saves the applicant's Discord username, server nickname, and ID in `HoedownInfo.BetaTesters`, then logs the applicant and application status to the configured `LOG_CHANNEL_ID` bot-logs channel. Admins review applications in Account Manager under Accounts. Approval assigns the Member App Beta Tester role (`1578816506458808373`); five seconds after the role is added, the bot welcomes the member in channel `1578863297845796954`. Denial leaves the application in the list, and denying an approved member removes the role so the application can be approved later. The bot needs Manage Roles permission and the beta role must be below its highest role.
 
 `/bingo-card` accepts one required text suggestion and saves it, with the submitter's Discord ID, username, guild ID, and submission time, to the `BingoCardSuggestions` collection in `MONGODB_GAMES` (default `Games`). The command is available to all users and confirms submissions privately.
 

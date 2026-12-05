@@ -62,7 +62,7 @@ The Account Manager can restore that file by uploading it to this service over H
 
 ### Member App authentication
 
-Members apply with `/beta-apply`; applications are keyed by Discord ID in `MONGODB_HOEDOWNINFO.BetaTesters` and retain their status when the applicant reapplies. Account Manager reviewers can approve or deny applications. Approval adds role `1578816506458808373`; denying an approved applicant removes it, while the application remains available for later approval.
+Members apply with `/beta-apply`; applications are keyed by Discord ID in `MONGODB_HOEDOWNINFO.BetaTesters` and retain their status when the applicant reapplies. Account Manager reviewers can approve or deny applications. Approval adds role `1578816506458808373`; five seconds after a newly assigned role, the bot mentions the member in channel `1578863297845796954`. Denying an approved applicant removes the role, while the application remains available for later approval.
 
 At service startup, the Bingo prompt collection is checked for the test prompts `Prompt 1` through `Prompt 100`. Any missing entries are inserted as active prompts with normalized IDs; existing prompt documents are never changed. After the first successful seed, later restarts find the entries and do not insert duplicates.
 

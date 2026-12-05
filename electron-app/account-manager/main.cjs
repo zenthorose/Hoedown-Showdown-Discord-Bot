@@ -797,7 +797,8 @@ app.whenReady().then(() => {
       { method: 'POST' }
     );
     const expectedStatus = action === 'approve' ? 'approved' : 'denied';
-    if (data.discordId !== discordId || data.status !== expectedStatus) {
+    if (data.discordId !== discordId || data.status !== expectedStatus ||
+        (data.welcomeMessageSent !== undefined && typeof data.welcomeMessageSent !== 'boolean')) {
       throw new Error('Render returned an unexpected Beta Tester review result.');
     }
     return data;

@@ -13,6 +13,7 @@ const {
   readToken,
   resolveBackupDatabaseName,
   resolveGamesDatabaseName,
+  sendBetaTesterWelcomeMessage,
   validPassword
 } = require('../server.cjs');
 const {
@@ -315,6 +316,11 @@ async function withServer(run, options = {}) {
   const betaTesterRoleChanges = [];
   const manageBetaTesterRole = options.manageBetaTesterRole || (async (change) => {
     betaTesterRoleChanges.push(change);
+    return { changed: true };
+  });
+  const betaTesterWelcomeMessages = [];
+  const sendBetaTesterWelcome = options.sendBetaTesterWelcome || (async ({ discordId }) => {
+    betaTesterWelcomeMessages.push(discordId);
   });
   const memberTicTacToeLobbies = new MemoryCollection();
   const memberGameResults = new MemoryCollection();
@@ -395,6 +401,7 @@ async function withServer(run, options = {}) {
     memberAccounts,
     betaTesters,
     manageBetaTesterRole,
+    sendBetaTesterWelcome,
     memberTicTacToeLobbies,
     memberGameResults,
     memberBingoLobbies,
@@ -460,6 +467,7 @@ async function withServer(run, options = {}) {
       memberAccounts,
       betaTesters,
       betaTesterRoleChanges,
+      betaTesterWelcomeMessages,
       memberTicTacToeLobbies,
       memberGameResults,
       memberBingoLobbies,
@@ -489,6 +497,37 @@ async function withServer(run, options = {}) {
     await new Promise((resolve) => server.close(resolve));
   }
 }
+
+test('Beta Tester welcome waits five seconds and mentions only the applicant in the configured channel', async () => {
+  const waits = [];
+  const messages = [];
+  const channelId = '1578863297845796954';
+  const discordId = '123456789012345678';
+  const discordClient = {
+    isReady: () => true,
+    channels: {
+      async fetch(requestedChannelId) {
+        assert.equal(requestedChannelId, channelId);
+        return {
+          isTextBased: () => true,
+          async send(message) {
+            messages.push(message);
+          }
+        };
+      }
+    }
+  };
+
+  await sendBetaTesterWelcomeMessage(discordClient, discordId, async (milliseconds) => {
+    waits.push(milliseconds);
+  });
+
+  assert.deepEqual(waits, [5000]);
+  assert.deepEqual(messages, [{
+    content: `Welcome <@${discordId}> to being a beta tester. I hope you are able to help me improve this app for everyone.`,
+    allowedMentions: { parse: [], users: [discordId] }
+  }]);
+});
 
 test('backup database name uses MONGODB_BACKUPS and defaults to Backups', () => {
   assert.equal(resolveBackupDatabaseName('ArchiveBackups'), 'ArchiveBackups');
@@ -5403,13 +5442,21 @@ test('admin can list Beta Tester applications without exposing stored fields', a
 test('admin Beta Tester review synchronizes role and retains denied applications', async () => {
   const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
   const discordId = '123456789012345678';
-  await withServer(async ({ baseUrl, betaTesters, betaTesterRoleChanges, audit }) => {
+  await withServer(async ({
+    baseUrl,
+    betaTesters,
+    betaTesterRoleChanges,
+    betaTesterWelcomeMessages,
+    audit
+  }) => {
     const approve = await fetch(`${baseUrl}/api/admin/beta-testers/${discordId}/approve`, {
       method: 'POST',
       headers: { authorization }
     });
     assert.equal(approve.status, 200);
-    assert.equal((await approve.json()).status, 'approved');
+    const approvalResult = await approve.json();
+    assert.equal(approvalResult.status, 'approved');
+    assert.equal(approvalResult.welcomeMessageSent, true);
     assert.equal(betaTesters.items[0].status, 'approved');
 
     const deny = await fetch(`${baseUrl}/api/admin/beta-testers/${discordId}/deny`, {
@@ -5420,6 +5467,7 @@ test('admin Beta Tester review synchronizes role and retains denied applications
     assert.equal((await deny.json()).status, 'denied');
     assert.equal(betaTesters.items.length, 1);
     assert.equal(betaTesters.items[0].status, 'denied');
+    assert.deepEqual(betaTesterWelcomeMessages, [discordId]);
     assert.deepEqual(betaTesterRoleChanges, [
       { discordId, shouldHaveRole: true },
       { discordId, shouldHaveRole: false }
@@ -5462,6 +5510,35 @@ test('failed Beta Tester role synchronization does not change application status
     }],
     manageBetaTesterRole: async () => {
       throw new Error('Simulated Discord role failure.');
+    }
+  });
+});
+
+test('Beta Tester welcome failure leaves the successful approval and role assignment intact', async () => {
+  const discordId = '123456789012345678';
+  await withServer(async ({ baseUrl, betaTesters }) => {
+    const response = await fetch(`${baseUrl}/api/admin/beta-testers/${discordId}/approve`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer test-admin-session-token-with-sufficient-randomness'
+      }
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.status, 'approved');
+    assert.equal(result.welcomeMessageSent, false);
+    assert.equal(betaTesters.items[0].status, 'approved');
+  }, {
+    betaTesterDocuments: [{
+      _id: discordId,
+      discordId,
+      username: 'test.user',
+      nickname: 'Test User',
+      status: 'pending',
+      appliedAt: new Date()
+    }],
+    sendBetaTesterWelcome: async () => {
+      throw new Error('Simulated welcome delivery failure.');
     }
   });
 });
