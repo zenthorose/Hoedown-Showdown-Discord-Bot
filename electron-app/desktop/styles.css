@@ -607,7 +607,7 @@ footer { margin-top: 20px; font-size: 12px; }
 }
 .member-actions button { padding: 8px 11px; font-size: 12px; }
 .member-actions .member-edit-button { background: #3a4840; }
-.bingo-history-dialog {
+.ticket-dialog.bingo-history-dialog {
   width: min(940px, calc(100vw - 32px));
   max-height: min(86vh, 900px);
   overflow: auto;

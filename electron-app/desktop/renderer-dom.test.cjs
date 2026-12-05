@@ -54,6 +54,7 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   ]) {
     assert.ok(html.includes(`id="${id}"`));
   }
+  assert.match(styles, /\.ticket-dialog\.bingo-history-dialog\s*\{\s*width: min\(940px, calc\(100vw - 32px\)\);/);
   assert.match(html, /<option value="games-won-asc">Games Won Low to High<\/option>/);
   assert.match(html, /<option value="games-won-desc">Games Won High to Low<\/option>/);
   assert.match(renderer, /sortOrder\.startsWith\('games-won-'\)/);
