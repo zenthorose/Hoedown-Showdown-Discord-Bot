@@ -37,7 +37,7 @@ module.exports = {
   BINGO_CARD_SUGGESTIONS_COLLECTION,
   data: new SlashCommandBuilder()
     .setName('bingo-card')
-    .setDescription('Submit a suggestion for a Custom Bingo card.')
+    .setDescription('Submit a suggestion for a Custom Bingo card (Do one suggestion at a time).')
     .addStringOption((option) => option
       .setName('suggestion')
       .setDescription('Your suggestion for a Custom Bingo card.')

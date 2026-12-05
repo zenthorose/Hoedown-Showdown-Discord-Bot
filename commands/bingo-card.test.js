@@ -30,6 +30,10 @@ function createInteraction(suggestion) {
 test('exposes an unrestricted command with one required suggestion input', () => {
   const data = command.data.toJSON();
   assert.equal(data.name, 'bingo-card');
+  assert.equal(
+    data.description,
+    'Submit a suggestion for a Custom Bingo card (Do one suggestion at a time).'
+  );
   assert.equal(data.options.length, 1);
   assert.equal(data.options[0].name, 'suggestion');
   assert.equal(data.options[0].required, true);
