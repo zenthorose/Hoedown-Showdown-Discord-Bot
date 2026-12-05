@@ -64,6 +64,9 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   assert.match(renderer, /createMemberInviteDetail\('Invited by'/);
   assert.match(renderer, /document\.createElement\('details'\)/);
   assert.match(renderer, /button\[data-member-link\]/);
+  assert.match(renderer, /createMemberProfileGroup\('General Info', generalInfo, Boolean\(edit\)\)/);
+  assert.match(renderer, /createMemberProfileGroup\('Invite Info'/);
+  assert.match(renderer, /createMemberProfileGroup\('Game Info'/);
   assert.match(renderer, /createMemberDetail\('tictactoeRecord', 'Tic-Tac-Toe Record \(W-L-T\)'/);
   assert.match(renderer, /createMemberDetail\('bingoWins', 'Bingo Wins'/);
   assert.match(renderer, /gameRecords: previousMember\?\.gameRecords/);

@@ -2360,6 +2360,19 @@ function createMemberInviteDetail(label, invitedBy, invitedMembers, memberIds) {
   return detail;
 }
 
+function createMemberProfileGroup(label, memberDetails, open = false) {
+  const group = document.createElement('details');
+  group.className = 'member-profile-group';
+  group.open = open;
+  const summary = document.createElement('summary');
+  summary.textContent = label;
+  const content = document.createElement('div');
+  content.className = 'member-profile-group-content';
+  content.append(...memberDetails);
+  group.append(summary, content);
+  return group;
+}
+
 function createMemberAction(label, className, action) {
   const button = document.createElement('button');
   button.type = 'button';
@@ -2852,32 +2865,37 @@ function renderMembers() {
 
     const details = document.createElement('div');
     details.className = 'member-details';
-    details.append(createMemberDetail('discordId', 'Discord ID', discordId));
+    const generalInfo = [createMemberDetail('discordId', 'Discord ID', discordId)];
     if (edit) {
       for (const field of editableMemberFields) {
-        details.append(createMemberEditor(field, member, edit));
+        generalInfo.push(createMemberEditor(field, member, edit));
       }
     } else {
-      details.append(
+      generalInfo.push(
         createMemberDetail('region', 'Region', region),
         createMemberDetail('steamId', 'Steam ID', steamId),
         createMemberDetail('streamLink', 'Stream link', streamLink),
-        createMemberDetail('nickname', 'Nickname', nickname)
+        createMemberDetail('nickname', 'Nickname', nickname),
+        createMemberDetail('joinedAt', 'Joined Discord', formatDiscordJoinDate(member.joinedAt))
       );
     }
     details.append(
-      createMemberDetail('tictactoeRecord', 'Tic-Tac-Toe Record (W-L-T)', ticTacToeStats),
-      createMemberDetail('bingoWins', 'Bingo Wins', String(bingoWins)),
-      createMemberBingoHistoryDetail(member),
-      createMemberDetail('joinedAt', 'Joined Discord', formatDiscordJoinDate(member.joinedAt)),
-      createMemberInviteDetail('Invited by', member.invitedBy, [], memberIds),
-      createMemberInviteDetail(
-        'Invited',
-        null,
-        Array.isArray(member.invited) ? member.invited : [],
-        memberIds
+      createMemberProfileGroup('General Info', generalInfo, Boolean(edit)),
+      createMemberProfileGroup('Invite Info', [
+        createMemberInviteDetail('Invited by', member.invitedBy, [], memberIds),
+        createMemberInviteDetail(
+          'Invited',
+          null,
+          Array.isArray(member.invited) ? member.invited : [],
+          memberIds
+        )
+      ]),
+      createMemberProfileGroup('Game Info', [
+        createMemberDetail('tictactoeRecord', 'Tic-Tac-Toe Record (W-L-T)', ticTacToeStats),
+        createMemberDetail('bingoWins', 'Bingo Wins', String(bingoWins)),
+        createMemberBingoHistoryDetail(member)
+      ])
       )
-    );
     const actions = document.createElement('div');
     actions.className = 'member-actions';
     actions.append(
