@@ -45,6 +45,7 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   assert.match(html, /id="save-theme-colors"[\s\S]*?<\/div>\s*<\/div>\s*<\/section>\s*<section class="settings-section" aria-labelledby="notification-settings-title"/);
   assert.ok(html.indexOf('id="member-search"') < html.indexOf('id="invite-button"'));
   assert.ok(html.indexOf('id="invite-button"') < html.indexOf('id="refresh-members"'));
+  assert.match(renderer, /row\.dataset\.search = \[\s*username,\s*nickname,\s*discordId,\s*region,\s*steamId,\s*streamLink\s*\]\.join\(' '\)\.toLowerCase\(\)/);
   for (const id of [
     'bingo-history-dialog',
     'bingo-history-title',

@@ -200,6 +200,7 @@ async function loadSettings() {
   byId('sign-in-passkey').hidden = !currentSettings.configured;
   byId('sign-out-admin').hidden = !currentSettings.hasAdminSession;
   byId('test-connection').disabled = !currentSettings.hasAdminSession;
+  byId('refresh-beta-testers').disabled = !currentSettings.hasAdminSession;
   byId('check-admin-updates').disabled = !currentSettings.hasAdminSession;
   if (adminSessionExpiryTimer) clearTimeout(adminSessionExpiryTimer);
   if (currentSettings.hasAdminSession) {
@@ -340,6 +341,58 @@ async function loadUsers() {
     );
   } catch (error) {
     showStatus('account-status', error.message || 'Could not load accounts.');
+  }
+}
+
+async function loadBetaTesters() {
+  const refreshButton = byId('refresh-beta-testers');
+  refreshButton.disabled = true;
+  showStatus('beta-tester-status', 'Loading applications…');
+  try {
+    const applications = await window.admin.listBetaTesters();
+    if (!Array.isArray(applications)) throw new Error('Render returned an invalid Beta Tester application list.');
+    const body = byId('beta-tester-rows');
+    body.replaceChildren();
+    if (!applications.length) {
+      const row = document.createElement('tr');
+      const cell = addCell(row, 'No applications found.');
+      cell.colSpan = 7;
+      body.appendChild(row);
+    }
+    for (const application of applications) {
+      const row = document.createElement('tr');
+      addCell(row, application.username || '—');
+      addCell(row, application.nickname || '—');
+      addCell(row, application.discordId);
+      addCell(row, displayDate(application.appliedAt));
+      addCell(row, application.status);
+      addCell(row, displayDate(application.reviewedAt));
+      const actions = addCell(row, '');
+      actions.className = 'actions-cell';
+      const addButton = (action, label, className) => {
+        const button = document.createElement('button');
+        button.textContent = label;
+        button.className = className;
+        button.dataset.action = action;
+        button.dataset.discordId = application.discordId;
+        button.dataset.username = application.username || application.discordId;
+        button.dataset.nickname = application.nickname || '';
+        button.dataset.status = application.status;
+        actions.appendChild(button);
+      };
+      if (application.status !== 'approved') addButton('approve', 'Approve', 'secondary');
+      if (application.status !== 'denied') addButton('deny', 'Deny', 'danger');
+      body.appendChild(row);
+    }
+    const pendingCount = applications.filter((application) => application.status === 'pending').length;
+    showStatus(
+      'beta-tester-status',
+      `${applications.length} application(s); ${pendingCount} pending review.`
+    );
+  } catch (error) {
+    showStatus('beta-tester-status', error.message || 'Could not load Beta Tester applications.');
+  } finally {
+    refreshButton.disabled = !currentSettings.hasAdminSession;
   }
 }
 
@@ -1157,6 +1210,7 @@ byId('enroll-passkey').addEventListener('click', async () => {
     );
     await loadBotSettings();
     await loadUsers();
+    await loadBetaTesters();
     if (currentSettings.hasAdminSession) {
       await loadReleaseDownloadLinkStatuses();
       startReleaseDownloadLinkStatusUpdates();
@@ -1185,6 +1239,7 @@ byId('sign-in-passkey').addEventListener('click', async () => {
     showStatus('connection-status', `Passkey sign-in succeeded until ${displayDate(result.expiresAt)}.`);
     await loadBotSettings();
     await loadUsers();
+    await loadBetaTesters();
     await loadReleaseDownloadLinkStatuses();
     startReleaseDownloadLinkStatusUpdates();
   } catch (error) {
@@ -1283,6 +1338,7 @@ byId('test-connection').addEventListener('click', async () => {
     const result = await window.admin.testConnection();
     showStatus('connection-status', `Connected to Render. ${result.accountCount} account(s) found.`);
     await loadUsers();
+    await loadBetaTesters();
   } catch (error) {
     showStatus('connection-status', error.message || 'Connection test failed.');
   }
@@ -1449,6 +1505,33 @@ byId('account-rows').addEventListener('click', async (event) => {
   }
 });
 
+byId('beta-tester-rows').addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-action][data-discord-id]');
+  if (!button) return;
+  const { action, discordId, username, nickname, status } = button.dataset;
+  const displayName = nickname || username;
+  const isApprovedDenial = action === 'deny' && status === 'approved';
+  const confirmation = action === 'approve'
+    ? `Approve ${displayName} for the Member App beta and assign the Beta Tester Discord role?`
+    : `Deny ${displayName}'s Member App beta application${isApprovedDenial ? ' and remove the Beta Tester Discord role' : ''}?`;
+  try {
+    if (!await confirmAction(confirmation, {
+      title: action === 'approve' ? 'Approve Beta Tester application?' : 'Deny Beta Tester application?',
+      confirmLabel: action === 'approve' ? 'Approve application' : 'Deny application',
+      danger: action === 'deny'
+    })) return;
+    button.disabled = true;
+    const result = await window.admin.reviewBetaTester(discordId, action);
+    await loadBetaTesters();
+    await loadAudit();
+    showStatus('beta-tester-status', `${displayName}'s application was ${result.status}.`);
+  } catch (error) {
+    showStatus('beta-tester-status', error.message || 'Could not review the Beta Tester application.');
+  } finally {
+    button.disabled = false;
+  }
+});
+
 byId('discord-link-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!discordLinkUsername) return;
@@ -1515,6 +1598,7 @@ byId('device-rows').addEventListener('click', async (event) => {
 });
 
 byId('refresh-users').addEventListener('click', loadUsers);
+byId('refresh-beta-testers').addEventListener('click', loadBetaTesters);
 byId('account-filter').addEventListener('change', loadUsers);
 byId('account-create-type').addEventListener('change', updateCreateAccountType);
 updateCreateAccountType();
@@ -1769,8 +1853,11 @@ window.admin.onOutput((text) => {
   await loadSettings();
   if (currentSettings.hasAdminSession) {
     await Promise.all([
+      loadUsers(),
+      loadBetaTesters(),
       loadReleaseInfo(),
       loadBotSettings(),
+      loadAudit(),
       loadReleaseDownloadLinkStatuses()
     ]);
     startReleaseDownloadLinkStatusUpdates();

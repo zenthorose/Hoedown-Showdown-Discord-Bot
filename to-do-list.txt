@@ -9,18 +9,9 @@ IN PROGRESS
 PENDING
 - [ ] Add Discord Badges.
 - [ ] Add Discord Entrance Pictures.
-- [x] Archive each member's Bingo card when it ends by win or manual reset,
-  preserving its prompts, final marks/timestamps, outcome, and winning line;
-  keep active cards separate, retain `memberGameResults` for win totals, and
-  add an easy-to-use Team App view for browsing each member's card history.
-  Existing Bingo data is test-only and may be reset; no migration is needed.
 - [ ] Remove the temporary Custom Bingo Prompt 1-100 startup seeder and test
   prompts from `Games.memberBingoPrompts` once the real prompt pool is ready.
-- [x] (2026-12-04) Add Tic-Tac-Toe head-to-head player avatars and names,
-  per-member wins/losses/ties tracking.
-- [ ] Add an option to hide a member's Tic-Tac-Toe record.
 - [ ] Define the Member App password-recovery/support process before launch.
-- [ ] Plan and implement Member App Tic-Tac-Toe.
 - [ ] Plan and implement browsing/searching Hoedown streamers who are live in
   the Member App.
 
@@ -36,7 +27,16 @@ PENDING
 - [ ] Add app support for /message, matching the existing bot command for
   creating or editing bot embed messages, including its content, channel and
   message selection, role mentions, and attachment options.
+
+
 COMPLETED
+- [x] Archive each member's Bingo card when it ends by win or manual reset,
+  preserving its prompts, final marks/timestamps, outcome, and winning line;
+  keep active cards separate, retain `memberGameResults` for win totals, and
+  add an easy-to-use Team App view for browsing each member's card history.
+  Existing Bingo data is test-only and may be reset; no migration is needed.
+- [x] (2026-12-04) Add Tic-Tac-Toe head-to-head player avatars and names,
+  per-member wins/losses/ties tracking.
 - [x] Build Custom Bingo around a create/join lobby and 5x5 free-center cards
   populated with randomized prompts from the shared database pool.
 - [x] Add the `/member-app` provisioning command. Allow only Discord IDs in the
@@ -63,3 +63,4 @@ COMPLETED
   contains sensitive data.
 - [x] Test and document database exports: cover authorization and configured
   database selection, update export instructions, and run related test suites.
+- [x] Plan and implement Member App Tic-Tac-Toe.

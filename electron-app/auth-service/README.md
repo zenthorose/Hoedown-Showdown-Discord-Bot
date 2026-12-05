@@ -49,6 +49,8 @@ Admin owner access uses WebAuthn passkeys. The `ADMIN_API_KEY` is accepted only 
 - `GET /api/admin/app-download-links` — authenticated Admin session; returns download-link purpose, channel, version, expiry, and used status for the retained 30-day history. Token hashes and download URLs are not returned.
 - `GET /api/admin/sessions` — authenticated admin bearer token; lists active per-device sessions and marks the current session.
 - `DELETE /api/admin/sessions/:id` — authenticated admin bearer token; revokes the selected session, including the current one.
+- `GET /api/admin/beta-testers` — authenticated Admin session; lists Member App beta applications stored in `MONGODB_HOEDOWNINFO.BetaTesters`.
+- `POST /api/admin/beta-testers/:discordId/approve` or `/deny` — authenticated Admin session; synchronizes the Member App Beta Tester Discord role (`1578816506458808373`) and updates application status. A failed Discord role operation leaves the saved status unchanged.
 - `GET /api/admin/database-export` — authenticated, rate-limited admin bearer token; streams a gzip-compressed Extended JSON Lines export of configured operational, backup, and Admin/auth databases. It skips MongoDB `system.*` collections and writes an audit event.
 - `POST /api/admin/database-restore` — authenticated, rate-limited admin bearer token; accepts the matching `.jsonl.gz` export as a stream, stages and validates it, then replaces all configured databases including Admin/auth. Other Account Manager API requests and Discord bot event handlers are paused during the restore. A failed cutover attempts to roll back the previous collections.
 
@@ -59,6 +61,8 @@ The full database export is unencrypted and includes sensitive Admin/auth record
 The Account Manager can restore that file by uploading it to this service over HTTPS. The archive's database names must exactly match all currently configured database names. Restore stages the archive before changing existing collections, replaces all configured databases (including Admin/auth), and temporarily blocks Account Manager API traffic and bot event handlers. A successful restore can invalidate the Admin session; sign in using a passkey present in the restored data. Restore is destructive, so verify the archive and keep a separate recovery passkey before confirming.
 
 ### Member App authentication
+
+Members apply with `/beta-apply`; applications are keyed by Discord ID in `MONGODB_HOEDOWNINFO.BetaTesters` and retain their status when the applicant reapplies. Account Manager reviewers can approve or deny applications. Approval adds role `1578816506458808373`; denying an approved applicant removes it, while the application remains available for later approval.
 
 At service startup, the Bingo prompt collection is checked for the test prompts `Prompt 1` through `Prompt 100`. Any missing entries are inserted as active prompts with normalized IDs; existing prompt documents are never changed. After the first successful seed, later restarts find the entries and do not insert duplicates.
 

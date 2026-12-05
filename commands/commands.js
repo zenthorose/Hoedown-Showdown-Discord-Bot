@@ -68,6 +68,7 @@ module.exports = {
         { name: '/register', description: 'Register your information for the first time.' },
         { name: '/update-info', description: 'Update your registered information.' },
         { name: '/member-app', description: 'Create your Member App account and get the installer.' },
+        { name: '/beta-apply', description: 'Apply to become a Member App beta tester.' },
         { name: '/bingo-card', description: 'Submit a suggestion for a Custom Bingo card.' },
         { name: '/faq', description: 'Frequently asked questions about the community, event, and the bot.' },
       ];

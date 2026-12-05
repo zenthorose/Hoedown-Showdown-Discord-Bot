@@ -130,6 +130,17 @@
           </div>
           <p id="account-status" class="status" role="status"></p>
         </section>
+        <section class="card">
+          <div class="section-heading">
+            <h2>Member App Beta Tester applications</h2>
+            <button id="refresh-beta-testers" class="secondary" type="button">Refresh applications</button>
+          </div>
+          <p class="muted">Approving assigns the Member App Beta Tester Discord role. Denying an approved member removes that role; denied applications remain available for later approval.</p>
+          <div class="table-wrap">
+            <table><thead><tr><th>Username</th><th>Nickname</th><th>Discord ID</th><th>Applied</th><th>Status</th><th>Last reviewed</th><th>Actions</th></tr></thead><tbody id="beta-tester-rows"></tbody></table>
+          </div>
+          <p id="beta-tester-status" class="status" role="status" aria-live="polite"></p>
+        </section>
         <section id="devices-card" class="card" hidden>
           <div class="section-heading"><h2 id="devices-title">Devices</h2><button id="close-devices" class="secondary" type="button">Close</button></div>
           <div class="table-wrap">

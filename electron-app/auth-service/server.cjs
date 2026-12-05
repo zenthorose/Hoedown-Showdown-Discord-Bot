@@ -114,6 +114,7 @@ const ADMIN_STEP_UP_CONFIRMATION_TTL_SECONDS = 2 * 60;
 const ADMIN_HANDOFF_TTL_SECONDS = 60;
 const RESET_TTL_SECONDS = 15 * 60;
 const MAX_REPLACEMENT_CSV_BYTES = 10 * 1024 * 1024;
+const MEMBER_APP_BETA_TESTER_ROLE_ID = '1578816506458808373';
 const ALERT_ME_INVITE_ROLE_IDS = new Map([
   ['alert-me', config.ALERT_ME_ROLE_ID],
   ['fill-in', config.FILL_IN_ROLE_ID]
@@ -631,6 +632,8 @@ function createApp({
   memberAccounts,
   memberTicTacToeLobbies,
   memberGameResults,
+  betaTesters,
+  manageBetaTesterRole: manageBetaTesterRoleCallback,
   memberBingoLobbies,
   memberBingoPlayers,
   memberBingoCardHistory,
@@ -6757,6 +6760,101 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.get('/api/admin/beta-testers', limited(60), async (req, res) => {
+    if (!authorizeAdmin(req, res)) return;
+    if (!betaTesters) return res.status(503).json({ error: 'Beta Tester applications are not available.' });
+    try {
+      const applications = await betaTesters.find({}, {
+        projection: { _id: 0, discordId: 1, username: 1, nickname: 1, status: 1, appliedAt: 1, reviewedAt: 1 }
+      }).sort({ appliedAt: -1 }).toArray();
+      const serializeDate = (value) => value instanceof Date && Number.isFinite(value.getTime())
+        ? value.toISOString()
+        : null;
+      return res.status(200).json({
+        applications: applications.map((application) => ({
+          discordId: typeof application.discordId === 'string' ? application.discordId : '',
+          username: typeof application.username === 'string' ? application.username : '',
+          nickname: typeof application.nickname === 'string' ? application.nickname : '',
+          status: ['pending', 'approved', 'denied'].includes(application.status)
+            ? application.status
+            : 'pending',
+          appliedAt: serializeDate(application.appliedAt),
+          reviewedAt: serializeDate(application.reviewedAt)
+        }))
+      });
+    } catch (error) {
+      return sendError(res, error, 'Beta Tester application listing failed:');
+    }
+  });
+
+  app.post('/api/admin/beta-testers/:discordId/:action(approve|deny)', adminMutationLimit, async (req, res) => {
+    if (!authorizeAdmin(req, res)) return;
+    const discordId = String(req.params.discordId || '');
+    if (!MEMBER_ID_PATTERN.test(discordId)) {
+      return res.status(400).json({ error: 'A valid Discord user ID is required.' });
+    }
+    if (!betaTesters) return res.status(503).json({ error: 'Beta Tester applications are not available.' });
+    if (typeof manageBetaTesterRoleCallback !== 'function') {
+      return res.status(503).json({ error: 'Discord role management is not available.' });
+    }
+    const nextStatus = req.params.action === 'approve' ? 'approved' : 'denied';
+    let application;
+    let previousStatus = 'pending';
+    let roleSynchronized = false;
+    try {
+      application = await betaTesters.findOne({ _id: discordId });
+      if (!application) return res.status(404).json({ error: 'Beta Tester application was not found.' });
+      previousStatus = ['pending', 'approved', 'denied'].includes(application.status)
+        ? application.status
+        : 'pending';
+      await manageBetaTesterRoleCallback({
+        discordId,
+        shouldHaveRole: nextStatus === 'approved'
+      });
+      roleSynchronized = true;
+
+      const now = new Date();
+      const statusFilter = Object.prototype.hasOwnProperty.call(application, 'status')
+        ? { status: application.status }
+        : { status: { $exists: false } };
+      const result = await betaTesters.updateOne(
+        { _id: discordId, ...statusFilter },
+        { $set: { status: nextStatus, reviewedAt: now, updatedAt: now }, $inc: { version: 1 } }
+      );
+      if (!result.matchedCount) {
+        const latestApplication = await betaTesters.findOne({ _id: discordId });
+        await manageBetaTesterRoleCallback({
+          discordId,
+          shouldHaveRole: latestApplication?.status === 'approved'
+        });
+        roleSynchronized = false;
+        return res.status(409).json({ error: 'The application changed during review. Refresh and try again.' });
+      }
+
+      await recordAdminAction('review-beta-tester', discordId, {
+        status: nextStatus,
+        previousStatus,
+        roleId: MEMBER_APP_BETA_TESTER_ROLE_ID
+      });
+      return res.status(200).json({ discordId, status: nextStatus, reviewedAt: now.toISOString() });
+    } catch (error) {
+      if (roleSynchronized) {
+        try {
+          const latestApplication = await betaTesters.findOne({ _id: discordId });
+          await manageBetaTesterRoleCallback({
+            discordId,
+            shouldHaveRole: latestApplication
+              ? latestApplication.status === 'approved'
+              : previousStatus === 'approved'
+          });
+        } catch (syncError) {
+          console.error(`Could not restore Beta Tester role state for ${discordId}:`, syncError);
+        }
+      }
+      return sendError(res, error, 'Beta Tester review failed:');
+    }
+  });
+
   app.get('/api/admin/users/:username/devices', limited(60), async (req, res) => {
     if (!authorizeAdmin(req, res)) return;
     const username = normalizeUsername(req.params.username);
@@ -7359,6 +7457,7 @@ async function createRuntime({
       .map((entry) => [entry.databaseName, entry]));
     const exportDatabases = [...exportDatabaseMap.values()];
     const members = hoedownDatabase ? hoedownDatabase.collection('Members') : null;
+    const betaTesters = hoedownDatabase ? hoedownDatabase.collection('BetaTesters') : null;
     const memberJoinHistory = hoedownDatabase
       ? hoedownDatabase.collection('MemberJoinHistory')
       : null;
@@ -8267,6 +8366,42 @@ async function createRuntime({
         return guild.invites.delete(inviteCode, reason);
       }
       : null;
+    const manageBetaTesterRole = discordClient && discordGuildId
+      ? async ({ discordId, shouldHaveRole }) => {
+        if (!discordClient.isReady()) {
+          throw new Error('The Discord bot is not ready to manage the Member App beta role.');
+        }
+        const guild = discordClient.guilds.cache.get(discordGuildId)
+          || await discordClient.guilds.fetch(discordGuildId);
+        let role;
+        try {
+          role = guild.roles.cache.get(MEMBER_APP_BETA_TESTER_ROLE_ID)
+            || await guild.roles.fetch(MEMBER_APP_BETA_TESTER_ROLE_ID);
+        } catch (error) {
+          if (!shouldHaveRole && error.code === 10011) return { roleMissing: true };
+          throw error;
+        }
+        if (!role) {
+          if (!shouldHaveRole) return { roleMissing: true };
+          throw new Error(`Member App beta role ${MEMBER_APP_BETA_TESTER_ROLE_ID} was not found.`);
+        }
+        let member;
+        try {
+          member = await guild.members.fetch(discordId);
+        } catch (error) {
+          if (!shouldHaveRole && error.code === 10007) return { memberMissing: true };
+          throw error;
+        }
+        const hasRole = member.roles.cache.has(MEMBER_APP_BETA_TESTER_ROLE_ID);
+        if (hasRole === shouldHaveRole) return { changed: false };
+        if (shouldHaveRole) {
+          await member.roles.add(role, 'Approved as a Member App beta tester in Account Manager');
+        } else {
+          await member.roles.remove(role, 'Denied as a Member App beta tester in Account Manager');
+        }
+        return { changed: true };
+      }
+      : null;
     const approveCurrentRound = discordClient && discordGuildId &&
       roundCollections?.teamCheck && roundsDatabase && hoedownDatabase
       ? async ({ generationId, actor }) => {
@@ -8294,6 +8429,8 @@ async function createRuntime({
       mongoClient: client,
       teamAccounts,
       memberAccounts,
+      betaTesters,
+      manageBetaTesterRole,
       memberTicTacToeLobbies,
       memberGameResults,
       memberBingoLobbies,

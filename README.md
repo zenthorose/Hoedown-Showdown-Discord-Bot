@@ -22,6 +22,8 @@ New member joins are recorded in `HoedownInfo.MemberJoinHistory`, including the 
 
 `/register` saves registration fields to `HoedownInfo.Members` and assigns Discord roles after the database write succeeds. Each `/update-info` subcommand changes only its selected field while refreshing the member's nickname and username.
 
+`/beta-apply` saves the applicant's Discord username, server nickname, and ID in `HoedownInfo.BetaTesters`. Admins review applications in Account Manager under Accounts. Approval assigns the Member App Beta Tester role (`1578816506458808373`); denial leaves the application in the list, and denying an approved member removes the role so the application can be approved later. The bot needs Manage Roles permission and the beta role must be below its highest role.
+
 `/bingo-card` accepts one required text suggestion and saves it, with the submitter's Discord ID, username, guild ID, and submission time, to the `BingoCardSuggestions` collection in `MONGODB_GAMES` (default `Games`). The command is available to all users and confirms submissions privately.
 
 The desktop Members directory and Avoid Pairings list receive live refresh events from MongoDB change streams. The MongoDB deployment must support change streams. If another user changes a profile while it is being edited, the open draft is preserved, conflicting fields are identified, and saving only submits fields changed in that draft.

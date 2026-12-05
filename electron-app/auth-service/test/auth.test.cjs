@@ -311,6 +311,11 @@ async function withServer(run, options = {}) {
   };
   const users = new MemoryCollection([user]);
   const memberAccounts = new MemoryCollection(options.memberAccountDocuments || []);
+  const betaTesters = new MemoryCollection(options.betaTesterDocuments || []);
+  const betaTesterRoleChanges = [];
+  const manageBetaTesterRole = options.manageBetaTesterRole || (async (change) => {
+    betaTesterRoleChanges.push(change);
+  });
   const memberTicTacToeLobbies = new MemoryCollection();
   const memberGameResults = new MemoryCollection();
   const memberBingoLobbies = new MemoryCollection();
@@ -388,6 +393,8 @@ async function withServer(run, options = {}) {
     mongoClient,
     teamAccounts: users,
     memberAccounts,
+    betaTesters,
+    manageBetaTesterRole,
     memberTicTacToeLobbies,
     memberGameResults,
     memberBingoLobbies,
@@ -451,6 +458,8 @@ async function withServer(run, options = {}) {
       user,
       users,
       memberAccounts,
+      betaTesters,
+      betaTesterRoleChanges,
       memberTicTacToeLobbies,
       memberGameResults,
       memberBingoLobbies,
@@ -5354,6 +5363,106 @@ test('admin account creation returns a temporary password and disable revokes se
     assert.equal(disabledResponse.status, 200);
     assert.equal(user.active, false);
     assert.equal(user.tokenVersion, 1);
+  });
+});
+
+test('admin can list Beta Tester applications without exposing stored fields', async () => {
+  const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
+  const appliedAt = new Date('2025-01-02T03:04:05.000Z');
+  await withServer(async ({ baseUrl }) => {
+    const unauthorized = await fetch(`${baseUrl}/api/admin/beta-testers`);
+    assert.equal(unauthorized.status, 401);
+
+    const response = await fetch(`${baseUrl}/api/admin/beta-testers`, {
+      headers: { authorization }
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      applications: [{
+        discordId: '123456789012345678',
+        username: 'test.user',
+        nickname: 'Test User',
+        status: 'pending',
+        appliedAt: appliedAt.toISOString(),
+        reviewedAt: null
+      }]
+    });
+  }, {
+    betaTesterDocuments: [{
+      _id: '123456789012345678',
+      discordId: '123456789012345678',
+      username: 'test.user',
+      nickname: 'Test User',
+      status: 'pending',
+      appliedAt,
+      passwordHash: 'must-not-be-returned'
+    }]
+  });
+});
+
+test('admin Beta Tester review synchronizes role and retains denied applications', async () => {
+  const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
+  const discordId = '123456789012345678';
+  await withServer(async ({ baseUrl, betaTesters, betaTesterRoleChanges, audit }) => {
+    const approve = await fetch(`${baseUrl}/api/admin/beta-testers/${discordId}/approve`, {
+      method: 'POST',
+      headers: { authorization }
+    });
+    assert.equal(approve.status, 200);
+    assert.equal((await approve.json()).status, 'approved');
+    assert.equal(betaTesters.items[0].status, 'approved');
+
+    const deny = await fetch(`${baseUrl}/api/admin/beta-testers/${discordId}/deny`, {
+      method: 'POST',
+      headers: { authorization }
+    });
+    assert.equal(deny.status, 200);
+    assert.equal((await deny.json()).status, 'denied');
+    assert.equal(betaTesters.items.length, 1);
+    assert.equal(betaTesters.items[0].status, 'denied');
+    assert.deepEqual(betaTesterRoleChanges, [
+      { discordId, shouldHaveRole: true },
+      { discordId, shouldHaveRole: false }
+    ]);
+    assert.deepEqual(audit.items.map((entry) => entry.action), [
+      'review-beta-tester',
+      'review-beta-tester'
+    ]);
+  }, {
+    betaTesterDocuments: [{
+      _id: discordId,
+      discordId,
+      username: 'test.user',
+      nickname: 'Test User',
+      status: 'pending',
+      appliedAt: new Date()
+    }]
+  });
+});
+
+test('failed Beta Tester role synchronization does not change application status', async () => {
+  const discordId = '123456789012345678';
+  await withServer(async ({ baseUrl, betaTesters }) => {
+    const response = await fetch(`${baseUrl}/api/admin/beta-testers/${discordId}/approve`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer test-admin-session-token-with-sufficient-randomness'
+      }
+    });
+    assert.equal(response.status, 503);
+    assert.equal(betaTesters.items[0].status, 'pending');
+  }, {
+    betaTesterDocuments: [{
+      _id: discordId,
+      discordId,
+      username: 'test.user',
+      nickname: 'Test User',
+      status: 'pending',
+      appliedAt: new Date()
+    }],
+    manageBetaTesterRole: async () => {
+      throw new Error('Simulated Discord role failure.');
+    }
   });
 });
 

@@ -15,6 +15,13 @@ test('Account Manager confirmation prompts use the app-styled dialog', () => {
   assert.match(html, /id="action-confirm-accept"/);
   assert.match(styles, /\.action-confirm-dialog\s*\{/);
   assert.match(renderer, /function confirmAction\(/);
-  assert.equal((renderer.match(/await confirmAction\(/g) || []).length, 5);
+  assert.equal((renderer.match(/await confirmAction\(/g) || []).length, 6);
   assert.doesNotMatch(renderer, /window\.confirm\s*\(/);
+});
+
+test('Beta Tester applications expose review controls and explain role removal', () => {
+  assert.match(html, /id="beta-tester-rows"/);
+  assert.match(html, /denied applications remain available for later approval/i);
+  assert.match(renderer, /window\.admin\.reviewBetaTester\(discordId, action\)/);
+  assert.match(renderer, /remove the Beta Tester Discord role/);
 });

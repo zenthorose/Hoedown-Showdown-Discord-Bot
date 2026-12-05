@@ -773,6 +773,36 @@ app.whenReady().then(() => {
     return data.accounts;
   });
 
+  ipcMain.handle('admin:list-beta-testers', async (event) => {
+    requireTrusted(event);
+    const data = await requestAdmin(await loadSettings(), '/api/admin/beta-testers');
+    if (!Array.isArray(data.applications) || data.applications.some((application) =>
+      !application || !/^\d{17,20}$/.test(application.discordId) ||
+      !['pending', 'approved', 'denied'].includes(application.status))) {
+      throw new Error('Render returned an invalid Beta Tester application list.');
+    }
+    return data.applications;
+  });
+
+  ipcMain.handle('admin:review-beta-tester', async (event, input) => {
+    requireTrusted(event);
+    const discordId = typeof input?.discordId === 'string' ? input.discordId.trim() : '';
+    const action = input?.action;
+    if (!/^\d{17,20}$/.test(discordId) || !['approve', 'deny'].includes(action)) {
+      throw new TypeError('Invalid Beta Tester review request.');
+    }
+    const data = await requestAdmin(
+      await loadSettings(),
+      `/api/admin/beta-testers/${encodeURIComponent(discordId)}/${action}`,
+      { method: 'POST' }
+    );
+    const expectedStatus = action === 'approve' ? 'approved' : 'denied';
+    if (data.discordId !== discordId || data.status !== expectedStatus) {
+      throw new Error('Render returned an unexpected Beta Tester review result.');
+    }
+    return data;
+  });
+
   ipcMain.handle('admin:list-backups', async (event) => {
     requireTrusted(event);
     const data = await requestAdmin(await loadSettings(), '/api/admin/backups');

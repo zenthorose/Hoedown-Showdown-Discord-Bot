@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld('admin', {
   revokeAdminSession: (sessionId) => ipcRenderer.invoke('admin:revoke-session', sessionId),
   listUsers: () => ipcRenderer.invoke('admin:list-users'),
   listMemberAccounts: () => ipcRenderer.invoke('admin:list-member-accounts'),
+  listBetaTesters: () => ipcRenderer.invoke('admin:list-beta-testers'),
+  reviewBetaTester: (discordId, action) =>
+    ipcRenderer.invoke('admin:review-beta-tester', { discordId, action }),
   listBackups: () => ipcRenderer.invoke('admin:list-backups'),
   createBackups: (collections) => ipcRenderer.invoke('admin:create-backups', collections),
   downloadDatabaseExport: () => ipcRenderer.invoke('admin:download-database-export'),

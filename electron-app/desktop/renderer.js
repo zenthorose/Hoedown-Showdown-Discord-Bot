@@ -2833,12 +2833,6 @@ function renderMembers() {
     const bingoWins = Number.isSafeInteger(member.gameRecords?.bingo?.wins)
       ? member.gameRecords.bingo.wins
       : 0;
-    const invitedBySearch = member.invitedBy
-      ? [member.invitedBy.nickname, member.invitedBy.username, member.invitedBy.discordId].join(' ')
-      : '';
-    const invitedSearch = (Array.isArray(member.invited) ? member.invited : [])
-      .flatMap((invitee) => [invitee.nickname, invitee.username, invitee.discordId])
-      .join(' ');
     const row = document.createElement('article');
     row.className = 'member-row';
     row.setAttribute('role', 'listitem');
@@ -2850,9 +2844,7 @@ function renderMembers() {
       discordId,
       region,
       steamId,
-      streamLink,
-      invitedBySearch,
-      invitedSearch
+      streamLink
     ].join(' ').toLowerCase();
 
     const identity = document.createElement('div');
