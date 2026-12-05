@@ -1107,14 +1107,16 @@ app.whenReady().then(() => {
     const username = String(input && input.username || '').trim().toLowerCase();
     const action = input && input.action;
     if (!/^[a-zA-Z0-9._-]{1,64}$/.test(username) ||
-        !['set-active', 'revoke-sessions', 'reset-password'].includes(action)) {
+        !['set-active', 'revoke-sessions', 'reset-password', 'delete'].includes(action)) {
       throw new TypeError('Invalid account-management action.');
     }
-    const data = await requestAdmin(await loadSettings(), `/api/admin/users/${action}`, {
+    const route = action === 'delete' ? '/api/admin/users/delete' : `/api/admin/users/${action}`;
+    const data = await requestAdmin(await loadSettings(), route, {
       method: 'POST',
       body: { username, ...(action === 'set-active' ? { active: input.active } : {}) }
     });
     if (data.username !== username) throw new Error('Render returned an unexpected account.');
+    if (action === 'delete' && data.deleted !== true) throw new Error('Render did not confirm account deletion.');
     return data;
   });
 
@@ -1123,14 +1125,20 @@ app.whenReady().then(() => {
     const username = String(input && input.username || '').trim().toLowerCase();
     const action = input && input.action;
     if (!/^[a-zA-Z0-9._-]{1,64}$/.test(username) ||
-        !['set-active', 'revoke-sessions', 'reset-password'].includes(action)) {
+        !['set-active', 'revoke-sessions', 'reset-password', 'delete'].includes(action)) {
       throw new TypeError('Invalid Member App account-management action.');
     }
-    const data = await requestAdmin(await loadSettings(), `/api/admin/member-accounts/${action}`, {
+    const route = action === 'delete'
+      ? '/api/admin/member-accounts/delete'
+      : `/api/admin/member-accounts/${action}`;
+    const data = await requestAdmin(await loadSettings(), route, {
       method: 'POST',
       body: { username, ...(action === 'set-active' ? { active: input.active } : {}) }
     });
     if (data.username !== username) throw new Error('Render returned an unexpected Member App account.');
+    if (action === 'delete' && data.deleted !== true) {
+      throw new Error('Render did not confirm Member App account deletion.');
+    }
     return data;
   });
 

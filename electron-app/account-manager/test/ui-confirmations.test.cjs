@@ -15,7 +15,7 @@ test('Account Manager confirmation prompts use the app-styled dialog', () => {
   assert.match(html, /id="action-confirm-accept"/);
   assert.match(styles, /\.action-confirm-dialog\s*\{/);
   assert.match(renderer, /function confirmAction\(/);
-  assert.equal((renderer.match(/await confirmAction\(/g) || []).length, 6);
+  assert.equal((renderer.match(/await confirmAction\(/g) || []).length, 7);
   assert.doesNotMatch(renderer, /window\.confirm\s*\(/);
 });
 
@@ -24,4 +24,12 @@ test('Beta Tester applications expose review controls and explain role removal',
   assert.match(html, /denied applications remain available for later approval/i);
   assert.match(renderer, /window\.admin\.reviewBetaTester\(discordId, action\)/);
   assert.match(renderer, /remove the Beta Tester Discord role/);
+});
+
+test('account deletion requires an app-styled confirmation and preserves linked history', () => {
+  assert.match(renderer, /addButton\('Delete', 'delete', 'danger'\)/);
+  assert.match(renderer, /Permanently delete the \$\{appName\} login/);
+  assert.match(renderer, /gameplay records, and audit history will be retained/);
+  assert.match(renderer, /manageMemberAccount\('delete', username\)/);
+  assert.match(renderer, /manageUser\('delete', username\)/);
 });

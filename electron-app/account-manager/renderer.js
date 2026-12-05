@@ -329,6 +329,7 @@ async function loadUsers() {
       addButton('Reset password', 'reset');
       addButton('Revoke sessions', 'revoke');
       addButton('Devices', 'devices');
+      addButton('Delete', 'delete', 'danger');
       body.appendChild(row);
     }
     const teamCount = accounts.filter((account) => account.accountType === 'team').length;
@@ -1459,6 +1460,21 @@ byId('account-rows').addEventListener('click', async (event) => {
         await window.admin.revokeDevice(username, button.dataset.deviceId);
       }
       showStatus('account-status', `Revoked the current device session for ${username}.`);
+    } else if (action === 'delete') {
+      const appName = isMemberAccount ? 'Member App' : 'Team App';
+      if (!await confirmAction(
+        `Permanently delete the ${appName} login for ${username} and its device history? Hoedown member profiles, gameplay records, and audit history will be retained.`,
+        {
+          title: `Delete ${appName} account?`,
+          confirmLabel: 'Delete account',
+          danger: true
+        }
+      )) return;
+      const result = isMemberAccount
+        ? await window.admin.manageMemberAccount('delete', username)
+        : await window.admin.manageUser('delete', username);
+      if (result.deleted !== true) throw new Error('The account deletion was not confirmed.');
+      showStatus('account-status', `Deleted ${appName} account ${username}.`);
     } else {
       const accounts = isMemberAccount
         ? await window.admin.listMemberAccounts()

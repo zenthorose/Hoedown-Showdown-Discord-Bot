@@ -323,7 +323,7 @@ async function withServer(run, options = {}) {
     betaTesterWelcomeMessages.push(discordId);
   });
   const memberTicTacToeLobbies = new MemoryCollection();
-  const memberGameResults = new MemoryCollection();
+  const memberGameResults = new MemoryCollection(options.memberGameResultDocuments || []);
   const memberBingoLobbies = new MemoryCollection();
   const memberBingoPlayers = new MemoryCollection();
   const memberBingoCardHistory = new MemoryCollection(options.memberBingoCardHistoryDocuments || []);
@@ -336,7 +336,14 @@ async function withServer(run, options = {}) {
   const mongoClient = {
     startSession: () => ({
       withTransaction: async (operation) => {
-        const collections = [memberBingoPlayers, memberBingoCardHistory, memberGameResults];
+        const collections = [
+          memberBingoPlayers,
+          memberBingoCardHistory,
+          memberGameResults,
+          users,
+          memberAccounts,
+          devices
+        ];
         const snapshots = collections.map((collection) =>
           collection.items.map(cloneTransactionValue));
         try {
@@ -351,7 +358,7 @@ async function withServer(run, options = {}) {
       endSession: async () => {}
     })
   };
-  const devices = new MemoryCollection();
+  const devices = new MemoryCollection(options.deviceDocuments || []);
   const audit = new MemoryCollection();
   const adminPasskeyCredentials = new MemoryCollection(options.passkeyCredentials || []);
   const adminPasskeyChallenges = new MemoryCollection();
@@ -5405,6 +5412,60 @@ test('admin account creation returns a temporary password and disable revokes se
   });
 });
 
+test('admin can delete a Team App login and its device history while retaining audit records', async () => {
+  await withServer(async ({ baseUrl, users, devices, user, audit }) => {
+    const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
+    const device = { userId: user._id, deviceId: '01234567-89ab-42cd-8abc-0123456789ab' };
+    const unrelatedDevice = { userId: new ObjectId(), deviceId: '11234567-89ab-42cd-8abc-0123456789ab' };
+    devices.items.push(device, unrelatedDevice);
+
+    const unauthorized = await fetch(`${baseUrl}/api/admin/users/delete`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'cowboy' })
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const response = await fetch(`${baseUrl}/api/admin/users/delete`, {
+      method: 'POST',
+      headers: { authorization, 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'cowboy' })
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.deleted, true);
+    assert.equal(result.deviceHistoryDeleted, 1);
+    assert.equal(users.items.some((account) => account.username === 'cowboy'), false);
+    assert.deepEqual(devices.items, [unrelatedDevice]);
+    assert.equal(audit.items.at(-1).action, 'delete-account');
+    assert.deepEqual(audit.items.at(-1).details, {
+      accountType: 'team',
+      deviceHistoryDeleted: 1
+    });
+  });
+});
+
+test('account deletion rolls back if device history cannot be deleted', async () => {
+  await withServer(async ({ baseUrl, users, devices, user }) => {
+    const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
+    const device = { userId: user._id, deviceId: '01234567-89ab-42cd-8abc-0123456789ab' };
+    devices.items.push(device);
+    devices.deleteMany = async () => {
+      throw new Error('Simulated device-history deletion failure.');
+    };
+
+    const response = await fetch(`${baseUrl}/api/admin/users/delete`, {
+      method: 'POST',
+      headers: { authorization, 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'cowboy' })
+    });
+
+    assert.equal(response.status, 503);
+    assert.equal(users.items.some((account) => account.username === 'cowboy'), true);
+    assert.deepEqual(devices.items, [device]);
+  });
+});
+
 test('admin can list Beta Tester applications without exposing stored fields', async () => {
   const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
   const appliedAt = new Date('2025-01-02T03:04:05.000Z');
@@ -5639,6 +5700,49 @@ test('admin can manage Member App account status, sessions, and temporary passwo
     const invalidAction = await manage('make-admin');
     assert.equal(invalidAction.status, 404);
   }, { memberAccountDocuments: [account] });
+});
+
+test('admin can delete a Member App login while preserving member game records and audit history', async () => {
+  const account = await memberAccount();
+  const gameRecord = {
+    _id: new ObjectId(),
+    accountId: account._id,
+    gameType: 'tic-tac-toe',
+    outcome: 'win'
+  };
+  await withServer(async ({
+    baseUrl,
+    memberAccounts,
+    memberGameResults,
+    devices,
+    audit
+  }) => {
+    const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
+    const device = { userId: account._id, deviceId: '01234567-89ab-42cd-8abc-0123456789ab' };
+    const unrelatedDevice = { userId: new ObjectId(), deviceId: '11234567-89ab-42cd-8abc-0123456789ab' };
+    devices.items.push(device, unrelatedDevice);
+
+    const response = await fetch(`${baseUrl}/api/admin/member-accounts/delete`, {
+      method: 'POST',
+      headers: { authorization, 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username })
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.deleted, true);
+    assert.equal(result.deviceHistoryDeleted, 1);
+    assert.equal(memberAccounts.items.length, 0);
+    assert.deepEqual(memberGameResults.items, [gameRecord]);
+    assert.deepEqual(devices.items, [unrelatedDevice]);
+    assert.equal(audit.items.at(-1).action, 'delete-account');
+    assert.deepEqual(audit.items.at(-1).details, {
+      accountType: 'member',
+      deviceHistoryDeleted: 1
+    });
+  }, {
+    memberAccountDocuments: [account],
+    memberGameResultDocuments: [gameRecord]
+  });
 });
 
 test('admin can update a Member App Discord link only to another roster member', async () => {

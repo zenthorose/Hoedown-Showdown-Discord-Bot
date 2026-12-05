@@ -3,13 +3,17 @@ const test = require('node:test');
 const command = require('./member-app');
 
 const OWNER_DISCORD_ID = '144747826981765120';
+const BETA_TESTER_DISCORD_ID = '234567890123456789';
+const BETA_TESTER_ROLE_ID = '1578816506458808373';
 const ENV = {
   ADMIN_PUBLIC_ORIGIN: 'https://bot.example.com'
 };
 
 function createFixture({
+  discordId = OWNER_DISCORD_ID,
   existingAccount = null,
-  rosterMember = { _id: OWNER_DISCORD_ID },
+  rosterMember = { _id: discordId },
+  memberRoles = { cache: { has: () => false } },
   insertError = null
 } = {}) {
   const replies = [];
@@ -19,12 +23,13 @@ function createFixture({
   const calls = [];
   const interaction = {
     guild: { id: '999999999999999999' },
+    member: { roles: memberRoles },
     user: {
-      id: OWNER_DISCORD_ID,
+      id: discordId,
       username: 'Hoedown.Member',
       displayAvatarURL: (options) => {
         assert.deepEqual(options, { extension: 'png', size: 64 });
-        return `https://cdn.discordapp.com/avatars/${OWNER_DISCORD_ID}/avatar.png`;
+        return `https://cdn.discordapp.com/avatars/${discordId}/avatar.png`;
       }
     },
     async deferReply(options) {
@@ -140,6 +145,26 @@ test('/member-app creates a roster-eligible account and private one-time install
   assert.equal(JSON.stringify(fixture.auditEvents[0]).includes('temporary-password'), false);
 });
 
+test('/member-app allows beta testers with cached or API interaction role data', async () => {
+  const memberRoleRepresentations = [
+    { cache: { has: (roleId) => roleId === BETA_TESTER_ROLE_ID } },
+    [BETA_TESTER_ROLE_ID]
+  ];
+
+  for (const memberRoles of memberRoleRepresentations) {
+    const fixture = createFixture({
+      discordId: BETA_TESTER_DISCORD_ID,
+      memberRoles
+    });
+
+    await command.executeMemberAppCommand(fixture.interaction, fixture.dependencies);
+
+    assert.equal(fixture.insertedAccounts.length, 1);
+    assert.equal(fixture.insertedAccounts[0].discordId, BETA_TESTER_DISCORD_ID);
+    assert.equal(fixture.calls.some(([name]) => name === 'find-member'), true);
+  }
+});
+
 test('/member-app rejects non-roster users without creating a link or account', async () => {
   const fixture = createFixture({ rosterMember: null });
 
@@ -150,9 +175,9 @@ test('/member-app rejects non-roster users without creating a link or account', 
   assert.equal(fixture.insertedAccounts.length, 0);
 });
 
-test('/member-app blocks Discord accounts outside its temporary allowlist before accessing databases', async () => {
+test('/member-app blocks accounts outside the owner allowlist and beta tester role before database access', async () => {
   const fixture = createFixture();
-  fixture.interaction.user.id = '234567890123456789';
+  fixture.interaction.user.id = BETA_TESTER_DISCORD_ID;
 
   await command.executeMemberAppCommand(fixture.interaction, fixture.dependencies);
 

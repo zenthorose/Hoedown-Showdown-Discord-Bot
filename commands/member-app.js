@@ -4,9 +4,19 @@ const { findMemberProfile } = require('../database/memberListImport');
 const { createMemberAccount } = require('../electron-app/auth-service/member-account-provisioning.cjs');
 const { createUpdateFeed } = require('../electron-app/auth-service/update-feed.cjs');
 const { APP_UPDATE_CHANNEL } = require('../electron-app/auth-service/update-channel.cjs');
+const config = require('../config.json');
 
 const MEMBER_APP_ALLOWED_DISCORD_ID = '144747826981765120';
+const MEMBER_APP_BETA_TESTER_ROLE_ID = config.MEMBER_APP_BETA_TESTER_ROLE_ID;
 const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{1,64}$/;
+
+function hasBetaTesterRole(member) {
+  const roles = member?.roles;
+  if (roles?.cache && typeof roles.cache.has === 'function') {
+    return roles.cache.has(MEMBER_APP_BETA_TESTER_ROLE_ID);
+  }
+  return Array.isArray(roles) && roles.includes(MEMBER_APP_BETA_TESTER_ROLE_ID);
+}
 
 function getServiceOrigin(value) {
   if (typeof value !== 'string' || !value) return null;
@@ -39,7 +49,7 @@ async function executeMemberAppCommand(interaction, overrides = {}) {
     await interaction.deferReply({ flags: 64 });
 
     const discordId = String(interaction.user?.id || '');
-    if (discordId !== MEMBER_APP_ALLOWED_DISCORD_ID) {
+    if (discordId !== MEMBER_APP_ALLOWED_DISCORD_ID && !hasBetaTesterRole(interaction.member)) {
       return interaction.editReply('This command is currently restricted.');
     }
 

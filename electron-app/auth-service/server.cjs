@@ -114,7 +114,7 @@ const ADMIN_STEP_UP_CONFIRMATION_TTL_SECONDS = 2 * 60;
 const ADMIN_HANDOFF_TTL_SECONDS = 60;
 const RESET_TTL_SECONDS = 15 * 60;
 const MAX_REPLACEMENT_CSV_BYTES = 10 * 1024 * 1024;
-const MEMBER_APP_BETA_TESTER_ROLE_ID = '1578816506458808373';
+const MEMBER_APP_BETA_TESTER_ROLE_ID = config.MEMBER_APP_BETA_TESTER_ROLE_ID;
 const BETA_TESTER_WELCOME_CHANNEL_ID = '1578863297845796954';
 const BETA_TESTER_WELCOME_DELAY_MS = 5000;
 const ALERT_ME_INVITE_ROLE_IDS = new Map([
@@ -782,6 +782,27 @@ function createApp({
     } catch (error) {
       console.error(`Admin audit write failed for ${action}:`, error);
       return false;
+    }
+  };
+  const deleteAccountAndDeviceHistory = async (accounts, username) => {
+    if (!mongoClient || typeof mongoClient.startSession !== 'function') {
+      throw new Error('Account deletion transactions are not configured.');
+    }
+    const session = mongoClient.startSession();
+    let deletion = null;
+    try {
+      await session.withTransaction(async () => {
+        deletion = null;
+        const account = await accounts.findOne({ username }, { session });
+        if (!account) return;
+        const result = await accounts.deleteOne({ _id: account._id }, { session });
+        if (!result.deletedCount) return;
+        const devicesResult = await devices.deleteMany({ userId: account._id }, { session });
+        deletion = { deviceHistoryDeleted: devicesResult.deletedCount };
+      });
+      return deletion;
+    } finally {
+      await session.endSession();
     }
   };
   const authorizeAdmin = (req, res) => {
@@ -7176,6 +7197,28 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.post('/api/admin/member-accounts/delete', adminMutationLimit, async (req, res) => {
+    if (!authorizeAdmin(req, res)) return;
+    const username = normalizeUsername(req.body && req.body.username);
+    if (!USERNAME_PATTERN.test(username)) return res.status(400).json({ error: 'A valid Member App username is required.' });
+    try {
+      const deletion = await deleteAccountAndDeviceHistory(memberAccounts, username);
+      if (!deletion) return res.status(404).json({ error: 'Member App account was not found.' });
+      const auditLogged = await recordAdminAction('delete-account', username, {
+        accountType: 'member',
+        deviceHistoryDeleted: deletion.deviceHistoryDeleted
+      });
+      return res.status(200).json({
+        username,
+        deleted: true,
+        deviceHistoryDeleted: deletion.deviceHistoryDeleted,
+        auditLogged
+      });
+    } catch (error) {
+      return sendError(res, error, 'Admin Member App account deletion failed:');
+    }
+  });
+
   app.post('/api/admin/member-accounts/revoke-device', adminMutationLimit, async (req, res) => {
     if (!authorizeAdmin(req, res)) return;
     const username = normalizeUsername(req.body && req.body.username);
@@ -7295,6 +7338,28 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       return res.status(200).json(response);
     } catch (error) {
       return sendError(res, error, `Admin ${action} failed:`);
+    }
+  });
+
+  app.post('/api/admin/users/delete', adminMutationLimit, async (req, res) => {
+    if (!authorizeAdmin(req, res)) return;
+    const username = normalizeUsername(req.body && req.body.username);
+    if (!USERNAME_PATTERN.test(username)) return res.status(400).json({ error: 'A valid account username is required.' });
+    try {
+      const deletion = await deleteAccountAndDeviceHistory(teamAccounts, username);
+      if (!deletion) return res.status(404).json({ error: 'Account was not found.' });
+      const auditLogged = await recordAdminAction('delete-account', username, {
+        accountType: 'team',
+        deviceHistoryDeleted: deletion.deviceHistoryDeleted
+      });
+      return res.status(200).json({
+        username,
+        deleted: true,
+        deviceHistoryDeleted: deletion.deviceHistoryDeleted,
+        auditLogged
+      });
+    } catch (error) {
+      return sendError(res, error, 'Admin account deletion failed:');
     }
   });
 
