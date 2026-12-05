@@ -143,6 +143,7 @@ test('Custom Bingo uses one shared lobby, a personal reset cooldown, and a live 
   assert.match(renderer, /const isBingo = page === 'bingo'/);
   assert.match(renderer, /bingoView\.hidden = !isBingo/);
   assert.match(renderer, /renderBingoLobby\(lobby\)/);
+  assert.doesNotMatch(renderer, /got Bingo! Mark the prompts on your card/);
   assert.match(renderer, /startBingoLiveUpdates\(\)/);
   assert.match(renderer, /toggleBingoMark\(cell\)/);
   assert.match(renderer, /updateBingoResetAvailability/);

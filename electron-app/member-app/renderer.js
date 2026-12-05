@@ -363,9 +363,7 @@ function renderBingoLobby(lobby, emptyMessage = 'Open Bingo to load your saved c
     button.setAttribute('aria-label', `${lobby.myCard.cells[cell]}${marked ? ', marked' : ', not marked'}`);
   });
   updateBingoResetAvailability();
-  setBingoStatus(lobby.lastBingo
-    ? `${lobby.lastBingo.username} got Bingo! Mark the prompts on your card that apply to you.`
-    : 'Mark the prompts on your card that apply to you. Click a marked square again to unmark it.');
+  setBingoStatus('Mark the prompts on your card that apply to you. Click a marked square again to unmark it.');
 }
 
 function updateBingoResetAvailability() {

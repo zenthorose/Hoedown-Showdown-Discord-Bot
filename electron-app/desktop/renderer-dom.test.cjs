@@ -45,12 +45,18 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   assert.match(html, /id="save-theme-colors"[\s\S]*?<\/div>\s*<\/div>\s*<\/section>\s*<section class="settings-section" aria-labelledby="notification-settings-title"/);
   assert.ok(html.indexOf('id="member-search"') < html.indexOf('id="invite-button"'));
   assert.ok(html.indexOf('id="invite-button"') < html.indexOf('id="refresh-members"'));
+  assert.match(html, /<option value="games-won-asc">Games Won Low to High<\/option>/);
+  assert.match(html, /<option value="games-won-desc">Games Won High to Low<\/option>/);
+  assert.match(renderer, /sortOrder\.startsWith\('games-won-'\)/);
   assert.match(html, /<input id="alert-me-requester"[^>]+list="alert-me-requester-options"/);
   assert.match(html, /<datalist id="alert-me-requester-options"><\/datalist>/);
   assert.match(html, /<select id="alert-me-role" required>[\s\S]*<option value="alert-me" selected>Alert Me!<\/option>[\s\S]*<option value="fill-in">Fill In<\/option>/);
   assert.match(renderer, /createMemberInviteDetail\('Invited by'/);
   assert.match(renderer, /document\.createElement\('details'\)/);
   assert.match(renderer, /button\[data-member-link\]/);
+  assert.match(renderer, /createMemberDetail\('tictactoeRecord', 'Tic-Tac-Toe Record \(W-L-T\)'/);
+  assert.match(renderer, /createMemberDetail\('bingoWins', 'Bingo Wins'/);
+  assert.match(renderer, /gameRecords: previousMember\?\.gameRecords/);
   assert.match(renderer, /'Joined Discord'/);
   assert.ok(html.includes('id="notification-sound"'));
   assert.ok(html.includes('id="round-unoptin-member"'));

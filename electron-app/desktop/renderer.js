@@ -2462,6 +2462,10 @@ function preserveMemberDirectoryMetadata(member, previousMember) {
   return {
     ...member,
     joinedAt: previousMember?.joinedAt || null,
+    gameRecords: previousMember?.gameRecords || {
+      tictactoe: { wins: 0, losses: 0, ties: 0 },
+      bingo: { wins: 0 }
+    },
     invitedBy: previousMember?.invitedBy || null,
     invited: Array.isArray(previousMember?.invited) ? previousMember.invited : []
   };
@@ -2568,6 +2572,12 @@ function renderMembers() {
 
   const compareText = (left, right) =>
     left.localeCompare(right, 'en', { sensitivity: 'base', numeric: true });
+  const gameWins = (member) => {
+    const ticTacToeWins = member.gameRecords?.tictactoe?.wins;
+    const bingoWins = member.gameRecords?.bingo?.wins;
+    return (Number.isSafeInteger(ticTacToeWins) ? ticTacToeWins : 0) +
+      (Number.isSafeInteger(bingoWins) ? bingoWins : 0);
+  };
   const compareSteamIds = (left, right) => {
     const first = (left || '').trim();
     const second = (right || '').trim();
@@ -2591,6 +2601,10 @@ function renderMembers() {
         if (result) return sortOrder === 'steam-desc' ? -result : result;
       }
     }
+    if (sortOrder.startsWith('games-won-')) {
+      const result = gameWins(left) - gameWins(right);
+      if (result) return sortOrder === 'games-won-desc' ? -result : result;
+    }
     const leftName = left.nickname || left.username || left.discordId || '';
     const rightName = right.nickname || right.username || right.discordId || '';
     const result = compareText(leftName, rightName) ||
@@ -2608,6 +2622,15 @@ function renderMembers() {
     const region = member.region || '';
     const steamId = member.steamId || '';
     const streamLink = member.streamLink || '';
+    const ticTacToeRecord = member.gameRecords?.tictactoe || {};
+    const ticTacToeStats = [
+      Number.isSafeInteger(ticTacToeRecord.wins) ? ticTacToeRecord.wins : 0,
+      Number.isSafeInteger(ticTacToeRecord.losses) ? ticTacToeRecord.losses : 0,
+      Number.isSafeInteger(ticTacToeRecord.ties) ? ticTacToeRecord.ties : 0
+    ].join('-');
+    const bingoWins = Number.isSafeInteger(member.gameRecords?.bingo?.wins)
+      ? member.gameRecords.bingo.wins
+      : 0;
     const invitedBySearch = member.invitedBy
       ? [member.invitedBy.nickname, member.invitedBy.username, member.invitedBy.discordId].join(' ')
       : '';
@@ -2654,6 +2677,8 @@ function renderMembers() {
       );
     }
     details.append(
+      createMemberDetail('tictactoeRecord', 'Tic-Tac-Toe Record (W-L-T)', ticTacToeStats),
+      createMemberDetail('bingoWins', 'Bingo Wins', String(bingoWins)),
       createMemberDetail('joinedAt', 'Joined Discord', formatDiscordJoinDate(member.joinedAt)),
       createMemberInviteDetail('Invited by', member.invitedBy, [], memberIds),
       createMemberInviteDetail(

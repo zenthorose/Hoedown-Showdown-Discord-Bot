@@ -2994,6 +2994,10 @@ test('member directory requires a session, permits cross-member edits, and limit
       steamId: 'steam-test',
       streamLink: 'https://example.test/player',
       joinedAt: null,
+      gameRecords: {
+        tictactoe: { wins: 0, losses: 0, ties: 0 },
+        bingo: { wins: 0 }
+      },
       invitedBy: null,
       invited: []
     }]);
@@ -3018,6 +3022,7 @@ test('member directory requires a session, permits cross-member edits, and limit
         streamLink: 'https://example.test/edited'
       })
     });
+
     const edited = await edit.json();
     assert.equal(edit.status, 200);
     assert.deepEqual(edited.member, {
@@ -3075,6 +3080,65 @@ test('member directory requires a session, permits cross-member edits, and limit
     });
     assert.equal(invalidEdit.status, 400);
     assert.equal(members.items[0].streamLink, 'https://example.test/edited');
+  });
+});
+
+test('member directory includes linked members Bingo and Tic-Tac-Toe records', async () => {
+  const accountId = new ObjectId();
+  await withServer(async ({ baseUrl, password, memberGameResults }) => {
+    await memberGameResults.insertOne({
+      _id: 'member-tictactoe-win',
+      gameType: 'tictactoe',
+      participants: [{ accountId, outcome: 'win' }]
+    });
+    await memberGameResults.insertOne({
+      _id: 'member-tictactoe-loss',
+      gameType: 'tictactoe',
+      participants: [{ accountId, outcome: 'loss' }]
+    });
+    await memberGameResults.insertOne({
+      _id: 'member-tictactoe-tie',
+      gameType: 'tictactoe',
+      participants: [{ accountId, outcome: 'tie' }]
+    });
+    await memberGameResults.insertOne({
+      _id: 'member-bingo-win',
+      gameType: 'bingo',
+      accountId,
+      outcome: 'win'
+    });
+    await memberGameResults.insertOne({
+      _id: 'member-bingo-loss',
+      gameType: 'bingo',
+      accountId,
+      outcome: 'loss'
+    });
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab')
+      })
+    });
+    const { token } = await login.json();
+    const response = await fetch(`${baseUrl}/api/members`, {
+      headers: { authorization: `Bearer ${token}` }
+    });
+    const result = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(result.members[0].gameRecords, {
+      tictactoe: { wins: 1, losses: 1, ties: 1 },
+      bingo: { wins: 1 }
+    });
+  }, {
+    memberAccountDocuments: [{
+      _id: accountId,
+      discordId: '123456789012345678'
+    }]
   });
 });
 

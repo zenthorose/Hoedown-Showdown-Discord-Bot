@@ -2041,28 +2041,27 @@ function createApp({
       if (error.code !== 11000) throw error;
     }
   };
-  const loadTicTacToeGameRecords = async (lobby) => {
-    await ensureTicTacToeGameResult(lobby);
-    const accountIds = [...new Map(lobby.participants.map((participant) => [
-      String(participant.accountId),
-      participant.accountId
+  const loadTicTacToeRecordsForAccounts = async (accountIds) => {
+    const uniqueAccountIds = [...new Map(accountIds.map((accountId) => [
+      String(accountId),
+      accountId
     ])).values()];
-    const records = new Map(accountIds.map((accountId) => [
+    const records = new Map(uniqueAccountIds.map((accountId) => [
       String(accountId),
       { wins: 0, losses: 0, ties: 0 }
     ]));
-    if (!accountIds.length || !memberGameResults) return records;
+    if (!uniqueAccountIds.length || !memberGameResults) return records;
 
     if (typeof memberGameResults.aggregate === 'function') {
       const aggregate = await memberGameResults.aggregate([
         {
           $match: {
             gameType: 'tictactoe',
-            'participants.accountId': { $in: accountIds }
+            'participants.accountId': { $in: uniqueAccountIds }
           }
         },
         { $unwind: '$participants' },
-        { $match: { 'participants.accountId': { $in: accountIds } } },
+        { $match: { 'participants.accountId': { $in: uniqueAccountIds } } },
         {
           $group: {
             _id: '$participants.accountId',
@@ -2084,7 +2083,7 @@ function createApp({
 
     const results = await memberGameResults.find({
       gameType: 'tictactoe',
-      'participants.accountId': { $in: accountIds }
+      'participants.accountId': { $in: uniqueAccountIds }
     }).toArray();
     for (const result of results) {
       for (const participant of result.participants || []) {
@@ -2096,6 +2095,14 @@ function createApp({
       }
     }
     return records;
+  };
+  const loadTicTacToeGameRecords = async (lobby) => {
+    await ensureTicTacToeGameResult(lobby);
+    const accountIds = [...new Map(lobby.participants.map((participant) => [
+      String(participant.accountId),
+      participant.accountId
+    ])).values()];
+    return loadTicTacToeRecordsForAccounts(accountIds);
   };
   const serializeTicTacToeLobbyWithRecords = async (lobby, accountId, records) => {
     const gameRecords = records || await loadTicTacToeGameRecords(lobby);
@@ -4812,6 +4819,35 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const visibleMemberIds = visibleProfiles
         .map((profile) => String(profile.discordId || profile._id || ''))
         .filter((discordId) => MEMBER_ID_PATTERN.test(discordId));
+      const linkedAccounts = memberAccounts && visibleMemberIds.length
+        ? await memberAccounts.find({ discordId: { $in: visibleMemberIds } }, {
+          projection: { _id: 1, discordId: 1 }
+        }).toArray()
+        : [];
+      const accountIds = linkedAccounts.map((account) => account._id);
+      const [ticTacToeRecords, bingoWins] = await Promise.all([
+        loadTicTacToeRecordsForAccounts(accountIds),
+        loadBingoWins(accountIds)
+      ]);
+      const gameRecordsByDiscordId = new Map(visibleMemberIds.map((discordId) => [
+        discordId,
+        {
+          tictactoe: { wins: 0, losses: 0, ties: 0 },
+          bingo: { wins: 0 }
+        }
+      ]));
+      for (const account of linkedAccounts) {
+        const gameRecords = gameRecordsByDiscordId.get(String(account.discordId));
+        if (!gameRecords) continue;
+        const accountId = String(account._id);
+        const ticTacToeRecord = ticTacToeRecords.get(accountId);
+        if (ticTacToeRecord) {
+          gameRecords.tictactoe.wins += ticTacToeRecord.wins;
+          gameRecords.tictactoe.losses += ticTacToeRecord.losses;
+          gameRecords.tictactoe.ties += ticTacToeRecord.ties;
+        }
+        gameRecords.bingo.wins += bingoWins.get(accountId) || 0;
+      }
       let incomingInvites = [];
       let outgoingInvites = [];
       if (invites && visibleMemberIds.length) {
@@ -4923,6 +4959,10 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         return {
           ...member,
           joinedAt: joinedAtByMember.get(member.discordId)?.toISOString() || null,
+          gameRecords: gameRecordsByDiscordId.get(member.discordId) || {
+            tictactoe: { wins: 0, losses: 0, ties: 0 },
+            bingo: { wins: 0 }
+          },
           invitedBy: invitedById
             ? inviteMember(invitedById, invite.requestedByUsername)
             : null,
