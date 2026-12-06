@@ -57,6 +57,12 @@ class MemoryCollection {
       ? left.equals(right)
       : left === right;
     return Object.entries(filter).every(([key, value]) => {
+      if (key === '$expr' && Array.isArray(value.$lt)) {
+        const [, right] = value.$lt;
+        const maxLength = typeof right === 'number' ? right : Number.POSITIVE_INFINITY;
+        return Array.isArray(item.holders) && item.holders.length < maxLength ||
+          (!Array.isArray(item.holders) && maxLength > 0);
+      }
       const actualValues = readPath(item, key.split('.'));
       if (value && typeof value === 'object' && '$ne' in value) {
         return actualValues.every((actual) => !valuesEqual(actual, value.$ne));
@@ -192,7 +198,26 @@ class MemoryCollection {
       item[key] = (item[key] || 0) + value;
       modifiedCount += 1;
     }
+    for (const [key, value] of Object.entries(update.$push || {})) {
+      if (!Array.isArray(item[key])) item[key] = [];
+      item[key].push(value);
+      modifiedCount += 1;
+    }
+    for (const [key, value] of Object.entries(update.$pull || {})) {
+      if (!Array.isArray(item[key])) continue;
+      const before = item[key].length;
+      item[key] = item[key].filter((entry) =>
+        !Object.entries(value).every(([field, expected]) => entry[field] === expected));
+      if (item[key].length !== before) modifiedCount += 1;
+    }
     return { matchedCount: 1, modifiedCount };
+  }
+
+  async deleteOne(filter = {}) {
+    const index = this.items.findIndex((item) => this.matches(item, filter));
+    if (index < 0) return { deletedCount: 0 };
+    this.items.splice(index, 1);
+    return { deletedCount: 1 };
   }
 
   find(filter = {}) {
@@ -389,6 +414,7 @@ async function withServer(run, options = {}) {
     streamLink: 'https://example.test/player',
     gender: 'not exposed'
   }]);
+  const badges = new MemoryCollection(options.badgeDocuments || []);
   const avoids = new MemoryCollection(options.avoidDocuments || []);
   if (avoidsChangeStream) avoids.watch = () => avoidsChangeStream;
   const ticketDatabase = options.ticketDatabase || new MemoryTicketDatabase();
@@ -418,6 +444,10 @@ async function withServer(run, options = {}) {
     devices,
     audit,
     members,
+    badges,
+    badgeWorkerOrigin: options.badgeWorkerOrigin,
+    badgeWorkerSecret: options.badgeWorkerSecret,
+    badgeWorkerRequest: options.badgeWorkerRequest,
     avoids,
     ticketDatabase,
     botSettings,
@@ -489,6 +519,7 @@ async function withServer(run, options = {}) {
       invites,
       botSettings,
       members,
+      badges,
       memberJoinHistory,
       avoids,
       roundDraftCollection: options.roundDraftCollection,
@@ -1732,6 +1763,182 @@ test('normalizes account names and enforces password requirements', () => {
   assert.equal(validPassword('a sufficiently long password'), true);
   assert.equal(validPassword('short'), false);
   assert.equal(validPassword('x'.repeat(73)), false);
+});
+
+test('badge APIs store holder snapshots, award attribution, and image references in HoedownInfo badges', async () => {
+  const workerRequests = [];
+  const workerSecret = 'badge-worker-test-secret-with-at-least-32-characters';
+  await withServer(async ({ baseUrl, password, user, badges, audit }) => {
+    const device = deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab');
+    const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'cowboy', password, ...device })
+    });
+    const login = await loginResponse.json();
+    const headers = {
+      authorization: `Bearer ${login.token}`,
+      'content-type': 'application/json'
+    };
+    const unauthenticated = await fetch(`${baseUrl}/api/badges`);
+    assert.equal(unauthenticated.status, 401);
+
+    user.discordId = '123456789012345678';
+    const createResponse = await fetch(`${baseUrl}/api/badges`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Hoedown Helper', description: 'Helped the community.' })
+    });
+    assert.equal(createResponse.status, 201);
+    const created = await createResponse.json();
+    const badgeId = created.badge.id;
+    assert.match(badgeId, /^[a-f0-9]{24}$/);
+    assert.deepEqual(created.badge.holders, []);
+
+    const spoofedImage = await fetch(`${baseUrl}/api/badges/${badgeId}/image`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${login.token}`,
+        'content-type': 'image/png'
+      },
+      body: '<svg></svg>'
+    });
+    assert.equal(spoofedImage.status, 415);
+
+    const oversizedImage = await fetch(`${baseUrl}/api/badges/${badgeId}/image`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${login.token}`,
+        'content-type': 'image/png'
+      },
+      body: Buffer.alloc(3 * 1024 * 1024 + 1)
+    });
+    assert.equal(oversizedImage.status, 413);
+
+    const imageBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+    const imageResponse = await fetch(`${baseUrl}/api/badges/${badgeId}/image`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${login.token}`,
+        'content-type': 'image/png'
+      },
+      body: imageBytes
+    });
+    assert.equal(imageResponse.status, 200);
+    const withImage = await imageResponse.json();
+    assert.equal(
+      withImage.badge.imageUrl,
+      `https://badges.example.test/badges/${badgeId}/image?v=${Date.parse(withImage.badge.updatedAt)}`
+    );
+    assert.equal(workerRequests[0].badgeId, badgeId);
+    assert.deepEqual(workerRequests[0].body, imageBytes);
+
+    const awardResponse = await fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ discordId: '123456789012345678' })
+    });
+    assert.equal(awardResponse.status, 200);
+    const awarded = await awardResponse.json();
+    assert.deepEqual(awarded.badge.holders[0], {
+      discordId: '123456789012345678',
+      displayName: 'Test Player',
+      username: 'test.player',
+      awardedAt: awarded.badge.holders[0].awardedAt,
+      awardedBy: { discordId: '123456789012345678', username: 'cowboy' }
+    });
+    assert.ok(Date.parse(awarded.badge.holders[0].awardedAt));
+
+    const duplicateAward = await fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ discordId: '123456789012345678' })
+    });
+    assert.equal(duplicateAward.status, 409);
+
+    const archiveResponse = await fetch(`${baseUrl}/api/badges/${badgeId}/status`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ active: false })
+    });
+    assert.equal(archiveResponse.status, 200);
+    const archived = await archiveResponse.json();
+    assert.equal(archived.badge.active, false);
+    assert.equal(archived.badge.holders.length, 1);
+    assert.equal(archived.badge.imageUrl, withImage.badge.imageUrl);
+    const archivedAward = await fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ discordId: '123456789012345678' })
+    });
+    assert.equal(archivedAward.status, 409);
+
+    const restoreResponse = await fetch(`${baseUrl}/api/badges/${badgeId}/status`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ active: true })
+    });
+    assert.equal(restoreResponse.status, 200);
+    const restored = await restoreResponse.json();
+    assert.equal(restored.badge.active, true);
+    assert.equal(restored.badge.holders.length, 1);
+
+    const revokeResponse = await fetch(
+      `${baseUrl}/api/badges/${badgeId}/holders/123456789012345678`,
+      { method: 'DELETE', headers }
+    );
+    assert.equal(revokeResponse.status, 200);
+    assert.deepEqual((await revokeResponse.json()).badge.holders, []);
+    assert.equal(workerRequests.length, 1);
+    assert.equal(badges.items.length, 1);
+    assert.deepEqual(
+      audit.items.filter((event) => event.action.startsWith('badge-'))
+        .map((event) => event.action),
+      ['badge-create', 'badge-image-upload', 'badge-award', 'badge-archive', 'badge-restore', 'badge-revoke']
+    );
+  }, {
+    badgeWorkerOrigin: 'https://badges.example.test',
+    badgeWorkerSecret: workerSecret,
+    badgeWorkerRequest: async (request) => { workerRequests.push(request); }
+  });
+});
+
+test('badge assignments enforce the 1,000-holder document bound', async () => {
+  const badgeId = new ObjectId();
+  const holders = Array.from({ length: 1000 }, (_, index) => ({
+    discordId: String(200000000000000000 + index),
+    displayName: `Member ${index}`,
+    username: `member.${index}`,
+    awardedAt: new Date(),
+    awardedBy: { discordId: '', username: 'cowboy' }
+  }));
+  await withServer(async ({ baseUrl, password }) => {
+    const device = deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab');
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'cowboy', password, ...device })
+    }).then((response) => response.json());
+    const response = await fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${login.token}`,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ discordId: '123456789012345678' })
+    });
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /1,000-holder limit/);
+  }, {
+    badgeDocuments: [{
+      _id: badgeId,
+      name: 'Popular badge',
+      nameNormalized: 'popular badge',
+      description: '',
+      active: true,
+      holders
+    }]
+  });
 });
 
 test('signed sessions reject tampering and expiration', () => {

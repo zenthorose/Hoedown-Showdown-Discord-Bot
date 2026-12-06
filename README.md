@@ -43,3 +43,5 @@ The desktop Tickets tab starts with a searchable list of people with ticket hist
 The `Avoids` import uses the `Avoids` collection; it does not migrate any data that may already be in the former `AvoidPairing` collection.
 
 `/info-check` and `/lookup` read profiles from `HoedownInfo.Members`, keyed by Discord ID. `/past-teams` reads imported event history from `HoedownInfo.PastHoedownTeams`, querying by `eventId` and `members.discordId`. Existing member data and event history from Google Sheets are not migrated automatically; import them into MongoDB before relying on these commands. For larger past-team collections, an index on `{ eventId: 1, "members.discordId": 1, round: 1 }` will support the lookup.
+
+`/badges` displays the caller's Hoedown badge profile, with an optional member selector and public, paginated embeds. Signed-in Team App users manage the catalog and assignments from the Badges tab. Badge documents and their holder snapshots are stored in `MONGODB_HOEDOWNINFO.badges`; badge images are written to the existing R2 bucket under `badges/` by the Cloudflare Worker in `cloudflare/badge-worker/`.

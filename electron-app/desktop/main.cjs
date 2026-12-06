@@ -2,12 +2,21 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { app, BrowserWindow, clipboard, ipcMain, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } = require('electron');
 const { NsisUpdater } = require('electron-updater');
 const { createProfileStore } = require('./profile-store.cjs');
 const { createNotificationSoundStore } = require('./notification-sound-store.cjs');
 const { createAlarmScheduler } = require('./alarm-scheduler.cjs');
 
+const BADGE_ID_PATTERN = /^[a-f0-9]{24}$/;
+const BADGE_IMAGE_MAX_BYTES = 3 * 1024 * 1024;
+const BADGE_IMAGE_CONTENT_TYPES = {
+  '.gif': 'image/gif',
+  '.jpeg': 'image/jpeg',
+  '.jpg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp'
+};
 let mainWindow;
 let sessionToken = null;
 let username = '';
@@ -304,17 +313,28 @@ async function readToken() {
   }
 }
 
-async function requestApi(route, { method = 'GET', token, body, headers = {}, timeoutMs = 15000 } = {}) {
+async function requestApi(route, {
+  method = 'GET',
+  token,
+  body,
+  rawBody,
+  contentType,
+  headers = {},
+  timeoutMs = 15000
+} = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const requestHeaders = { Accept: 'application/json', ...headers };
     if (token) requestHeaders.Authorization = `Bearer ${token}`;
-    if (body !== undefined) requestHeaders['Content-Type'] = 'application/json';
+    if (rawBody !== undefined) requestHeaders['Content-Type'] = contentType;
+    else if (body !== undefined) requestHeaders['Content-Type'] = 'application/json';
     const response = await fetch(new URL(route, `${serviceUrl()}/`), {
       method,
       headers: requestHeaders,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: rawBody !== undefined
+        ? rawBody
+        : body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal
     });
     let data;
@@ -591,6 +611,27 @@ app.whenReady().then(async () => {
   await profileStore.migrateLegacySession();
   deviceInfo = await loadDeviceInfo();
   configureUpdater();
+
+  const callBadgeApi = async (event, route, options = {}) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted badge management request.');
+    }
+    try {
+      if (!sessionToken) sessionToken = await readToken();
+      if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
+      const { response, data } = await requestApi(route, { ...options, token: sessionToken });
+      if (response.status === 401) {
+        await clearToken();
+        const error = data.error || 'Your session expired. Sign in again.';
+        sendStatus({ signedIn: false, error });
+        return { ok: false, error };
+      }
+      if (!response.ok) return { ok: false, error: data.error || 'Badge request failed.' };
+      return { ok: true, ...data };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not reach the badge service.' };
+    }
+  };
 
   ipcMain.handle('auth:get-status', async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Untrusted status request.');
@@ -960,6 +1001,136 @@ app.whenReady().then(async () => {
       return { ok: true, members: data.members, truncated: data.truncated === true };
     } catch (error) {
       return { ok: false, error: error.message || 'Could not reach the member service.' };
+    }
+  });
+
+  ipcMain.handle('badges:list', async (event) => {
+    const result = await callBadgeApi(event, '/api/badges');
+    if (!result.ok) return result;
+    if (!Array.isArray(result.badges) || result.badges.some((badge) =>
+      !badge || !BADGE_ID_PATTERN.test(badge.id || '') ||
+      typeof badge.name !== 'string' || typeof badge.description !== 'string' ||
+      !Array.isArray(badge.holders))) {
+      throw new Error('The service returned an invalid badge catalog.');
+    }
+    return result;
+  });
+
+  ipcMain.handle('badges:create', async (event, input) => {
+    if (!input || typeof input.name !== 'string' || typeof input.description !== 'string' ||
+        input.name.trim().length < 1 || input.name.trim().length > 64 ||
+        input.description.trim().length > 500) {
+      return { ok: false, error: 'Enter a badge name and a description of 500 characters or fewer.' };
+    }
+    const result = await callBadgeApi(event, '/api/badges', {
+      method: 'POST',
+      body: { name: input.name.trim(), description: input.description.trim() }
+    });
+    if (result.ok && (!result.badge || !BADGE_ID_PATTERN.test(result.badge.id || ''))) {
+      throw new Error('The service returned an invalid created badge.');
+    }
+    return result;
+  });
+
+  ipcMain.handle('badges:update', async (event, input) => {
+    if (!input || !BADGE_ID_PATTERN.test(input.id || '') ||
+        typeof input.name !== 'string' || typeof input.description !== 'string' ||
+        input.name.trim().length < 1 || input.name.trim().length > 64 ||
+        input.description.trim().length > 500) {
+      return { ok: false, error: 'Enter a valid badge name and description.' };
+    }
+    const result = await callBadgeApi(
+      event,
+      `/api/badges/${encodeURIComponent(input.id)}`,
+      {
+        method: 'PATCH',
+        body: { name: input.name.trim(), description: input.description.trim() }
+      }
+    );
+    if (result.ok && (!result.badge || result.badge.id !== input.id)) {
+      throw new Error('The service returned an invalid updated badge.');
+    }
+    return result;
+  });
+
+  ipcMain.handle('badges:award', async (event, badgeId, discordId) => {
+    if (!BADGE_ID_PATTERN.test(badgeId || '') || !/^\d{17,20}$/.test(discordId || '')) {
+      return { ok: false, error: 'Select a valid badge and member.' };
+    }
+    const result = await callBadgeApi(
+      event,
+      `/api/badges/${encodeURIComponent(badgeId)}/holders`,
+      { method: 'POST', body: { discordId } }
+    );
+    if (result.ok && (!result.badge || result.badge.id !== badgeId)) {
+      throw new Error('The service returned an invalid badge assignment.');
+    }
+    return result;
+  });
+
+  ipcMain.handle('badges:revoke', async (event, badgeId, discordId) => {
+    if (!BADGE_ID_PATTERN.test(badgeId || '') || !/^\d{17,20}$/.test(discordId || '')) {
+      return { ok: false, error: 'Select a valid badge and member.' };
+    }
+    const result = await callBadgeApi(
+      event,
+      `/api/badges/${encodeURIComponent(badgeId)}/holders/${encodeURIComponent(discordId)}`,
+      { method: 'DELETE' }
+    );
+    if (result.ok && (!result.badge || result.badge.id !== badgeId)) {
+      throw new Error('The service returned an invalid badge removal.');
+    }
+    return result;
+  });
+
+  ipcMain.handle('badges:set-active', async (event, badgeId, active) => {
+    if (!BADGE_ID_PATTERN.test(badgeId || '') || typeof active !== 'boolean') {
+      return { ok: false, error: 'Select a valid badge status.' };
+    }
+    const result = await callBadgeApi(
+      event,
+      `/api/badges/${encodeURIComponent(badgeId)}/status`,
+      { method: 'PATCH', body: { active } }
+    );
+    if (result.ok && (!result.badge || result.badge.id !== badgeId ||
+        result.badge.active !== active)) {
+      throw new Error('The service returned an invalid badge status.');
+    }
+    return result;
+  });
+
+  ipcMain.handle('badges:upload-image', async (event, badgeId) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted badge image upload request.');
+    }
+    if (!BADGE_ID_PATTERN.test(badgeId || '')) {
+      return { ok: false, error: 'Select a valid badge.' };
+    }
+    try {
+      const selection = await dialog.showOpenDialog(mainWindow, {
+        properties: ['openFile'],
+        filters: [{
+          name: 'Badge images',
+          extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp']
+        }]
+      });
+      if (selection.canceled || !selection.filePaths[0]) {
+        return { ok: false, cancelled: true };
+      }
+      const filePath = selection.filePaths[0];
+      const contentType = BADGE_IMAGE_CONTENT_TYPES[path.extname(filePath).toLowerCase()];
+      const fileInfo = await fs.stat(filePath);
+      if (!contentType || fileInfo.size < 1 || fileInfo.size > BADGE_IMAGE_MAX_BYTES) {
+        return { ok: false, error: 'Choose a PNG, JPEG, GIF, or WebP image up to 3 MB.' };
+      }
+      const file = await fs.readFile(filePath);
+      return await callBadgeApi(
+        event,
+        `/api/badges/${encodeURIComponent(badgeId)}/image`,
+        { method: 'POST', rawBody: file, contentType }
+      );
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not upload the badge image.' };
     }
   });
 

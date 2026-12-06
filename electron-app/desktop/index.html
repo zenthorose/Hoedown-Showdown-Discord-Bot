@@ -68,6 +68,9 @@
             <button class="nav-item active" type="button" data-tab="members" aria-current="page">
               <span class="nav-icon" aria-hidden="true">👥</span><span>Members</span>
             </button>
+            <button class="nav-item" type="button" data-tab="badges">
+              <span class="nav-icon" aria-hidden="true">🏅</span><span>Badges</span>
+            </button>
             <button class="nav-item" type="button" data-tab="avoids">
               <span class="nav-icon" aria-hidden="true">🚫</span><span>Avoids</span>
             </button>
@@ -162,6 +165,45 @@
                   <button id="close-member-app-password-reset" class="secondary" type="button" autofocus>
                     Cancel
                   </button>
+                </div>
+              </dialog>
+            </section>
+            <section id="badges-view" class="members-view" aria-label="Badge catalog and assignments" hidden>
+              <header class="members-toolbar">
+                <div>
+                  <h2>Discord Badges</h2>
+                  <p id="badges-summary" class="muted">Create badges, upload artwork, and award them to members.</p>
+                </div>
+                <div class="members-actions">
+                  <button id="refresh-badges" class="secondary refresh-button" type="button">↻ Refresh</button>
+                </div>
+              </header>
+              <form id="badge-create-form" class="badge-create-form">
+                <h3>Create a badge</h3>
+                <label>
+                  Badge name
+                  <input id="badge-create-name" maxlength="64" required>
+                </label>
+                <label>
+                  Description
+                  <textarea id="badge-create-description" maxlength="500" rows="3"></textarea>
+                </label>
+                <div class="badge-form-actions">
+                  <button id="create-badge" type="submit">Create badge</button>
+                </div>
+              </form>
+              <datalist id="badge-member-options"></datalist>
+              <div id="badges-list" class="badges-list"></div>
+              <p id="badges-state" class="members-state" role="status" aria-live="polite">
+                Open Badges to load the catalog.
+              </p>
+              <dialog id="badge-status-dialog" class="ticket-dialog">
+                <h2 id="badge-status-title">Archive badge?</h2>
+                <p id="badge-status-message"></p>
+                <p id="badge-status-feedback" role="status" aria-live="polite"></p>
+                <div class="ticket-dialog-actions">
+                  <button id="confirm-badge-status" class="danger" type="button">Archive badge</button>
+                  <button id="cancel-badge-status" class="secondary" type="button" autofocus>Cancel</button>
                 </div>
               </dialog>
             </section>

@@ -37,6 +37,11 @@ let membersLoading = false;
 let memberResyncPending = false;
 let memberPasswordResetTarget = null;
 let memberPasswordResetPending = false;
+let badgeRecords = [];
+let badgesLoaded = false;
+let badgesLoading = false;
+let badgeStatusTarget = null;
+let badgeStatusPending = false;
 const bingoCardDateStates = new Map();
 let avoidRecords = [];
 let avoidsLoaded = false;
@@ -132,6 +137,11 @@ const pages = {
     title: 'Members',
     icon: '👥',
     description: 'Member tools and player information will live here.'
+  },
+  badges: {
+    title: 'Badges',
+    icon: '🏅',
+    description: 'Create Discord badges, upload artwork, and manage member awards.'
   },
   avoids: {
     title: 'Avoids',
@@ -793,6 +803,11 @@ function showSignedOut(profileSelected = true) {
   document.getElementById('app-footer').hidden = false;
   membersLoaded = false;
   memberRecords = [];
+  badgeRecords = [];
+  badgesLoaded = false;
+  badgesLoading = false;
+  badgeStatusTarget = null;
+  badgeStatusPending = false;
   updateRoundUnoptInOptions();
   memberEdits.clear();
   memberChangeVersions.clear();
@@ -800,6 +815,9 @@ function showSignedOut(profileSelected = true) {
   document.getElementById('members-list').replaceChildren();
   document.getElementById('members-summary').textContent = 'Sign in to load member records.';
   document.getElementById('members-state').textContent = 'Member records are not loaded.';
+  document.getElementById('badges-list').replaceChildren();
+  document.getElementById('badges-summary').textContent = 'Sign in to manage badges.';
+  document.getElementById('badges-state').textContent = 'Badge records are not loaded.';
   setLiveUpdatesStatus();
   document.getElementById('add-avoid-pairing').disabled = true;
   avoidRecords = [];
@@ -2111,6 +2129,341 @@ function saveRoundDraftPlayerWithFiller() {
   );
 }
 
+function badgeMemberOption(member) {
+  const displayName = member.nickname || member.username || member.discordId;
+  const username = member.username ? `@${member.username}` : 'no username';
+  return `${displayName} — ${username} — ${member.discordId}`;
+}
+
+function setBadgeFeedback(message, isError = false) {
+  const state = document.getElementById('badges-state');
+  state.textContent = message || '';
+  state.classList.toggle('error', isError);
+  state.hidden = Boolean(badgeRecords.length && !isError && !message);
+}
+
+function updateBadgeMemberOptions() {
+  const options = document.getElementById('badge-member-options');
+  options.replaceChildren();
+  for (const member of memberRecords) {
+    if (!member.discordId) continue;
+    const option = document.createElement('option');
+    option.value = badgeMemberOption(member);
+    options.append(option);
+  }
+}
+
+function renderBadges() {
+  const list = document.getElementById('badges-list');
+  const state = document.getElementById('badges-state');
+  const totalAwards = badgeRecords.reduce(
+    (total, badge) => total + (Array.isArray(badge.holders) ? badge.holders.length : 0),
+    0
+  );
+  document.getElementById('badges-summary').textContent =
+    `${badgeRecords.length} badge${badgeRecords.length === 1 ? '' : 's'} · ${totalAwards} award${totalAwards === 1 ? '' : 's'}.`;
+  list.replaceChildren();
+
+  for (const badge of badgeRecords) {
+    const card = document.createElement('article');
+    card.className = 'badge-card';
+    card.dataset.badgeId = badge.id;
+
+    const header = document.createElement('header');
+    header.className = 'badge-card-header';
+    const identity = document.createElement('div');
+    const title = document.createElement('h3');
+    title.textContent = badge.name;
+    const description = document.createElement('p');
+    description.textContent = badge.description || 'No description.';
+    identity.append(title, description);
+    if (badge.active === false) {
+      const archived = document.createElement('span');
+      archived.className = 'badge-archived-label';
+      archived.textContent = 'Archived';
+      identity.append(archived);
+    }
+    if (typeof badge.imageUrl === 'string' && /^https:\/\//.test(badge.imageUrl)) {
+      const image = document.createElement('img');
+      image.className = 'badge-image';
+      image.src = badge.imageUrl;
+      image.alt = `${badge.name} badge artwork`;
+      image.loading = 'lazy';
+      header.append(image);
+    }
+    header.append(identity);
+
+    const editForm = document.createElement('form');
+    editForm.className = 'badge-edit-form';
+    editForm.dataset.badgeId = badge.id;
+    const nameLabel = document.createElement('label');
+    nameLabel.textContent = 'Badge name';
+    const nameInput = document.createElement('input');
+    nameInput.name = 'name';
+    nameInput.maxLength = 64;
+    nameInput.required = true;
+    nameInput.value = badge.name;
+    nameLabel.append(nameInput);
+    const descriptionLabel = document.createElement('label');
+    descriptionLabel.textContent = 'Description';
+    const descriptionInput = document.createElement('textarea');
+    descriptionInput.name = 'description';
+    descriptionInput.maxLength = 500;
+    descriptionInput.rows = 2;
+    descriptionInput.value = badge.description || '';
+    descriptionLabel.append(descriptionInput);
+    const editActions = document.createElement('div');
+    editActions.className = 'badge-form-actions';
+    const saveButton = document.createElement('button');
+    saveButton.type = 'submit';
+    saveButton.textContent = 'Save details';
+    editActions.append(saveButton);
+    editForm.append(nameLabel, descriptionLabel, editActions);
+
+    const cardActions = document.createElement('div');
+    cardActions.className = 'badge-card-actions';
+    const uploadButton = document.createElement('button');
+    uploadButton.type = 'button';
+    uploadButton.className = 'secondary';
+    uploadButton.dataset.badgeAction = 'upload';
+    uploadButton.dataset.badgeId = badge.id;
+    uploadButton.textContent = badge.imageUrl ? 'Replace artwork' : 'Upload artwork';
+    const statusButton = document.createElement('button');
+    statusButton.type = 'button';
+    statusButton.className = badge.active === false ? 'secondary' : 'danger';
+    statusButton.dataset.badgeAction = 'status';
+    statusButton.dataset.badgeId = badge.id;
+    statusButton.dataset.active = String(badge.active === false);
+    statusButton.textContent = badge.active === false ? 'Restore badge' : 'Archive badge';
+    cardActions.append(uploadButton, statusButton);
+
+    const awardForm = document.createElement('form');
+    awardForm.className = 'badge-award-form';
+    awardForm.dataset.badgeId = badge.id;
+    const memberLabel = document.createElement('label');
+    memberLabel.textContent = 'Award to member';
+    const memberInput = document.createElement('input');
+    memberInput.name = 'member';
+    memberInput.setAttribute('list', 'badge-member-options');
+    memberInput.autocomplete = 'off';
+    memberInput.placeholder = 'Search roster by name or username';
+    memberInput.required = true;
+    memberLabel.append(memberInput);
+    const awardButton = document.createElement('button');
+    awardButton.type = 'submit';
+    awardButton.textContent = 'Award badge';
+    awardButton.disabled = badge.active === false;
+    awardForm.append(memberLabel, awardButton);
+
+    const holderHeading = document.createElement('h4');
+    holderHeading.textContent = `Holders (${badge.holders.length})`;
+    const holderList = document.createElement('ul');
+    holderList.className = 'badge-holder-list';
+    for (const holder of badge.holders) {
+      const item = document.createElement('li');
+      const holderInfo = document.createElement('span');
+      const holderName = holder.displayName || holder.username || holder.discordId;
+      const actor = holder.awardedBy?.username || 'Team App';
+      const awardedAt = holder.awardedAt && Number.isFinite(Date.parse(holder.awardedAt))
+        ? new Date(holder.awardedAt).toLocaleDateString()
+        : 'date unavailable';
+      holderInfo.textContent =
+        `${holderName} (@${holder.username || 'unknown'}) · ${holder.discordId} · awarded by ${actor} on ${awardedAt}`;
+      const revokeButton = document.createElement('button');
+      revokeButton.type = 'button';
+      revokeButton.className = 'secondary';
+      revokeButton.dataset.badgeAction = 'revoke';
+      revokeButton.dataset.badgeId = badge.id;
+      revokeButton.dataset.discordId = holder.discordId;
+      revokeButton.textContent = 'Remove';
+      item.append(holderInfo, revokeButton);
+      holderList.append(item);
+    }
+
+    card.append(header, editForm, cardActions, awardForm, holderHeading, holderList);
+    list.append(card);
+  }
+
+  state.hidden = badgeRecords.length > 0;
+  if (!badgeRecords.length && !badgesLoading) state.textContent = 'No badges have been created yet.';
+}
+
+async function loadBadges() {
+  if (badgesLoading) return;
+  badgesLoading = true;
+  document.getElementById('refresh-badges').disabled = true;
+  document.getElementById('badges-state').hidden = false;
+  document.getElementById('badges-state').textContent = 'Loading badges…';
+  try {
+    if (!membersLoaded && !membersLoading) await loadMembers();
+    const result = await window.hoedown.getBadges();
+    if (!result.ok) throw new Error(result.error || 'Could not load badges.');
+    badgeRecords = result.badges;
+    badgesLoaded = true;
+    document.getElementById('badges-state').classList.remove('error');
+    updateBadgeMemberOptions();
+    renderBadges();
+    return true;
+  } catch (error) {
+    badgesLoaded = false;
+    document.getElementById('badges-state').hidden = false;
+    document.getElementById('badges-state').textContent = error.message || 'Could not load badges.';
+    document.getElementById('badges-state').classList.add('error');
+    return false;
+  } finally {
+    badgesLoading = false;
+    document.getElementById('refresh-badges').disabled = false;
+  }
+}
+
+async function performBadgeMutation(button, operation, successMessage) {
+  button.disabled = true;
+  setBadgeFeedback('Saving badge changes…');
+  try {
+    const result = await operation();
+    if (result.cancelled) {
+      setBadgeFeedback('');
+      return false;
+    }
+    if (!result.ok) throw new Error(result.error || 'Could not save badge changes.');
+    badgesLoaded = false;
+    if (!await loadBadges()) return false;
+    const auditFailed = result.auditLogged === false;
+    setBadgeFeedback(
+      auditFailed ? `${successMessage} Warning: its audit entry could not be saved.` : successMessage,
+      auditFailed
+    );
+    return true;
+  } catch (error) {
+    setBadgeFeedback(error.message || 'Could not save badge changes.', true);
+    return false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+document.getElementById('badge-create-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const name = document.getElementById('badge-create-name').value.trim();
+  const description = document.getElementById('badge-create-description').value.trim();
+  const button = document.getElementById('create-badge');
+  void performBadgeMutation(
+    button,
+    () => window.hoedown.createBadge({ name, description }),
+    'Badge created.'
+  ).then((succeeded) => {
+    if (succeeded) {
+      event.target.reset();
+    }
+  });
+});
+
+document.getElementById('badges-list').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const badgeId = form.dataset.badgeId;
+  const button = event.submitter || form.querySelector('button[type="submit"]');
+  if (form.matches('.badge-edit-form')) {
+    void performBadgeMutation(
+      button,
+      () => window.hoedown.updateBadge({
+        id: badgeId,
+        name: form.elements.name.value.trim(),
+        description: form.elements.description.value.trim()
+      }),
+      'Badge details saved.'
+    );
+    return;
+  }
+  if (!form.matches('.badge-award-form')) return;
+  const memberText = form.elements.member.value;
+  const member = memberRecords.find((candidate) =>
+    badgeMemberOption(candidate) === memberText
+  );
+  if (!member) {
+    setBadgeFeedback('Choose a member from the roster suggestions.', true);
+    return;
+  }
+  void performBadgeMutation(
+    button,
+    () => window.hoedown.awardBadge(badgeId, member.discordId),
+    `Badge awarded to ${member.nickname || member.username}.`
+  ).then((succeeded) => {
+    if (succeeded) form.reset();
+  });
+});
+
+document.getElementById('badges-list').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-badge-action]');
+  if (!button) return;
+  const { badgeAction, badgeId, discordId } = button.dataset;
+  if (badgeAction === 'upload') {
+    void performBadgeMutation(
+      button,
+      () => window.hoedown.uploadBadgeImage(badgeId),
+      'Badge artwork uploaded.'
+    );
+  } else if (badgeAction === 'revoke') {
+    void performBadgeMutation(
+      button,
+      () => window.hoedown.revokeBadge(badgeId, discordId),
+      'Badge award removed.'
+    );
+  } else if (badgeAction === 'status') {
+    const badge = badgeRecords.find((item) => item.id === badgeId);
+    if (!badge) return;
+    const active = button.dataset.active === 'true';
+    badgeStatusTarget = { badge, active };
+    document.getElementById('badge-status-title').textContent =
+      active ? 'Restore badge?' : 'Archive badge?';
+    document.getElementById('badge-status-message').textContent = active
+      ? `Restore "${badge.name}"? New awards will be allowed again. Existing history and artwork are unchanged.`
+      : `Archive "${badge.name}"? New awards will stop, but all existing holders and artwork will be preserved and remain visible with /badges.`;
+    document.getElementById('badge-status-feedback').textContent = '';
+    const confirmButton = document.getElementById('confirm-badge-status');
+    confirmButton.textContent = active ? 'Restore badge' : 'Archive badge';
+    confirmButton.classList.toggle('danger', !active);
+    confirmButton.classList.toggle('secondary', active);
+    document.getElementById('badge-status-dialog').showModal();
+  }
+});
+
+document.getElementById('refresh-badges').addEventListener('click', () => {
+  badgesLoaded = false;
+  void loadBadges();
+});
+document.getElementById('cancel-badge-status').addEventListener('click', () => {
+  document.getElementById('badge-status-dialog').close();
+  badgeStatusTarget = null;
+});
+document.getElementById('confirm-badge-status').addEventListener('click', async (event) => {
+  if (!badgeStatusTarget || badgeStatusPending) return;
+  badgeStatusPending = true;
+  event.currentTarget.disabled = true;
+  const statusElement = document.getElementById('badge-status-feedback');
+  statusElement.textContent = badgeStatusTarget.active ? 'Restoring badge…' : 'Archiving badge…';
+  try {
+    const target = badgeStatusTarget;
+    const result = await window.hoedown.setBadgeActive(target.badge.id, target.active);
+    if (!result.ok) throw new Error(result.error || 'Could not update the badge status.');
+    document.getElementById('badge-status-dialog').close();
+    badgeStatusTarget = null;
+    badgesLoaded = false;
+    if (!await loadBadges()) return;
+    const successMessage = target.active ? 'Badge restored.' : 'Badge archived.';
+    const auditFailed = result.auditLogged === false;
+    setBadgeFeedback(
+      auditFailed ? `${successMessage} Warning: its audit entry could not be saved.` : successMessage,
+      auditFailed
+    );
+  } catch (error) {
+    statusElement.textContent = error.message || 'Could not update the badge status.';
+  } finally {
+    badgeStatusPending = false;
+    event.currentTarget.disabled = false;
+  }
+});
+
 document.getElementById('app-navigation').addEventListener('click', (event) => {
   const button = event.target.closest('button[data-tab]');
   if (!button) return;
@@ -2128,21 +2481,25 @@ document.getElementById('app-navigation').addEventListener('click', (event) => {
   document.getElementById('page-icon').textContent = page.icon;
   document.getElementById('page-description').textContent = page.description;
   const isMembers = button.dataset.tab === 'members';
+  const isBadges = button.dataset.tab === 'badges';
   const isAvoids = button.dataset.tab === 'avoids';
   const isRounds = button.dataset.tab === 'rounds';
   const isTickets = button.dataset.tab === 'tickets';
   const isSettings = button.dataset.tab === 'settings';
   if (!isRounds && roundPreviewOpen) closeRoundDraftPreview();
   document.getElementById('members-view').hidden = !isMembers;
+  document.getElementById('badges-view').hidden = !isBadges;
   document.getElementById('avoids-view').hidden = !isAvoids;
   document.getElementById('rounds-view').hidden = !isRounds;
   document.getElementById('tickets-view').hidden = !isTickets;
   document.getElementById('settings-view').hidden = !isSettings;
   if (isRounds) void refreshRoundActionStatus();
-  document.getElementById('page-card').hidden = isMembers || isAvoids || isRounds || isTickets || isSettings;
+  document.getElementById('page-card').hidden =
+    isMembers || isBadges || isAvoids || isRounds || isTickets || isSettings;
   selfPasswordForm.hidden = true;
   showStatus('');
   if (isMembers && !membersLoaded && !membersLoading) void loadMembers();
+  if (isBadges && !badgesLoaded && !badgesLoading) void loadBadges();
   if (isAvoids && !avoidsLoaded && !avoidsLoading) void loadAvoids();
   if (isSettings && !settingsLoaded && !settingsLoading) void loadSettings();
   if (isTickets && !ticketsLoaded && !ticketsLoading) void loadTickets(1);

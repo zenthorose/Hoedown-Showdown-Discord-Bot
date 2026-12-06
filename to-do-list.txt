@@ -7,7 +7,7 @@ them complete when finished.
 IN PROGRESS
 
 PENDING
-- [ ] Add Discord Badges.
+- [x] Add Discord Badges.
 - [ ] Add Discord Entrance Pictures.
 - [ ] Remove the temporary Custom Bingo Prompt 1-100 startup seeder and test
   prompts from `Games.memberBingoPrompts` once the real prompt pool is ready.

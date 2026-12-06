@@ -20,6 +20,14 @@ const { createMemberAccount } = require('./member-account-provisioning.cjs');
 const { createUpdateFeed } = require('./update-feed.cjs');
 const { APP_UPDATE_CHANNEL } = require('./update-channel.cjs');
 const {
+  BADGE_IMAGE_MAX_BYTES,
+  BADGE_ID_PATTERN,
+  callBadgeWorker,
+  detectBadgeImageContentType,
+  getBadgeImageUrl,
+  getBadgeWorkerOrigin
+} = require('./badge-worker.cjs');
+const {
   getDefaultNotificationSettings,
   normalizeNotificationSettings
 } = require('./notification-settings.cjs');
@@ -134,6 +142,9 @@ const ROUND_DRAFT_VIEWER_TTL_MS = 45_000;
 const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{1,64}$/;
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MEMBER_ID_PATTERN = /^\d{17,20}$/;
+const BADGE_NAME_MAX_LENGTH = 64;
+const BADGE_DESCRIPTION_MAX_LENGTH = 500;
+const BADGE_HOLDER_LIMIT = 1000;
 const TIC_TAC_TOE_LOBBY_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
 const TIC_TAC_TOE_LOBBY_TTL_MS = 5 * 60 * 1000;
 const BINGO_PLAYER_PAGE_SIZE = 50;
@@ -278,6 +289,51 @@ function serializeMember(profile) {
     region: typeof profile.region === 'string' ? profile.region : '',
     steamId: typeof profile.steamId === 'string' ? profile.steamId : '',
     streamLink: typeof profile.streamLink === 'string' ? profile.streamLink : ''
+  };
+}
+
+function normalizeBadgeFields(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('Badge details are required.');
+  }
+  if (input.description !== undefined && typeof input.description !== 'string') {
+    throw new TypeError('Badge descriptions must be text.');
+  }
+  const name = typeof input.name === 'string' ? input.name.trim() : '';
+  const description = typeof input.description === 'string' ? input.description.trim() : '';
+  if (!name || name.length > BADGE_NAME_MAX_LENGTH) {
+    throw new TypeError(`Badge names must be between 1 and ${BADGE_NAME_MAX_LENGTH} characters.`);
+  }
+  if (description.length > BADGE_DESCRIPTION_MAX_LENGTH) {
+    throw new TypeError(`Badge descriptions must be ${BADGE_DESCRIPTION_MAX_LENGTH} characters or fewer.`);
+  }
+  return { name, nameNormalized: name.toLowerCase(), description };
+}
+
+function serializeBadge(badge, workerOrigin) {
+  const id = badge._id instanceof ObjectId ? badge._id.toHexString() : '';
+  const imageKey = typeof badge.imageKey === 'string' &&
+    badge.imageKey === `badges/${id}/image`;
+  return {
+    id,
+    name: badge.name,
+    description: badge.description || '',
+    active: badge.active !== false,
+    imageUrl: imageKey
+      ? getBadgeImageUrl(workerOrigin, id, badge.imageUpdatedAt)
+      : null,
+    createdAt: badge.createdAt instanceof Date ? badge.createdAt.toISOString() : null,
+    updatedAt: badge.updatedAt instanceof Date ? badge.updatedAt.toISOString() : null,
+    holders: (Array.isArray(badge.holders) ? badge.holders : []).map((holder) => ({
+      discordId: holder.discordId,
+      displayName: holder.displayName,
+      username: holder.username,
+      awardedAt: holder.awardedAt instanceof Date ? holder.awardedAt.toISOString() : null,
+      awardedBy: {
+        discordId: holder.awardedBy?.discordId || '',
+        username: holder.awardedBy?.username || ''
+      }
+    }))
   };
 }
 
@@ -667,6 +723,10 @@ function createApp({
   devices,
   audit,
   members,
+  badges,
+  badgeWorkerOrigin,
+  badgeWorkerSecret,
+  badgeWorkerRequest = callBadgeWorker,
   avoids,
   ticketDatabase,
   botSettings,
@@ -781,6 +841,23 @@ function createApp({
       return true;
     } catch (error) {
       console.error(`Admin audit write failed for ${action}:`, error);
+      return false;
+    }
+  };
+  const recordBadgeAudit = async (sessionUser, action, badgeId, details = {}) => {
+    try {
+      await audit.insertOne(withPermanentAuditTimestamp({
+        actor: 'team-app',
+        actorUsername: sessionUser.username,
+        actorDiscordId: sessionUser.discordId || null,
+        action,
+        username: `badge:${badgeId}`,
+        at: new Date(),
+        details
+      }));
+      return true;
+    } catch (error) {
+      console.error(`Team App badge audit write failed for ${action}:`, error);
       return false;
     }
   };
@@ -4908,6 +4985,376 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.get('/api/badges', limited(30), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!badges) return res.status(503).json({ error: 'Badge data is not configured.' });
+
+      const records = await badges.find({}).sort({ nameNormalized: 1, _id: 1 }).toArray();
+      noStore(res);
+      return res.status(200).json({
+        badges: records.map((badge) => serializeBadge(badge, badgeWorkerOrigin))
+      });
+    } catch (error) {
+      return sendError(res, error, 'Team App badge list lookup failed:');
+    }
+  });
+
+  app.post('/api/badges', limited(20), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!badges) return res.status(503).json({ error: 'Badge data is not configured.' });
+
+      let fields;
+      try {
+        fields = normalizeBadgeFields(req.body);
+      } catch (error) {
+        return res.status(400).json({ error: error.message });
+      }
+      const now = new Date();
+      const badge = {
+        ...fields,
+        active: true,
+        holders: [],
+        imageKey: null,
+        imageUpdatedAt: null,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: {
+          discordId: session.user.discordId || '',
+          username: session.user.username
+        },
+        updatedBy: {
+          discordId: session.user.discordId || '',
+          username: session.user.username
+        }
+      };
+      const result = await badges.insertOne(badge);
+      badge._id = result.insertedId;
+      const auditLogged = await recordBadgeAudit(session.user, 'badge-create', result.insertedId.toString(), {
+        name: badge.name
+      });
+      noStore(res);
+      return res.status(201).json({
+        badge: serializeBadge(badge, badgeWorkerOrigin),
+        auditLogged
+      });
+    } catch (error) {
+      if (error?.code === 11000) {
+        return res.status(409).json({ error: 'A badge with that name already exists.' });
+      }
+      return sendError(res, error, 'Team App badge creation failed:');
+    }
+  });
+
+  app.patch('/api/badges/:badgeId', limited(20), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!badges) return res.status(503).json({ error: 'Badge data is not configured.' });
+      const badgeId = String(req.params.badgeId || '').toLowerCase();
+      if (!BADGE_ID_PATTERN.test(badgeId)) {
+        return res.status(400).json({ error: 'A valid badge ID is required.' });
+      }
+
+      let fields;
+      try {
+        fields = normalizeBadgeFields(req.body);
+      } catch (error) {
+        return res.status(400).json({ error: error.message });
+      }
+      const objectId = new ObjectId(badgeId);
+      const updatedAt = new Date();
+      let result;
+      try {
+        result = await badges.updateOne({ _id: objectId }, {
+          $set: {
+            ...fields,
+            updatedAt,
+            updatedBy: {
+              discordId: session.user.discordId || '',
+              username: session.user.username
+            }
+          }
+        });
+      } catch (error) {
+        if (error?.code === 11000) {
+          return res.status(409).json({ error: 'A badge with that name already exists.' });
+        }
+        throw error;
+      }
+      if (!result.matchedCount) return res.status(404).json({ error: 'Badge was not found.' });
+      const badge = await badges.findOne({ _id: objectId });
+      const auditLogged = await recordBadgeAudit(session.user, 'badge-update', badgeId, {
+        name: badge.name
+      });
+      noStore(res);
+      return res.status(200).json({
+        badge: serializeBadge(badge, badgeWorkerOrigin),
+        auditLogged
+      });
+    } catch (error) {
+      return sendError(res, error, 'Team App badge update failed:');
+    }
+  });
+
+  const parseBadgeImageBody = express.raw({
+    type: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+    limit: BADGE_IMAGE_MAX_BYTES
+  });
+  app.post('/api/badges/:badgeId/image', limited(5), (req, res, next) => {
+    parseBadgeImageBody(req, res, (error) => {
+      if (!error) return next();
+      if (error.status === 413 || error.type === 'entity.too.large') {
+        return res.status(413).json({ error: 'Badge images must be 3 MB or smaller.' });
+      }
+      console.error('Badge image request body parsing failed:', error);
+      return res.status(400).json({ error: 'Badge image request could not be read.' });
+    });
+  }, async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!badges) return res.status(503).json({ error: 'Badge data is not configured.' });
+      if (!badgeWorkerOrigin || !badgeWorkerSecret) {
+        return res.status(503).json({ error: 'Cloudflare badge image storage is not configured.' });
+      }
+      const badgeId = String(req.params.badgeId || '').toLowerCase();
+      if (!BADGE_ID_PATTERN.test(badgeId)) {
+        return res.status(400).json({ error: 'A valid badge ID is required.' });
+      }
+      const contentType = String(req.get('Content-Type') || '')
+        .split(';')[0].trim().toLowerCase();
+      if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(contentType)) {
+        return res.status(415).json({ error: 'Upload a PNG, JPEG, GIF, or WebP image.' });
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        return res.status(400).json({ error: 'Select a non-empty image file.' });
+      }
+      if (req.body.length > BADGE_IMAGE_MAX_BYTES) {
+        return res.status(413).json({ error: 'Badge images must be 3 MB or smaller.' });
+      }
+      if (detectBadgeImageContentType(req.body) !== contentType) {
+        return res.status(415).json({ error: 'Upload a valid PNG, JPEG, GIF, or WebP image.' });
+      }
+      const objectId = new ObjectId(badgeId);
+      if (!await badges.findOne({ _id: objectId })) {
+        return res.status(404).json({ error: 'Badge was not found.' });
+      }
+
+      try {
+        await badgeWorkerRequest({
+          badgeId,
+          contentType,
+          secret: badgeWorkerSecret,
+          origin: badgeWorkerOrigin,
+          body: req.body
+        });
+      } catch (error) {
+        console.error('Cloudflare badge image upload failed:', error);
+        return res.status(502).json({
+          error: error.message || 'Cloudflare badge image upload failed.'
+        });
+      }
+      const imageUpdatedAt = new Date();
+      const result = await badges.updateOne({ _id: objectId }, {
+        $set: {
+          imageKey: `badges/${badgeId}/image`,
+          imageUpdatedAt,
+          updatedAt: imageUpdatedAt,
+          updatedBy: {
+            discordId: session.user.discordId || '',
+            username: session.user.username
+          }
+        }
+      });
+      if (!result.matchedCount) {
+        return res.status(404).json({ error: 'Badge was removed during image upload.' });
+      }
+      const badge = await badges.findOne({ _id: objectId });
+      const auditLogged = await recordBadgeAudit(session.user, 'badge-image-upload', badgeId, {
+        contentType,
+        sizeBytes: req.body.length
+      });
+      noStore(res);
+      return res.status(200).json({
+        badge: serializeBadge(badge, badgeWorkerOrigin),
+        auditLogged
+      });
+    } catch (error) {
+      return sendError(res, error, 'Team App badge image update failed:');
+    }
+  });
+
+  app.post('/api/badges/:badgeId/holders', limited(30), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!badges || !members) {
+        return res.status(503).json({ error: 'Badge member assignment is not configured.' });
+      }
+      const badgeId = String(req.params.badgeId || '').toLowerCase();
+      const discordId = typeof req.body?.discordId === 'string'
+        ? req.body.discordId.trim()
+        : '';
+      if (!BADGE_ID_PATTERN.test(badgeId) || !MEMBER_ID_PATTERN.test(discordId)) {
+        return res.status(400).json({ error: 'Select a valid badge and member.' });
+      }
+      const objectId = new ObjectId(badgeId);
+      const badge = await badges.findOne({ _id: objectId });
+      if (!badge) return res.status(404).json({ error: 'Badge was not found.' });
+      if (badge.active === false) {
+        return res.status(409).json({ error: 'Archived badges cannot be awarded. Restore the badge first.' });
+      }
+      if ((Array.isArray(badge.holders) ? badge.holders : [])
+        .some((holder) => holder.discordId === discordId)) {
+        return res.status(409).json({ error: 'That member already has this badge.' });
+      }
+      if ((Array.isArray(badge.holders) ? badge.holders.length : 0) >= BADGE_HOLDER_LIMIT) {
+        return res.status(409).json({ error: 'This badge has reached its 1,000-holder limit.' });
+      }
+      const profile = await members.findOne({ _id: discordId }) ||
+        await members.findOne({ discordId });
+      if (!profile) {
+        return res.status(400).json({ error: 'That Discord ID is not in the Hoedown member roster.' });
+      }
+      const holder = {
+        discordId,
+        displayName: String(profile.nickname || profile.username || discordId).trim(),
+        username: String(profile.username || '').trim(),
+        awardedAt: new Date(),
+        awardedBy: {
+          discordId: session.user.discordId || '',
+          username: session.user.username
+        }
+      };
+      const result = await badges.updateOne({
+        _id: objectId,
+        'holders.discordId': { $ne: discordId },
+        $expr: {
+          $lt: [{ $size: { $ifNull: ['$holders', []] } }, BADGE_HOLDER_LIMIT]
+        }
+      }, {
+        $push: { holders: holder },
+        $set: { updatedAt: holder.awardedAt }
+      });
+      if (!result.matchedCount) {
+        return res.status(409).json({
+          error: 'The badge was already awarded or has reached its 1,000-holder limit. Refresh and try again.'
+        });
+      }
+      const updatedBadge = await badges.findOne({ _id: objectId });
+      const auditLogged = await recordBadgeAudit(session.user, 'badge-award', badgeId, {
+        discordId,
+        displayName: holder.displayName
+      });
+      noStore(res);
+      return res.status(200).json({
+        badge: serializeBadge(updatedBadge, badgeWorkerOrigin),
+        auditLogged
+      });
+    } catch (error) {
+      return sendError(res, error, 'Team App badge assignment failed:');
+    }
+  });
+
+  app.delete('/api/badges/:badgeId/holders/:discordId', limited(30), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!badges) return res.status(503).json({ error: 'Badge data is not configured.' });
+      const badgeId = String(req.params.badgeId || '').toLowerCase();
+      const discordId = String(req.params.discordId || '');
+      if (!BADGE_ID_PATTERN.test(badgeId) || !MEMBER_ID_PATTERN.test(discordId)) {
+        return res.status(400).json({ error: 'A valid badge and member are required.' });
+      }
+      const objectId = new ObjectId(badgeId);
+      const result = await badges.updateOne({
+        _id: objectId,
+        'holders.discordId': discordId
+      }, {
+        $pull: { holders: { discordId } },
+        $set: { updatedAt: new Date() }
+      });
+      if (!result.matchedCount) {
+        const badge = await badges.findOne({ _id: objectId });
+        if (!badge) return res.status(404).json({ error: 'Badge was not found.' });
+        return res.status(404).json({ error: 'That member does not have this badge.' });
+      }
+      const badge = await badges.findOne({ _id: objectId });
+      const auditLogged = await recordBadgeAudit(session.user, 'badge-revoke', badgeId, {
+        discordId
+      });
+      noStore(res);
+      return res.status(200).json({
+        badge: serializeBadge(badge, badgeWorkerOrigin),
+        auditLogged
+      });
+    } catch (error) {
+      return sendError(res, error, 'Team App badge removal failed:');
+    }
+  });
+
+  app.patch('/api/badges/:badgeId/status', limited(20), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!badges) return res.status(503).json({ error: 'Badge data is not configured.' });
+      const badgeId = String(req.params.badgeId || '').toLowerCase();
+      if (!BADGE_ID_PATTERN.test(badgeId)) {
+        return res.status(400).json({ error: 'A valid badge ID is required.' });
+      }
+      if (typeof req.body?.active !== 'boolean') {
+        return res.status(400).json({ error: 'Badge status must be active or archived.' });
+      }
+      const objectId = new ObjectId(badgeId);
+      const badge = await badges.findOne({ _id: objectId });
+      if (!badge) return res.status(404).json({ error: 'Badge was not found.' });
+      const active = req.body.active;
+      const updatedAt = new Date();
+      const update = {
+        $set: {
+          active,
+          updatedAt,
+          statusChangedAt: updatedAt,
+          statusChangedBy: {
+            discordId: session.user.discordId || '',
+            username: session.user.username
+          }
+        }
+      };
+      if (active) {
+        update.$unset = { archivedAt: '', archivedBy: '' };
+      } else {
+        update.$set.archivedAt = updatedAt;
+        update.$set.archivedBy = {
+          discordId: session.user.discordId || '',
+          username: session.user.username
+        };
+      }
+      await badges.updateOne({ _id: objectId }, update);
+      const updatedBadge = await badges.findOne({ _id: objectId });
+      const auditLogged = await recordBadgeAudit(
+        session.user,
+        active ? 'badge-restore' : 'badge-archive',
+        badgeId,
+        {
+        name: badge.name,
+          holderCount: Array.isArray(badge.holders) ? badge.holders.length : 0
+        }
+      );
+      noStore(res);
+      return res.status(200).json({
+        badge: serializeBadge(updatedBadge, badgeWorkerOrigin),
+        auditLogged
+      });
+    } catch (error) {
+      return sendError(res, error, 'Team App badge status change failed:');
+    }
+  });
+
   app.get('/api/members', limited(30), async (req, res) => {
     try {
       const session = await readSession(req, res);
@@ -7539,7 +7986,9 @@ async function createRuntime({
     MONGODB_BACKUPS,
     JWT_SECRET,
     ADMIN_API_KEY,
-    ADMIN_PUBLIC_ORIGIN
+    ADMIN_PUBLIC_ORIGIN,
+    BADGE_WORKER_URL,
+    BADGE_WORKER_SECRET
   } = process.env;
   if (!MONGO_URI || !MONGODB_ADMIN || !JWT_SECRET || JWT_SECRET.length < 32) {
     throw new Error('Set MONGO_URI, MONGODB_ADMIN, and a JWT_SECRET of at least 32 characters.');
@@ -7549,6 +7998,12 @@ async function createRuntime({
   }
   if (!validAdminPublicOrigin(ADMIN_PUBLIC_ORIGIN)) {
     throw new Error('Set ADMIN_PUBLIC_ORIGIN to the exact HTTPS service origin (HTTP localhost is allowed for development).');
+  }
+  const badgeWorkerOrigin = getBadgeWorkerOrigin(BADGE_WORKER_URL);
+  if ((BADGE_WORKER_URL && !badgeWorkerOrigin) ||
+      Boolean(badgeWorkerOrigin) !== Boolean(BADGE_WORKER_SECRET) ||
+      (BADGE_WORKER_SECRET && BADGE_WORKER_SECRET.length < 32)) {
+    throw new Error('Configure BADGE_WORKER_URL as an HTTPS origin and BADGE_WORKER_SECRET as a matching secret of at least 32 characters.');
   }
   const configuredBackupDatabaseName = resolveBackupDatabaseName(MONGODB_BACKUPS);
   const gamesDatabaseName = resolveGamesDatabaseName(MONGODB_GAMES);
@@ -7632,6 +8087,11 @@ async function createRuntime({
       .map((entry) => [entry.databaseName, entry]));
     const exportDatabases = [...exportDatabaseMap.values()];
     const members = hoedownDatabase ? hoedownDatabase.collection('Members') : null;
+    const badges = hoedownDatabase ? hoedownDatabase.collection('badges') : null;
+    if (badges) {
+      await badges.createIndex({ nameNormalized: 1 }, { unique: true });
+      await badges.createIndex({ 'holders.discordId': 1 });
+    }
     const betaTesters = hoedownDatabase ? hoedownDatabase.collection('BetaTesters') : null;
     const memberJoinHistory = hoedownDatabase
       ? hoedownDatabase.collection('MemberJoinHistory')
@@ -8619,6 +9079,9 @@ async function createRuntime({
       devices,
       audit,
       members,
+      badges,
+      badgeWorkerOrigin,
+      badgeWorkerSecret: BADGE_WORKER_SECRET,
       avoids,
       ticketDatabase,
       botSettings: botSettingsCollection,
