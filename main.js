@@ -404,8 +404,16 @@ client.on('messageCreate', async (message) => {
 
 // --- Interaction handler ---
 client.on('interactionCreate', async (interaction) => {
+  const isAutocomplete = typeof interaction.isAutocomplete === 'function' &&
+    interaction.isAutocomplete();
   if (!beginBotOperation()) {
-    if (interaction.isCommand() && !interaction.replied && !interaction.deferred) {
+    if (isAutocomplete) {
+      try {
+        await interaction.respond([]);
+      } catch (err) {
+        console.warn('Could not respond to autocomplete during database recovery:', err?.message || err);
+      }
+    } else if (interaction.isCommand() && !interaction.replied && !interaction.deferred) {
       try {
         await interaction.reply({
           content: 'Database recovery is in progress. Please try again shortly.',
@@ -430,6 +438,27 @@ client.on('interactionCreate', async (interaction) => {
           if (!interaction.replied && !interaction.deferred)
             await interaction.reply({ content: '❌ Something went wrong!', flags: 64 });
         }
+      return;
+    }
+
+    if (isAutocomplete) {
+      const command = client.commands.get(interaction.commandName);
+      try {
+        if (typeof command?.autocomplete === 'function') {
+          await command.autocomplete(interaction);
+        } else {
+          await interaction.respond([]);
+        }
+      } catch (err) {
+        console.error(`Error handling /${interaction.commandName} autocomplete:`, err);
+        if (!interaction.responded) {
+          try {
+            await interaction.respond([]);
+          } catch (respondError) {
+            console.warn('Could not send an empty autocomplete response:', respondError?.message || respondError);
+          }
+        }
+      }
       return;
     }
 

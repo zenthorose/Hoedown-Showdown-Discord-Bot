@@ -42,8 +42,10 @@ function buildBadgeProfilePages({
       .setTitle(`${escapeMarkdown(displayName).slice(0, 245)}'s Badges`)
       .setDescription(badges.length
         ? `${badges.length} badge${badges.length === 1 ? '' : 's'}`
-        : 'No badges have been awarded yet.')
-      .setFooter({ text: `Page ${pageIndex + 1} of ${badgePages.length}` });
+        : 'No badges have been awarded yet.');
+    if (badgePages.length > 1) {
+      embed.setFooter({ text: `Page ${pageIndex + 1} of ${badgePages.length}` });
+    }
     if (avatarUrl) embed.setThumbnail(avatarUrl);
     if (collageAttachmentName) {
       embed.setImage(`attachment://${collageAttachmentName}`);
@@ -77,6 +79,50 @@ function createPaginationComponents(page, pageCount) {
   )];
 }
 
+async function findOwnedBadgeRecords(database, discordId) {
+  const badgeCollection = await getBadgesCollection(database);
+  const records = await badgeCollection.find({ 'holders.discordId': discordId })
+    .sort({ nameNormalized: 1, _id: 1 })
+    .toArray();
+  return records.filter((badge) =>
+    Array.isArray(badge.holders) &&
+    badge.holders.some((holder) => holder.discordId === discordId)
+  );
+}
+
+function getBadgeId(badge) {
+  if (typeof badge._id?.toHexString === 'function') {
+    return badge._id.toHexString();
+  }
+  return typeof badge._id === 'string' ? badge._id : '';
+}
+
+async function autocompleteBadges(interaction, overrides = {}) {
+  const dependencies = {
+    connectHoedownInfoDatabase,
+    ...overrides
+  };
+
+  try {
+    const database = await dependencies.connectHoedownInfoDatabase();
+    const discordId = String(interaction.user?.id || '');
+    const focused = String(interaction.options.getFocused() || '').trim().toLowerCase();
+    const records = await findOwnedBadgeRecords(database, discordId);
+    const choices = records
+      .filter((badge) => String(badge.name || '').toLowerCase().includes(focused))
+      .map((badge) => ({
+        name: String(badge.name || 'Badge').slice(0, 100),
+        value: getBadgeId(badge)
+      }))
+      .filter((choice) => choice.value)
+      .slice(0, 25);
+    await interaction.respond(choices);
+  } catch (error) {
+    console.error('Error autocompleting /badges:', error);
+    await interaction.respond([]);
+  }
+}
+
 async function executeBadgesCommand(interaction, overrides = {}) {
   const dependencies = {
     connectHoedownInfoDatabase,
@@ -100,25 +146,29 @@ async function executeBadgesCommand(interaction, overrides = {}) {
       });
     }
 
-    const badgeCollection = await getBadgesCollection(database);
-    const records = await badgeCollection.find({ 'holders.discordId': targetDiscordId })
-      .sort({ nameNormalized: 1, _id: 1 })
-      .toArray();
+    const records = await findOwnedBadgeRecords(database, targetDiscordId);
+    const selectedBadgeId = interaction.options.getString('badge');
     const imageOrigin = getBadgeImageOrigin(dependencies.env.ADMIN_PUBLIC_ORIGIN);
-    const badges = records.filter((badge) =>
-      Array.isArray(badge.holders) &&
-      badge.holders.some((holder) => holder.discordId === targetDiscordId)
-    ).map((badge) => {
-      const badgeId = typeof badge._id?.toHexString === 'function'
-        ? badge._id.toHexString()
-        : '';
+    const awardedBadges = records.map((badge) => {
+      const badgeId = getBadgeId(badge);
       return {
         ...badge,
+        badgeId,
         imageUrl: isBadgeImageKey(badgeId, badge.imageKey)
           ? getBadgeImageUrl(imageOrigin, badgeId, badge.imageUpdatedAt)
           : null
       };
     });
+    const selectedBadge = selectedBadgeId
+      ? awardedBadges.find((badge) => badge.badgeId === selectedBadgeId)
+      : null;
+    if (selectedBadgeId && !selectedBadge) {
+      return interaction.editReply({
+        content: "That badge isn't among your awarded badges.",
+        allowedMentions: { parse: [] }
+      });
+    }
+    const badges = selectedBadge ? [selectedBadge] : awardedBadges;
     const displayName = profile.nickname || profile.username || targetUser.username || 'Member';
     const avatarUrl = typeof targetUser.displayAvatarURL === 'function'
       ? targetUser.displayAvatarURL({ extension: 'png', size: 256 })
@@ -187,10 +237,17 @@ async function executeBadgesCommand(interaction, overrides = {}) {
 
 module.exports = {
   BADGES_PER_PAGE,
+  autocompleteBadges,
   buildBadgeProfilePages,
   data: new SlashCommandBuilder()
     .setName('badges')
-    .setDescription('View your Hoedown badges.'),
+    .setDescription('View your Hoedown badges.')
+    .addStringOption((option) => option
+      .setName('badge')
+      .setDescription('Choose one of your badges to show; leave blank to show all.')
+      .setRequired(false)
+      .setAutocomplete(true)),
+  autocomplete: autocompleteBadges,
   execute: executeBadgesCommand,
   executeBadgesCommand
 };
