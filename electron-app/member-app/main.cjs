@@ -4,6 +4,7 @@ const { app, BrowserWindow, clipboard, ipcMain, safeStorage } = require('electro
 const { NsisUpdater } = require('electron-updater');
 const updateConfig = require('./update-config.json');
 const { createProfileStore } = require('./profile-store.cjs');
+const { launchUninstaller } = require('./uninstall.cjs');
 
 let mainWindow;
 let updater;
@@ -696,6 +697,11 @@ function configureUpdater() {
   });
 }
 
+ipcMain.handle('member:get-version', (event) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted app version request.');
+  return app.getVersion();
+});
+
 ipcMain.handle('member:check-updates', async (event) => {
   if (!isTrustedSender(event)) throw new Error('Untrusted update request.');
   if (!updater) return { available: false, message: 'Updates are available in the installed app.' };
@@ -1108,6 +1114,13 @@ ipcMain.handle('member:logout', async (event) => {
   await clearSavedSession();
   clearActiveProfile();
   return getProfileSelectionState();
+});
+
+ipcMain.handle('member:uninstall', async (event) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App uninstall request.');
+  if (!app.isPackaged) throw new Error('Uninstall is available only in the installed Member App.');
+  await launchUninstaller(app.getPath('exe'), () => app.quit());
+  return { started: true };
 });
 
 app.whenReady().then(async () => {

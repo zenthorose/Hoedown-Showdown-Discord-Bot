@@ -55,8 +55,10 @@ contextBridge.exposeInMainWorld('memberApp', {
   resetBingoCard: () => ipcRenderer.invoke('member:bingo-reset-card'),
   logout: () => ipcRenderer.invoke('member:logout'),
   checkForUpdates: () => ipcRenderer.invoke('member:check-updates'),
+  getVersion: () => ipcRenderer.invoke('member:get-version'),
   downloadUpdate: () => ipcRenderer.invoke('member:download-update'),
   installUpdate: () => ipcRenderer.invoke('member:install-update'),
+  uninstall: () => ipcRenderer.invoke('member:uninstall'),
   onUpdateStatus: (callback) => {
     if (typeof callback !== 'function') throw new TypeError('Update status callback must be a function.');
     const listener = (_event, message) => callback(message);

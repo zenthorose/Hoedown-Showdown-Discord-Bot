@@ -271,7 +271,10 @@
             </section>
             <section class="settings-section" aria-labelledby="updates-heading">
               <header class="settings-section-header">
-                <h2 id="updates-heading">App updates</h2>
+                <div class="updates-heading-row">
+                  <h2 id="updates-heading">App updates</h2>
+                  <p class="current-version">Current Version: <span id="current-version">Loading…</span></p>
+                </div>
                 <p id="update-status" class="muted" role="status" aria-live="polite">Checking for updates…</p>
               </header>
               <div class="settings-actions update-settings-actions">
@@ -280,10 +283,28 @@
                 <button id="install-update" type="button" hidden>Restart and install</button>
               </div>
             </section>
+            <section class="settings-section" aria-labelledby="uninstall-heading">
+              <header class="settings-section-header">
+                <h2 id="uninstall-heading">Uninstall app</h2>
+                <p class="muted">Remove the Member App and its local profiles and sign-in sessions. Your account and saved settings on the server will remain.</p>
+              </header>
+              <div class="settings-actions">
+                <button id="open-uninstall-confirmation" class="danger" type="button">Uninstall Member App</button>
+              </div>
+            </section>
           </section>
         </div>
       </div>
     </section>
+    <dialog id="uninstall-confirmation" class="settings-dialog">
+      <h2>Uninstall Member App?</h2>
+      <p class="muted">This removes the app, all saved profiles, encrypted sign-in sessions, and other local app data. Your account, appearance settings, and game data stored on the server will not be deleted.</p>
+      <p id="uninstall-status" class="dialog-status" role="status" aria-live="polite"></p>
+      <div class="dialog-actions">
+        <button id="confirm-uninstall" class="danger" type="button">Uninstall and remove local data</button>
+        <button id="cancel-uninstall" class="secondary" type="button" autofocus>Cancel</button>
+      </div>
+    </dialog>
     <dialog id="bingo-reset-confirmation" class="settings-dialog">
       <h2>Reset your Bingo card?</h2>
       <p class="muted">Resetting your board will start a one-hour cooldown before you can manually reset again.</p>

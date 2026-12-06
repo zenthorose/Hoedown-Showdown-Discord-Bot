@@ -1,6 +1,6 @@
 {
   "name": "hoedown-showdown-member-app",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "private": true,
   "main": "main.cjs",
   "scripts": {
@@ -48,8 +48,8 @@
       "oneClick": true,
       "perMachine": false,
       "allowElevation": false,
-      "deleteAppDataOnUninstall": false,
-      "createDesktopShortcut": true,
+      "deleteAppDataOnUninstall": true,
+      "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
       "artifactName": "Hoedown Showdown Member App (${version}).${ext}"
     }

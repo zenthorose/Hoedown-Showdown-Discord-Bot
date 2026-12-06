@@ -34,6 +34,11 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
     'switch-account',
     'save-theme-colors',
     'reset-theme-colors',
+    'current-version',
+    'open-uninstall-confirmation',
+    'uninstall-confirmation',
+    'confirm-uninstall',
+    'cancel-uninstall',
     'sign-out',
     'check-updates'
   ]) {
@@ -51,6 +56,15 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
   assert.match(renderer, /showPage\('home'\)/);
   assert.match(renderer, /window\.memberApp\.updatePassword/);
   assert.match(renderer, /window\.memberApp\.saveThemeColors/);
+  assert.match(renderer, /window\.memberApp\.getVersion/);
+  assert.match(preload, /getVersion:.*member:get-version/);
+  assert.match(main, /ipcMain\.handle\('member:get-version'/);
+  assert.match(html, /Current Version:/);
+  assert.match(renderer, /window\.memberApp\.uninstall/);
+  assert.match(preload, /uninstall:.*member:uninstall/);
+  assert.match(main, /ipcMain\.handle\('member:uninstall'/);
+  assert.match(html, /encrypted sign-in sessions/);
+  assert.match(html, /will not be deleted/);
   for (const api of ['selectProfile', 'createProfile', 'deleteProfile', 'backToProfiles']) {
     assert.match(preload, new RegExp(`${api}:`));
     assert.match(renderer, new RegExp(`window\\.memberApp\\.${api}`));

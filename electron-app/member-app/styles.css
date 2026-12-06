@@ -206,6 +206,9 @@ button.secondary {
   background: transparent;
 }
 
+button.danger { background: #8d3936; }
+button.danger:hover { background: #a63f3b; }
+
 #app-container:has(.app-shell:not([hidden])) {
   width: min(1280px, calc(100vw - 48px));
   min-height: min(820px, calc(100vh - 48px));
@@ -601,6 +604,9 @@ button.secondary {
 
 .settings-section-header h2 { margin: 0 0 5px; font-size: 18px; }
 .settings-section-header p { margin: 0; font-size: 12px; }
+.updates-heading-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; }
+.updates-heading-row h2 { margin-bottom: 5px; }
+.settings-section-header .current-version { color: var(--theme-muted); }
 
 .theme-color-grid {
   display: grid;

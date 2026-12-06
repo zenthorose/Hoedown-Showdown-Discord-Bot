@@ -1,4 +1,5 @@
 const status = document.getElementById('update-status');
+const currentVersion = document.getElementById('current-version');
 const downloadButton = document.getElementById('download-update');
 const installButton = document.getElementById('install-update');
 const authStatus = document.getElementById('auth-status');
@@ -22,6 +23,7 @@ const accountDialog = document.getElementById('account-settings-dialog');
 const accountDialogStatus = document.getElementById('account-dialog-status');
 const accountSettingsOptions = document.getElementById('account-settings-options');
 const accountPasswordForm = document.getElementById('account-password-form');
+const uninstallDialog = document.getElementById('uninstall-confirmation');
 const tictactoeStatus = document.getElementById('tictactoe-status');
 const tictactoeLobbyActions = document.getElementById('tictactoe-lobby-actions');
 const tictactoeRoom = document.getElementById('tictactoe-room');
@@ -834,6 +836,12 @@ window.memberApp.onUpdateStatus((message) => {
   installButton.hidden = !message.includes('Update downloaded');
 });
 
+window.memberApp.getVersion().then((version) => {
+  currentVersion.textContent = version;
+}).catch((error) => {
+  currentVersion.textContent = `Unavailable: ${error.message || 'version could not be loaded.'}`;
+});
+
 addProfileButton.addEventListener('click', async () => {
   addProfileButton.disabled = true;
   document.getElementById('auth-status').textContent = 'Adding account…';
@@ -1067,6 +1075,26 @@ document.getElementById('check-updates').addEventListener('click', async () => {
     if (!result.available) status.textContent = result.message || 'The app is up to date.';
   } catch (error) {
     status.textContent = `Update check failed: ${error.message}`;
+  }
+});
+
+document.getElementById('open-uninstall-confirmation').addEventListener('click', () => {
+  document.getElementById('uninstall-status').textContent = '';
+  uninstallDialog.showModal();
+});
+
+document.getElementById('cancel-uninstall').addEventListener('click', () => uninstallDialog.close());
+
+document.getElementById('confirm-uninstall').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  document.getElementById('uninstall-status').textContent = 'Starting the uninstaller…';
+  try {
+    await window.memberApp.uninstall();
+  } catch (error) {
+    document.getElementById('uninstall-status').textContent =
+      error.message || 'Could not start the uninstaller.';
+    button.disabled = false;
   }
 });
 
