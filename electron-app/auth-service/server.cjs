@@ -19,14 +19,14 @@ const { generatePassword } = require('./password.cjs');
 const { createMemberAccount } = require('./member-account-provisioning.cjs');
 const { createUpdateFeed } = require('./update-feed.cjs');
 const { APP_UPDATE_CHANNEL } = require('./update-channel.cjs');
-const { createBadgeImageStorage, getBadgeImageKey } = require('./badge-storage.cjs');
+const { createBadgeImageStorage } = require('./badge-storage.cjs');
 const {
   BADGE_IMAGE_MAX_BYTES,
   BADGE_ID_PATTERN,
   detectBadgeImageContentType,
   getBadgeImageUrl,
-  getBadgeWorkerOrigin
-} = require('./badge-worker.cjs');
+  getBadgeImageKey
+} = require('./badge-image.cjs');
 const {
   getDefaultNotificationSettings,
   normalizeNotificationSettings
@@ -725,7 +725,6 @@ function createApp({
   audit,
   members,
   badges,
-  badgeImageOrigin,
   badgeImageStorage,
   avoids,
   ticketDatabase,
@@ -4985,6 +4984,49 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.get('/badges/:badgeId/image', async (req, res) => {
+    try {
+      const badgeId = String(req.params.badgeId || '').toLowerCase();
+      if (!BADGE_ID_PATTERN.test(badgeId)) return res.status(404).end();
+      if (!badges || !badgeImageStorage) {
+        return res.status(503).json({ error: 'Badge image storage is unavailable.' });
+      }
+      const badge = await badges.findOne(
+        { _id: new ObjectId(badgeId) },
+        { projection: { imageKey: 1 } }
+      );
+      if (!badge || badge.imageKey !== getBadgeImageKey(badgeId)) {
+        return res.status(404).end();
+      }
+
+      const image = await badgeImageStorage.get({ badgeId });
+      if (!image?.Body || typeof image.Body.transformToByteArray !== 'function') {
+        throw new Error('Badge image object has no readable body.');
+      }
+      const contentType = String(image.ContentType || '')
+        .split(';')[0].trim().toLowerCase();
+      const body = Buffer.from(await image.Body.transformToByteArray());
+      if (body.length === 0 || body.length > BADGE_IMAGE_MAX_BYTES ||
+          !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(contentType) ||
+          detectBadgeImageContentType(body) !== contentType) {
+        throw new Error('Badge image object has invalid content.');
+      }
+      res.set({
+        'Cache-Control': 'public, max-age=300',
+        'Content-Type': contentType,
+        'X-Content-Type-Options': 'nosniff'
+      });
+      return res.status(200).send(body);
+    } catch (error) {
+      if (error?.name === 'NoSuchKey' || error?.Code === 'NoSuchKey' ||
+          error?.$metadata?.httpStatusCode === 404) {
+        return res.status(404).end();
+      }
+      console.error('Public badge image request failed:', error);
+      return res.status(502).json({ error: 'Badge image could not be loaded.' });
+    }
+  });
+
   app.get('/api/badges', limited(30), async (req, res) => {
     try {
       const session = await readSession(req, res);
@@ -4994,7 +5036,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const records = await badges.find({}).sort({ nameNormalized: 1, _id: 1 }).toArray();
       noStore(res);
       return res.status(200).json({
-        badges: records.map((badge) => serializeBadge(badge, badgeImageOrigin))
+        badges: records.map((badge) => serializeBadge(badge, adminPublicOrigin))
       });
     } catch (error) {
       return sendError(res, error, 'Team App badge list lookup failed:');
@@ -5038,7 +5080,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       });
       noStore(res);
       return res.status(201).json({
-        badge: serializeBadge(badge, badgeImageOrigin),
+        badge: serializeBadge(badge, adminPublicOrigin),
         auditLogged
       });
     } catch (error) {
@@ -5092,7 +5134,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       });
       noStore(res);
       return res.status(200).json({
-        badge: serializeBadge(badge, badgeImageOrigin),
+        badge: serializeBadge(badge, adminPublicOrigin),
         auditLogged
       });
     } catch (error) {
@@ -5183,9 +5225,9 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const session = await readSession(req, res);
       if (!session) return;
       if (!badges) return res.status(503).json({ error: 'Badge data is not configured.' });
-      if (!badgeImageStorage || !badgeImageOrigin) {
+      if (!badgeImageStorage) {
         return res.status(503).json({
-          error: 'Configure R2 credentials and BADGE_WORKER_URL for badge image storage and public delivery.'
+          error: 'Configure R2 credentials for badge image storage.'
         });
       }
       const badgeId = String(req.params.badgeId || '').toLowerCase();
@@ -5245,7 +5287,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       });
       noStore(res);
       return res.status(200).json({
-        badge: serializeBadge(badge, badgeImageOrigin),
+        badge: serializeBadge(badge, adminPublicOrigin),
         auditLogged
       });
     } catch (error) {
@@ -5317,7 +5359,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       });
       noStore(res);
       return res.status(200).json({
-        badge: serializeBadge(updatedBadge, badgeImageOrigin),
+        badge: serializeBadge(updatedBadge, adminPublicOrigin),
         auditLogged
       });
     } catch (error) {
@@ -5354,7 +5396,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       });
       noStore(res);
       return res.status(200).json({
-        badge: serializeBadge(badge, badgeImageOrigin),
+        badge: serializeBadge(badge, adminPublicOrigin),
         auditLogged
       });
     } catch (error) {
@@ -5412,7 +5454,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       );
       noStore(res);
       return res.status(200).json({
-        badge: serializeBadge(updatedBadge, badgeImageOrigin),
+        badge: serializeBadge(updatedBadge, adminPublicOrigin),
         auditLogged
       });
     } catch (error) {
@@ -8051,8 +8093,7 @@ async function createRuntime({
     MONGODB_BACKUPS,
     JWT_SECRET,
     ADMIN_API_KEY,
-    ADMIN_PUBLIC_ORIGIN,
-    BADGE_WORKER_URL
+    ADMIN_PUBLIC_ORIGIN
   } = process.env;
   if (!MONGO_URI || !MONGODB_ADMIN || !JWT_SECRET || JWT_SECRET.length < 32) {
     throw new Error('Set MONGO_URI, MONGODB_ADMIN, and a JWT_SECRET of at least 32 characters.');
@@ -8062,10 +8103,6 @@ async function createRuntime({
   }
   if (!validAdminPublicOrigin(ADMIN_PUBLIC_ORIGIN)) {
     throw new Error('Set ADMIN_PUBLIC_ORIGIN to the exact HTTPS service origin (HTTP localhost is allowed for development).');
-  }
-  const badgeImageOrigin = getBadgeWorkerOrigin(BADGE_WORKER_URL);
-  if (BADGE_WORKER_URL && !badgeImageOrigin) {
-    throw new Error('Configure BADGE_WORKER_URL as an HTTPS origin for public badge image delivery.');
   }
   const badgeImageStorage = createBadgeImageStorage();
   const configuredBackupDatabaseName = resolveBackupDatabaseName(MONGODB_BACKUPS);
@@ -9143,7 +9180,6 @@ async function createRuntime({
       audit,
       members,
       badges,
-      badgeImageOrigin,
       badgeImageStorage,
       avoids,
       ticketDatabase,

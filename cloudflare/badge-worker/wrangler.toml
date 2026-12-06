@@ -1,7 +1,0 @@
-name = "hoedown-badges"
-main = "src/index.mjs"
-compatibility_date = "2025-01-01"
-
-[[r2_buckets]]
-binding = "BADGES_BUCKET"
-bucket_name = "zenthoroseapplications"

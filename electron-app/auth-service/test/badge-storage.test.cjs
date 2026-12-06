@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { createBadgeImageStorage, getBadgeImageKey } = require('../badge-storage.cjs');
+const { createBadgeImageStorage } = require('../badge-storage.cjs');
+const { getBadgeImageKey } = require('../badge-image.cjs');
 
 const BADGE_ID = '0123456789abcdef01234567';
 const ENV = {
@@ -20,6 +21,7 @@ test('badge storage targets only the configured badge image key for uploads and 
   const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
   await storage.upload({ badgeId: BADGE_ID, contentType: 'image/png', body: image });
+  await storage.get({ badgeId: BADGE_ID });
   await storage.delete({ badgeId: BADGE_ID });
 
   assert.equal(commands[0].input.Bucket, ENV.R2_BUCKET_NAME);
@@ -29,6 +31,8 @@ test('badge storage targets only the configured badge image key for uploads and 
   assert.equal(commands[0].input.CacheControl, 'public, max-age=300');
   assert.equal(commands[1].input.Bucket, ENV.R2_BUCKET_NAME);
   assert.equal(commands[1].input.Key, `Hoedown Showdown Badges/${BADGE_ID}/image`);
+  assert.equal(commands[2].input.Bucket, ENV.R2_BUCKET_NAME);
+  assert.equal(commands[2].input.Key, `Hoedown Showdown Badges/${BADGE_ID}/image`);
 });
 
 test('badge storage requires credentials and rejects invalid object keys or image data', async () => {

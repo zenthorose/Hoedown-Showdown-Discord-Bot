@@ -1,16 +1,15 @@
 const {
   DeleteObjectCommand,
+  GetObjectCommand,
   PutObjectCommand,
   S3Client
 } = require('@aws-sdk/client-s3');
-const { BADGE_IMAGE_MAX_BYTES, BADGE_ID_PATTERN } = require('./badge-worker.cjs');
-const BADGE_IMAGE_KEY_PREFIX = 'Hoedown Showdown Badges';
+const {
+  BADGE_IMAGE_MAX_BYTES,
+  detectBadgeImageContentType,
+  getBadgeImageKey
+} = require('./badge-image.cjs');
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-
-function getBadgeImageKey(badgeId) {
-  if (!BADGE_ID_PATTERN.test(badgeId || '')) throw new TypeError('A valid badge ID is required.');
-  return `${BADGE_IMAGE_KEY_PREFIX}/${badgeId}/image`;
-}
 
 function createBadgeImageStorage(env = process.env, clientOverride) {
   const {
@@ -35,7 +34,8 @@ function createBadgeImageStorage(env = process.env, clientOverride) {
     upload: async ({ badgeId, contentType, body }) => {
       const Key = getBadgeImageKey(badgeId);
       if (!ALLOWED_IMAGE_TYPES.has(contentType) || !Buffer.isBuffer(body) ||
-          body.length === 0 || body.length > BADGE_IMAGE_MAX_BYTES) {
+          body.length === 0 || body.length > BADGE_IMAGE_MAX_BYTES ||
+          detectBadgeImageContentType(body) !== contentType) {
         throw new TypeError('Badge image data is invalid.');
       }
       await client.send(new PutObjectCommand({
@@ -51,8 +51,12 @@ function createBadgeImageStorage(env = process.env, clientOverride) {
         Bucket: R2_BUCKET_NAME,
         Key: getBadgeImageKey(badgeId)
       }));
-    }
+    },
+    get: ({ badgeId }) => client.send(new GetObjectCommand({
+      Bucket: R2_BUCKET_NAME,
+      Key: getBadgeImageKey(badgeId)
+    }))
   };
 }
 
-module.exports = { createBadgeImageStorage, getBadgeImageKey };
+module.exports = { createBadgeImageStorage };

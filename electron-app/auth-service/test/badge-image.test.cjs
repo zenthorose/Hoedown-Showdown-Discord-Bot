@@ -1,0 +1,39 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const {
+  BADGE_IMAGE_MAX_BYTES,
+  BADGE_ID_PATTERN,
+  detectBadgeImageContentType,
+  getBadgeImageKey,
+  getBadgeImageOrigin,
+  getBadgeImageUrl
+} = require('../badge-image.cjs');
+
+const BADGE_ID = '0123456789abcdef01234567';
+
+test('badge image origin accepts secure service origins and local development', () => {
+  assert.equal(getBadgeImageOrigin('https://service.example.test'), 'https://service.example.test');
+  assert.equal(getBadgeImageOrigin('http://localhost:3000'), 'http://localhost:3000');
+  assert.equal(getBadgeImageOrigin('http://service.example.test'), null);
+  assert.equal(getBadgeImageOrigin('https://service.example.test/path'), null);
+});
+
+test('badge image validation accepts only supported image signatures and IDs', () => {
+  assert.equal(BADGE_ID_PATTERN.test(BADGE_ID), true);
+  assert.equal(getBadgeImageKey(BADGE_ID), `Hoedown Showdown Badges/${BADGE_ID}/image`);
+  assert.throws(() => getBadgeImageKey('../outside'), /valid badge ID/);
+  assert.equal(detectBadgeImageContentType(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), 'image/png');
+  assert.equal(detectBadgeImageContentType(Buffer.from([0xff, 0xd8, 0xff])), 'image/jpeg');
+  assert.equal(detectBadgeImageContentType(Buffer.from('GIF89a')), 'image/gif');
+  assert.equal(detectBadgeImageContentType(Buffer.from('RIFF0000WEBP')), 'image/webp');
+  assert.equal(detectBadgeImageContentType(Buffer.from('<svg></svg>')), null);
+  assert.equal(BADGE_IMAGE_MAX_BYTES, 3 * 1024 * 1024);
+});
+
+test('badge image URLs use the public service route and version cached artwork', () => {
+  assert.equal(
+    getBadgeImageUrl('https://service.example.test', BADGE_ID, new Date(5000)),
+    `https://service.example.test/badges/${BADGE_ID}/image?v=5000`
+  );
+  assert.equal(getBadgeImageUrl('https://service.example.test', 'invalid', new Date()), null);
+});

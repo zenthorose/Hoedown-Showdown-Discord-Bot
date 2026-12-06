@@ -94,10 +94,12 @@ test('/badges supports an optional member and retains archived awarded badges', 
             sort() { return this; },
             async toArray() {
               return [{
-                _id: 'archived-badge',
+                _id: { toHexString: () => '0123456789abcdef01234567' },
                 name: 'Founding Member',
                 description: 'Recognized early community member.',
                 active: false,
+                imageKey: 'Hoedown Showdown Badges/0123456789abcdef01234567/image',
+                imageUpdatedAt: new Date(5000),
                 holders: [{ discordId: target.id }]
               }];
             }
@@ -107,7 +109,7 @@ test('/badges supports an optional member and retains archived awarded badges', 
     }
   };
   await executeBadgesCommand(interaction, {
-    env: {},
+    env: { ADMIN_PUBLIC_ORIGIN: 'https://service.example.test' },
     async connectHoedownInfoDatabase() { return database; },
     async findMemberProfile(_database, discordId) {
       assert.equal(discordId, target.id);
@@ -117,4 +119,8 @@ test('/badges supports an optional member and retains archived awarded badges', 
 
   assert.equal(replies[0].embeds[0].data.title, "Target Member's Badges");
   assert.equal(replies[0].embeds[1].data.title, 'Founding Member');
+  assert.equal(
+    replies[0].embeds[1].data.image.url,
+    'https://service.example.test/badges/0123456789abcdef01234567/image?v=5000'
+  );
 });

@@ -9,9 +9,10 @@ const { connectHoedownInfoDatabase } = require('../database/hoedownInfo');
 const { getBadgesCollection } = require('../database/badges');
 const { findMemberProfile } = require('../database/memberListImport');
 const {
-  getBadgeImageUrl,
-  getBadgeWorkerOrigin
-} = require('../electron-app/auth-service/badge-worker.cjs');
+  getBadgeImageKey,
+  getBadgeImageOrigin,
+  getBadgeImageUrl
+} = require('../electron-app/auth-service/badge-image.cjs');
 
 const BADGES_PER_PAGE = 9;
 
@@ -93,7 +94,7 @@ async function executeBadgesCommand(interaction, overrides = {}) {
     const records = await badgeCollection.find({ 'holders.discordId': targetDiscordId })
       .sort({ nameNormalized: 1, _id: 1 })
       .toArray();
-    const workerOrigin = getBadgeWorkerOrigin(dependencies.env.BADGE_WORKER_URL);
+    const imageOrigin = getBadgeImageOrigin(dependencies.env.ADMIN_PUBLIC_ORIGIN);
     const badges = records.filter((badge) =>
       Array.isArray(badge.holders) &&
       badge.holders.some((holder) => holder.discordId === targetDiscordId)
@@ -103,8 +104,8 @@ async function executeBadgesCommand(interaction, overrides = {}) {
         : '';
       return {
         ...badge,
-        imageUrl: badge.imageKey === `badges/${badgeId}/image`
-          ? getBadgeImageUrl(workerOrigin, badgeId, badge.imageUpdatedAt)
+        imageUrl: badge.imageKey === getBadgeImageKey(badgeId)
+          ? getBadgeImageUrl(imageOrigin, badgeId, badge.imageUpdatedAt)
           : null
       };
     });

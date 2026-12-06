@@ -447,7 +447,6 @@ async function withServer(run, options = {}) {
     audit,
     members,
     badges,
-    badgeImageOrigin: options.badgeImageOrigin,
     badgeImageStorage: options.badgeImageStorage,
     avoids,
     ticketDatabase,
@@ -1768,12 +1767,19 @@ test('normalizes account names and enforces password requirements', () => {
 
 test('badge APIs store holder snapshots, award attribution, and image references in HoedownInfo.Badges', async () => {
   const imageOperations = [];
+  const imageBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
   const badgeImageStorage = {
     async upload(request) {
       imageOperations.push({ action: 'upload', ...request });
     },
     async delete(request) {
       imageOperations.push({ action: 'delete', ...request });
+    },
+    async get() {
+      return {
+        ContentType: 'image/png',
+        Body: { async transformToByteArray() { return imageBytes; } }
+      };
     }
   };
   await withServer(async ({ baseUrl, password, user, badges, audit }) => {
@@ -1823,7 +1829,6 @@ test('badge APIs store holder snapshots, award attribution, and image references
     });
     assert.equal(oversizedImage.status, 413);
 
-    const imageBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
     const imageResponse = await fetch(`${baseUrl}/api/badges/${badgeId}/image`, {
       method: 'POST',
       headers: {
@@ -1836,7 +1841,7 @@ test('badge APIs store holder snapshots, award attribution, and image references
     const withImage = await imageResponse.json();
     assert.equal(
       withImage.badge.imageUrl,
-      `https://badges.example.test/badges/${badgeId}/image?v=${Date.parse(withImage.badge.updatedAt)}`
+      `https://admin.example.test/badges/${badgeId}/image?v=${Date.parse(withImage.badge.updatedAt)}`
     );
     assert.equal(badges.items[0].imageKey, `Hoedown Showdown Badges/${badgeId}/image`);
     assert.deepEqual(imageOperations[0], {
@@ -1845,6 +1850,11 @@ test('badge APIs store holder snapshots, award attribution, and image references
       contentType: 'image/png',
       body: imageBytes
     });
+    const publicImageResponse = await fetch(`${baseUrl}/badges/${badgeId}/image`);
+    assert.equal(publicImageResponse.status, 200);
+    assert.equal(publicImageResponse.headers.get('content-type'), 'image/png');
+    assert.equal(publicImageResponse.headers.get('cache-control'), 'public, max-age=300');
+    assert.deepEqual(Buffer.from(await publicImageResponse.arrayBuffer()), imageBytes);
 
     const awardResponse = await fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
       method: 'POST',
@@ -1922,7 +1932,6 @@ test('badge APIs store holder snapshots, award attribution, and image references
     assert.equal(Object.hasOwn(badgeAudit[0].details, 'discordId'), false);
     assert.equal(Object.hasOwn(badgeAudit[0].details, 'displayName'), false);
   }, {
-    badgeImageOrigin: 'https://badges.example.test',
     badgeImageStorage
   });
 });
