@@ -42,6 +42,19 @@ test('renderer DOM references and member invite and password reset UI are wired'
   const missingIds = [...rendererIds].filter((id) => !pageIds.has(id));
 
   assert.deepEqual(missingIds, []);
+  assert.match(html, /<section class="badge-catalog" aria-labelledby="badge-catalog-heading">/);
+  assert.match(html, /id="badge-catalog-heading">Choose a badge<\/h3>/);
+  assert.match(html, /id="badge-selector" class="badge-selector" role="group"/);
+  assert.match(renderer, /button\.dataset\.badgeSelect = badge\.id/);
+  assert.match(renderer, /const badge = badgeRecords\.find\(\(item\) => item\.id === selectedBadgeId\)/);
+  assert.match(renderer, /deleteButton\.className = 'danger badge-delete-button'/);
+  assert.match(styles, /\.badge-card-actions \.badge-delete-button \{ background: #a63f3b; \}/);
+  assert.match(renderer, /document\.getElementById\('badge-catalog-count'\)\.textContent =\s*`\$\{badgeRecords\.length\}/);
+  assert.match(html, /id="badge-create-image" type="file"[^>]+accept=/);
+  assert.match(renderer, /createBadgeWithArtwork\(\{ name, description \}, imageFile\)/);
+  assert.match(renderer, /window\.hoedown\.uploadBadgeImage\(result\.badge\.id/);
+  assert.match(preload, /uploadBadgeImage:\s*\(badgeId, image\)\s*=>/);
+  assert.match(main, /ipcMain\.handle\('badges:upload-image', async \(event, badgeId, imageInput\)/);
   for (const id of [
     'badge-status-dialog',
     'badge-delete-dialog',

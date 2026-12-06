@@ -38,6 +38,7 @@ let memberResyncPending = false;
 let memberPasswordResetTarget = null;
 let memberPasswordResetPending = false;
 let badgeRecords = [];
+let selectedBadgeId = null;
 let badgesLoaded = false;
 let badgesLoading = false;
 let badgeStatusTarget = null;
@@ -806,6 +807,7 @@ function showSignedOut(profileSelected = true) {
   membersLoaded = false;
   memberRecords = [];
   badgeRecords = [];
+  selectedBadgeId = null;
   badgesLoaded = false;
   badgesLoading = false;
   badgeStatusTarget = null;
@@ -817,6 +819,7 @@ function showSignedOut(profileSelected = true) {
   document.getElementById('members-list').replaceChildren();
   document.getElementById('members-summary').textContent = 'Sign in to load member records.';
   document.getElementById('members-state').textContent = 'Member records are not loaded.';
+  document.getElementById('badge-selector').replaceChildren();
   document.getElementById('badges-list').replaceChildren();
   document.getElementById('badges-summary').textContent = 'Sign in to manage badges.';
   document.getElementById('badges-state').textContent = 'Badge records are not loaded.';
@@ -2156,17 +2159,58 @@ function updateBadgeMemberOptions() {
 }
 
 function renderBadges() {
+  const selector = document.getElementById('badge-selector');
   const list = document.getElementById('badges-list');
   const state = document.getElementById('badges-state');
   const totalAwards = badgeRecords.reduce(
     (total, badge) => total + (Array.isArray(badge.holders) ? badge.holders.length : 0),
     0
   );
+  document.getElementById('badge-catalog-count').textContent =
+    `${badgeRecords.length} badge${badgeRecords.length === 1 ? '' : 's'}`;
   document.getElementById('badges-summary').textContent =
     `${badgeRecords.length} badge${badgeRecords.length === 1 ? '' : 's'} · ${totalAwards} award${totalAwards === 1 ? '' : 's'}.`;
+  selector.replaceChildren();
   list.replaceChildren();
 
+  if (!badgeRecords.some((badge) => badge.id === selectedBadgeId)) {
+    selectedBadgeId = badgeRecords[0]?.id || null;
+  }
+
   for (const badge of badgeRecords) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'badge-selector-button secondary';
+    button.dataset.badgeSelect = badge.id;
+    button.setAttribute('aria-pressed', String(badge.id === selectedBadgeId));
+    if (typeof badge.imageUrl === 'string' && /^https:\/\//.test(badge.imageUrl)) {
+      const image = document.createElement('img');
+      image.className = 'badge-selector-image';
+      image.src = badge.imageUrl;
+      image.alt = '';
+      image.loading = 'lazy';
+      button.append(image);
+    } else {
+      const placeholder = document.createElement('span');
+      placeholder.className = 'badge-selector-placeholder';
+      placeholder.setAttribute('aria-hidden', 'true');
+      placeholder.textContent = 'No image';
+      button.append(placeholder);
+    }
+    const name = document.createElement('span');
+    name.className = 'badge-selector-name';
+    name.textContent = badge.name;
+    button.append(name);
+    if (badge.active === false) {
+      const archived = document.createElement('small');
+      archived.textContent = 'Archived';
+      button.append(archived);
+    }
+    selector.append(button);
+  }
+
+  const badge = badgeRecords.find((item) => item.id === selectedBadgeId);
+  if (badge) {
     const card = document.createElement('article');
     card.className = 'badge-card';
     card.dataset.badgeId = badge.id;
@@ -2239,7 +2283,7 @@ function renderBadges() {
     statusButton.textContent = badge.active === false ? 'Restore badge' : 'Archive badge';
     const deleteButton = document.createElement('button');
     deleteButton.type = 'button';
-    deleteButton.className = 'danger';
+    deleteButton.className = 'danger badge-delete-button';
     deleteButton.dataset.badgeAction = 'delete';
     deleteButton.dataset.badgeId = badge.id;
     deleteButton.textContent = 'Delete badge';
@@ -2337,9 +2381,12 @@ async function performBadgeMutation(button, operation, successMessage) {
     badgesLoaded = false;
     if (!await loadBadges()) return false;
     const auditFailed = result.auditLogged === false;
+    const warnings = [];
+    if (result.artworkWarning) warnings.push(result.artworkWarning);
+    if (auditFailed) warnings.push('its audit entry could not be saved.');
     setBadgeFeedback(
-      auditFailed ? `${successMessage} Warning: its audit entry could not be saved.` : successMessage,
-      auditFailed
+      warnings.length ? `${successMessage} Warning: ${warnings.join(' ')}` : successMessage,
+      warnings.length > 0
     );
     return true;
   } catch (error) {
@@ -2350,20 +2397,67 @@ async function performBadgeMutation(button, operation, successMessage) {
   }
 }
 
+async function createBadgeWithArtwork(input, imageFile) {
+  const result = await window.hoedown.createBadge(input);
+  if (!result.ok || !imageFile) return result;
+  try {
+    const uploadResult = await window.hoedown.uploadBadgeImage(result.badge.id, {
+      contentType: imageFile.type,
+      bytes: new Uint8Array(await imageFile.arrayBuffer())
+    });
+    if (!uploadResult.ok) {
+      return {
+        ...result,
+        artworkWarning: `Artwork was not uploaded: ${uploadResult.error || 'the upload failed.'}`
+      };
+    }
+    if (uploadResult.auditLogged === false) {
+      return { ...result, artworkWarning: 'Artwork uploaded, but its audit entry could not be saved.' };
+    }
+    return result;
+  } catch (error) {
+    return {
+      ...result,
+      artworkWarning: `Artwork was not uploaded: ${error.message || 'the upload failed.'}`
+    };
+  }
+}
+
+document.getElementById('badge-create-image').addEventListener('change', (event) => {
+  const file = event.target.files[0];
+  document.getElementById('badge-create-image-name').textContent =
+    file ? file.name : 'PNG, JPEG, GIF, or WebP up to 3 MB.';
+});
+
 document.getElementById('badge-create-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const name = document.getElementById('badge-create-name').value.trim();
   const description = document.getElementById('badge-create-description').value.trim();
+  const imageFile = document.getElementById('badge-create-image').files[0] || null;
   const button = document.getElementById('create-badge');
+  if (imageFile && (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(imageFile.type) ||
+      imageFile.size < 1 || imageFile.size > 3 * 1024 * 1024)) {
+    setBadgeFeedback('Choose a PNG, JPEG, GIF, or WebP image up to 3 MB.', true);
+    return;
+  }
   void performBadgeMutation(
     button,
-    () => window.hoedown.createBadge({ name, description }),
+    () => createBadgeWithArtwork({ name, description }, imageFile),
     'Badge created.'
   ).then((succeeded) => {
     if (succeeded) {
       event.target.reset();
+      document.getElementById('badge-create-image-name').textContent =
+        'PNG, JPEG, GIF, or WebP up to 3 MB.';
     }
   });
+});
+
+document.getElementById('badge-selector').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-badge-select]');
+  if (!button || !badgeRecords.some((badge) => badge.id === button.dataset.badgeSelect)) return;
+  selectedBadgeId = button.dataset.badgeSelect;
+  renderBadges();
 });
 
 document.getElementById('badges-list').addEventListener('submit', (event) => {

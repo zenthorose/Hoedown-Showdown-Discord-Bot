@@ -470,6 +470,7 @@ footer { margin-top: 20px; font-size: 12px; }
 .password-card h2 { margin: 0; }
 .members-view { display: flex; flex-direction: column; min-height: 0; }
 .badge-create-form,
+.badge-catalog,
 .badge-card {
   display: grid;
   gap: 12px;
@@ -480,6 +481,34 @@ footer { margin-top: 20px; font-size: 12px; }
 }
 .badge-create-form { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 16px; }
 .badge-create-form h3 { grid-column: 1 / -1; margin: 0; color: var(--theme-accent-text); font-size: 15px; }
+.badge-catalog-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.badge-catalog-header h3 { margin: 0; color: var(--theme-accent-text); font-size: 15px; }
+.badge-catalog-header span { font-size: 12px; }
+.badge-selector { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.badge-selector-button {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  min-width: 0;
+  gap: 7px;
+  padding: 10px 8px;
+  text-align: center;
+  white-space: normal;
+}
+.badge-selector-button[aria-pressed="true"] { border-color: var(--theme-accent); outline: 1px solid var(--theme-accent); }
+.badge-selector-image,
+.badge-selector-placeholder {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--theme-background);
+  object-fit: contain;
+}
+.badge-selector-placeholder { color: var(--theme-muted); font-size: 10px; }
+.badge-selector-name { overflow-wrap: anywhere; }
+.badge-selector-button small { color: #ffbf78; }
 .badge-create-form label,
 .badge-edit-form label,
 .badge-award-form label {
@@ -489,6 +518,7 @@ footer { margin-top: 20px; font-size: 12px; }
   color: var(--theme-muted);
   font-size: 12px;
 }
+.badge-create-image { grid-column: 1 / -1; }
 .badge-create-form textarea,
 .badge-edit-form textarea { resize: vertical; }
 .badge-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
@@ -501,6 +531,8 @@ footer { margin-top: 20px; font-size: 12px; }
 .badge-image { width: 72px; height: 72px; flex: 0 0 72px; object-fit: contain; border-radius: 8px; background: var(--theme-background); }
 .badge-edit-form { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(220px, 2fr) auto; gap: 10px; align-items: end; }
 .badge-card-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.badge-card-actions .badge-delete-button { background: #a63f3b; }
+.badge-card-actions .badge-delete-button:hover:not(:disabled) { background: #c94c46; }
 .badge-award-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
 .badge-card h4 { margin: 2px 0 -4px; color: var(--theme-accent-text); font-size: 12px; }
 .badge-holder-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }

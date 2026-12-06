@@ -1114,7 +1114,7 @@ app.whenReady().then(async () => {
     return result;
   });
 
-  ipcMain.handle('badges:upload-image', async (event, badgeId) => {
+  ipcMain.handle('badges:upload-image', async (event, badgeId, imageInput) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
       throw new Error('Untrusted badge image upload request.');
     }
@@ -1122,6 +1122,28 @@ app.whenReady().then(async () => {
       return { ok: false, error: 'Select a valid badge.' };
     }
     try {
+        if (imageInput !== undefined) {
+          const supportedContentTypes = new Set(Object.values(BADGE_IMAGE_CONTENT_TYPES));
+          if (!imageInput || typeof imageInput.contentType !== 'string' ||
+              !supportedContentTypes.has(imageInput.contentType) ||
+              !(imageInput.bytes instanceof Uint8Array) ||
+              imageInput.bytes.byteLength < 1 ||
+              imageInput.bytes.byteLength > BADGE_IMAGE_MAX_BYTES) {
+            return {
+              ok: false,
+              error: 'Choose a PNG, JPEG, GIF, or WebP image up to 3 MB.'
+            };
+          }
+          return await callBadgeApi(
+            event,
+            `/api/badges/${encodeURIComponent(badgeId)}/image`,
+            {
+              method: 'POST',
+              rawBody: Buffer.from(imageInput.bytes),
+              contentType: imageInput.contentType
+            }
+          );
+        }
       const selection = await dialog.showOpenDialog(mainWindow, {
         properties: ['openFile'],
         filters: [{
