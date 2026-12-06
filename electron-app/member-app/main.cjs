@@ -767,7 +767,7 @@ ipcMain.handle('member:profile-back-to-list', async (event) => {
   return getProfileSelectionState();
 });
 
-async function getCurrentAuthStatus() {
+async function getCurrentAuthStatus(refreshProfile = true) {
   if (!activeProfileId) return getProfileSelectionState();
   if (!sessionToken) sessionToken = await readSavedSession();
   if (!sessionToken) {
@@ -789,17 +789,20 @@ async function getCurrentAuthStatus() {
   }
   const data = requireSuccessfulResponse(result);
   const profile = validateProfile(data.profile);
-  activeProfile = await profileStore.updateAccount(
-    activeProfileId,
-    profile.username,
-    profile.avatarUrl
-  );
+  if (refreshProfile) {
+    activeProfile = await profileStore.updateAccount(
+      activeProfileId,
+      profile.username,
+      profile.avatarUrl
+    );
+  }
   return { signedIn: true, profile };
 }
 
-ipcMain.handle('member:auth-status', async (event) => {
+ipcMain.handle('member:auth-status', async (event, refreshProfile = true) => {
   if (!isTrustedSender(event)) throw new Error('Untrusted Member App status request.');
-  return getCurrentAuthStatus();
+  if (typeof refreshProfile !== 'boolean') throw new TypeError('Session profile refresh flag is invalid.');
+  return getCurrentAuthStatus(refreshProfile);
 });
 
 ipcMain.handle('member:login', async (event, credentials) => {

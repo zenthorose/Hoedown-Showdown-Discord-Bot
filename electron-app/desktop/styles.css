@@ -625,7 +625,12 @@ footer { margin-top: 20px; font-size: 12px; }
 }
 .member-actions button { padding: 8px 11px; font-size: 12px; }
 .member-actions .member-edit-button { background: #3a4840; }
-.member-actions .member-password-reset-button { color: var(--theme-text); }
+.member-detail .member-password-reset-button {
+  justify-self: start;
+  padding: 6px 9px;
+  color: var(--theme-text);
+  font-size: 11px;
+}
 .ticket-dialog.bingo-history-dialog {
   width: min(940px, calc(100vw - 32px));
   max-height: min(86vh, 900px);

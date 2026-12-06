@@ -44,6 +44,7 @@ const DEFAULT_THEME_COLORS = {
   muted: '#a5aea6',
   border: '#536044'
 };
+const MEMBER_SESSION_CHECK_INTERVAL_MS = 30_000;
 const THEME_VARIABLES = {
   background: '--theme-background',
   surface: '--theme-surface',
@@ -65,6 +66,8 @@ let currentTicTacToeLobby = null;
 let currentBingoLobby = null;
 let bingoResetAvailabilityTimeout = null;
 let profilePendingDeletion = null;
+let sessionValidationTimer = null;
+let sessionValidationInFlight = false;
 
 window.memberApp.onTicTacToeLobbyUpdate(({ code, lobby }) => {
   if (currentPage !== 'tictactoe' || !currentTicTacToeLobby ||
@@ -77,6 +80,7 @@ window.memberApp.onTicTacToeStreamStatus(({ code, message, isError }) => {
   if (currentTicTacToeLobby && currentTicTacToeLobby.code === code) {
     setTicTacToeStatus(message, isError);
   }
+  if (isError && /session expired/i.test(message || '')) void verifyMemberSession();
 });
 
 window.memberApp.onBingoLobbyUpdate(({ code, lobby }) => {
@@ -90,6 +94,7 @@ window.memberApp.onBingoStreamStatus(({ code, message, isError }) => {
   if (currentBingoLobby && currentBingoLobby.code === code) {
     setBingoStatus(message, isError);
   }
+  if (isError && /session expired/i.test(message || '')) void verifyMemberSession();
 });
 
 function showPage(page) {
@@ -463,6 +468,7 @@ function stopBingoLiveUpdates() {
 }
 
 function showProfileSelection(profiles = [], message = '') {
+  stopSessionValidation();
   stopTicTacToeLiveUpdates();
   stopBingoLiveUpdates();
   authView.hidden = false;
@@ -556,6 +562,9 @@ function showProfileSelection(profiles = [], message = '') {
 }
 
 function showSignedOut(message = '', profileName = '') {
+  stopSessionValidation();
+  stopTicTacToeLiveUpdates();
+  stopBingoLiveUpdates();
   authView.hidden = false;
   appShell.hidden = true;
   profilePicker.hidden = true;
@@ -570,6 +579,7 @@ function showSignedOut(message = '', profileName = '') {
 }
 
 function showPasswordChange() {
+  stopSessionValidation();
   authView.hidden = false;
   appShell.hidden = true;
   profilePicker.hidden = true;
@@ -589,6 +599,34 @@ function applyAuthState(state) {
     return;
   }
   showSignedOut(state && state.error || '', state && state.profileName || '');
+}
+
+function stopSessionValidation() {
+  if (sessionValidationTimer !== null) clearTimeout(sessionValidationTimer);
+  sessionValidationTimer = null;
+}
+
+function scheduleSessionValidation(delay = MEMBER_SESSION_CHECK_INTERVAL_MS) {
+  stopSessionValidation();
+  if (appShell.hidden) return;
+  sessionValidationTimer = setTimeout(() => {
+    sessionValidationTimer = null;
+    void verifyMemberSession();
+  }, delay);
+}
+
+async function verifyMemberSession() {
+  if (sessionValidationInFlight || appShell.hidden) return;
+  sessionValidationInFlight = true;
+  try {
+    const state = await window.memberApp.getAuthStatus(false);
+    if (!state.signedIn) applyAuthState(state);
+  } catch (error) {
+    console.warn('Could not verify the Member App session; it will be checked again.', error);
+  } finally {
+    sessionValidationInFlight = false;
+    scheduleSessionValidation();
+  }
 }
 
 function applyThemeColors(colors) {
@@ -635,6 +673,7 @@ async function showProfile(profile) {
   if (profile.avatarUrl) avatar.src = profile.avatarUrl;
   else avatar.removeAttribute('src');
   showPage('home');
+  scheduleSessionValidation();
   await loadAccountSettings();
 }
 
@@ -1066,6 +1105,12 @@ document.getElementById('reset-theme-colors').addEventListener('click', async (e
 
 window.memberApp.getAuthStatus().then(applyAuthState).catch((error) => {
   showProfileSelection([], error.message || 'Could not load saved accounts.');
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !appShell.hidden) {
+    scheduleSessionValidation(0);
+  }
 });
 
 document.getElementById('check-updates').addEventListener('click', async () => {

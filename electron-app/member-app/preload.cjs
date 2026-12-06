@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('memberApp', {
-  getAuthStatus: () => ipcRenderer.invoke('member:auth-status'),
+  getAuthStatus: (refreshProfile = true) => ipcRenderer.invoke('member:auth-status', refreshProfile),
   selectProfile: (profileId) => ipcRenderer.invoke('member:profile-select', profileId),
   createProfile: () => ipcRenderer.invoke('member:profile-create'),
   deleteProfile: (profileId) => ipcRenderer.invoke('member:profile-delete', profileId),

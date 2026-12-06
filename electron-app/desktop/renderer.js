@@ -2393,7 +2393,7 @@ function openMemberAppPasswordReset(member) {
     'Reset Member App password?';
   document.getElementById('member-app-password-reset-message').textContent =
     `This will sign ${name} out of existing Member App sessions and generate a temporary password. ` +
-    'Send it by Discord DM or a member-facing reply in their support ticket; do not send it as staff chat. ' +
+    'Send it by Discord DM or a direct reply in their support ticket; do not send it as staff chat. ' +
     'They must change it when they sign in.';
   document.getElementById('member-app-password-reset-status').textContent = '';
   document.getElementById('member-app-temporary-password').value = '';
@@ -2894,6 +2894,17 @@ function renderMembers() {
         createMemberDetail('joinedAt', 'Joined Discord', formatDiscordJoinDate(member.joinedAt))
       );
     }
+    const memberAppPasswordReset = document.createElement('div');
+    memberAppPasswordReset.className = 'member-detail';
+    const memberAppPasswordResetLabel = document.createElement('span');
+    memberAppPasswordResetLabel.className = 'member-detail-label';
+    memberAppPasswordResetLabel.textContent = 'Member App';
+    memberAppPasswordReset.append(
+      memberAppPasswordResetLabel,
+      createMemberAction('Reset password', 'member-password-reset-button secondary', () =>
+        openMemberAppPasswordReset(member))
+    );
+    generalInfo.push(memberAppPasswordReset);
     details.append(
       createMemberProfileGroup('General Info', generalInfo, Boolean(edit)),
       createMemberProfileGroup('Invite Info', [
@@ -2914,8 +2925,6 @@ function renderMembers() {
     const actions = document.createElement('div');
     actions.className = 'member-actions';
     actions.append(
-      createMemberAction('Reset Member App password', 'member-password-reset-button secondary', () =>
-        openMemberAppPasswordReset(member)),
       createMemberAction('Edit', 'member-edit-button', () => editMemberRow(row, member)),
       createMemberAction('Save', 'member-save-button', () => { void saveMemberRow(member); }),
       createMemberAction('Cancel', 'member-cancel-button secondary', () => {

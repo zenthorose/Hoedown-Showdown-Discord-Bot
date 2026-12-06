@@ -52,7 +52,14 @@ test('renderer DOM references and member invite and password reset UI are wired'
   ]) {
     assert.ok(html.includes(`id="${id}"`));
   }
-  assert.match(renderer, /Reset Member App password/);
+  const generalInfoStart = renderer.indexOf('const generalInfo = [');
+  const generalInfoEnd = renderer.indexOf('details.append(', generalInfoStart);
+  const resetAction = renderer.indexOf("createMemberAction('Reset password'");
+  const memberActionsStart = renderer.indexOf("actions.className = 'member-actions'");
+  assert.ok(generalInfoStart >= 0);
+  assert.ok(resetAction > generalInfoStart && resetAction < generalInfoEnd);
+  assert.ok(memberActionsStart > resetAction);
+  assert.doesNotMatch(renderer.slice(memberActionsStart), /member-password-reset-button/);
   assert.match(renderer, /window\.hoedown\.resetMemberAppPassword/);
   assert.match(renderer, /window\.hoedown\.copyMemberAppPassword/);
   assert.match(renderer, /member-facing reply in their support ticket/);

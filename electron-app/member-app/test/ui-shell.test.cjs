@@ -73,6 +73,16 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
   assert.match(main, /migrateLegacySession/);
 });
 
+test('invalid Member App sessions return to sign-in and are rechecked while the app is open', () => {
+  assert.match(renderer, /const MEMBER_SESSION_CHECK_INTERVAL_MS = 30_000/);
+  assert.match(renderer, /window\.memberApp\.getAuthStatus\(false\)/);
+  assert.match(renderer, /if \(!state\.signedIn\) applyAuthState\(state\)/);
+  assert.match(renderer, /document\.addEventListener\('visibilitychange'/);
+  assert.match(renderer, /if \(isError && \/session expired\/i\.test\(message \|\| ''\)\) void verifyMemberSession\(\)/);
+  assert.match(main, /async function getCurrentAuthStatus\(refreshProfile = true\)/);
+  assert.match(main, /if \(refreshProfile\) \{\s*activeProfile = await profileStore\.updateAccount/);
+});
+
 test('Tic-Tac-Toe view supports creating, joining, reconnecting, and playing in a lobby', () => {
   for (const id of [
     'tictactoe-view',
