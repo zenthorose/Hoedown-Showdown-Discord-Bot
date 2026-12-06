@@ -16,12 +16,13 @@ test('badge storage targets only the configured badge image key for uploads and 
   const storage = createBadgeImageStorage(ENV, {
     async send(command) {
       commands.push(command);
+      if (command.constructor.name === 'HeadObjectCommand') return { ContentType: 'image/png' };
     }
   });
   const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
   const oldImageKey = `Hoedown Showdown Badges/${BADGE_ID}/image`;
-  const newImageKey = getBadgeImageKey('Hoedown Helper');
+  const newImageKey = getBadgeImageKey('Hoedown Helper', 'image/png');
   await storage.upload({
     badgeId: BADGE_ID,
     badgeName: 'Hoedown Helper',
@@ -31,6 +32,7 @@ test('badge storage targets only the configured badge image key for uploads and 
   await storage.get({ badgeId: BADGE_ID, imageKey: newImageKey });
   await storage.copy({ badgeId: BADGE_ID, sourceKey: oldImageKey, destinationKey: newImageKey });
   await storage.delete({ badgeId: BADGE_ID, imageKey: oldImageKey });
+  assert.equal(await storage.getContentType({ badgeId: BADGE_ID, imageKey: oldImageKey }), 'image/png');
 
   assert.equal(commands[0].input.Bucket, ENV.R2_BUCKET_NAME);
   assert.equal(commands[0].input.Key, newImageKey);
@@ -44,6 +46,9 @@ test('badge storage targets only the configured badge image key for uploads and 
   assert.equal(commands[2].input.CopySource,
     `zenthoroseapplications/${oldImageKey.split('/').map(encodeURIComponent).join('/')}`);
   assert.equal(commands[3].input.Key, oldImageKey);
+  assert.equal(commands[4].constructor.name, 'HeadObjectCommand');
+  assert.equal(commands[4].input.Bucket, ENV.R2_BUCKET_NAME);
+  assert.equal(commands[4].input.Key, oldImageKey);
 });
 
 test('badge storage requires credentials and rejects invalid object keys or image data', async () => {

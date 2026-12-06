@@ -1,6 +1,12 @@
 const BADGE_IMAGE_MAX_BYTES = 3 * 1024 * 1024;
 const BADGE_ID_PATTERN = /^[a-f0-9]{24}$/;
 const BADGE_IMAGE_KEY_PREFIX = 'Hoedown Showdown Badges';
+const BADGE_IMAGE_EXTENSIONS = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp'
+};
 const IMAGE_SIGNATURES = [
   { contentType: 'image/png', matches: (bytes) =>
     bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) },
@@ -25,8 +31,22 @@ function encodeBadgeName(badgeName) {
     : encoded;
 }
 
-function getBadgeImageKey(badgeName) {
-  return `${BADGE_IMAGE_KEY_PREFIX}/${encodeBadgeName(badgeName)}`;
+function getBadgeImageKey(badgeName, contentType) {
+  const nameSegment = encodeBadgeName(badgeName);
+  const extension = Object.prototype.hasOwnProperty.call(BADGE_IMAGE_EXTENSIONS, contentType)
+    ? BADGE_IMAGE_EXTENSIONS[contentType]
+    : null;
+  if (!extension) throw new TypeError('A supported badge image type is required.');
+  return `${BADGE_IMAGE_KEY_PREFIX}/${nameSegment}.${extension}`;
+}
+
+function isEncodedBadgeName(value) {
+  if (!value) return false;
+  try {
+    return encodeBadgeName(decodeURIComponent(value)) === value;
+  } catch {
+    return false;
+  }
 }
 
 function isBadgeImageKey(badgeId, imageKey) {
@@ -36,11 +56,11 @@ function isBadgeImageKey(badgeId, imageKey) {
   if (!imageKey.startsWith(prefix)) return false;
   const nameSegment = imageKey.slice(prefix.length);
   if (!nameSegment.includes('/')) {
-    try {
-      return encodeBadgeName(decodeURIComponent(nameSegment)) === nameSegment;
-    } catch {
-      return false;
-    }
+    if (isEncodedBadgeName(nameSegment)) return true;
+    return Object.values(BADGE_IMAGE_EXTENSIONS).some((extension) =>
+      nameSegment.endsWith(`.${extension}`) &&
+      isEncodedBadgeName(nameSegment.slice(0, -(extension.length + 1)))
+    );
   }
   const suffix = `-${badgeId}/image`;
   if (!imageKey.endsWith(suffix)) return false;
@@ -83,6 +103,7 @@ module.exports = {
   BADGE_ID_PATTERN,
   detectBadgeImageContentType,
   getBadgeImageKey,
+  BADGE_IMAGE_EXTENSIONS,
   getBadgeImageOrigin,
   getBadgeImageUrl,
   isBadgeImageKey

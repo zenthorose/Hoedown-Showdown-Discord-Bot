@@ -2,6 +2,7 @@ const {
   DeleteObjectCommand,
   CopyObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client
 } = require('@aws-sdk/client-s3');
@@ -35,13 +36,13 @@ function createBadgeImageStorage(env = process.env, clientOverride) {
   });
   return {
     upload: async ({ badgeId, badgeName, contentType, body }) => {
-      const Key = getBadgeImageKey(badgeName);
       if (!BADGE_ID_PATTERN.test(badgeId || '') ||
           !ALLOWED_IMAGE_TYPES.has(contentType) || !Buffer.isBuffer(body) ||
           body.length === 0 || body.length > BADGE_IMAGE_MAX_BYTES ||
           detectBadgeImageContentType(body) !== contentType) {
         throw new TypeError('Badge image data is invalid.');
       }
+      const Key = getBadgeImageKey(badgeName, contentType);
       await client.send(new PutObjectCommand({
         Bucket: R2_BUCKET_NAME,
         Key,
@@ -60,6 +61,19 @@ function createBadgeImageStorage(env = process.env, clientOverride) {
     get: ({ badgeId, imageKey }) => {
       if (!isBadgeImageKey(badgeId, imageKey)) throw new TypeError('Badge image key is invalid.');
       return client.send(new GetObjectCommand({ Bucket: R2_BUCKET_NAME, Key: imageKey }));
+    },
+    getContentType: async ({ badgeId, imageKey }) => {
+      if (!isBadgeImageKey(badgeId, imageKey)) throw new TypeError('Badge image key is invalid.');
+      const object = await client.send(new HeadObjectCommand({
+        Bucket: R2_BUCKET_NAME,
+        Key: imageKey
+      }));
+      const contentType = String(object.ContentType || '')
+        .split(';')[0].trim().toLowerCase();
+      if (!ALLOWED_IMAGE_TYPES.has(contentType)) {
+        throw new Error('Badge image object has an invalid content type.');
+      }
+      return contentType;
     },
     copy: ({ badgeId, sourceKey, destinationKey }) => {
       if (!isBadgeImageKey(badgeId, sourceKey) ||

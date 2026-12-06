@@ -5115,10 +5115,8 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         ? currentBadge.imageKey
         : null;
       const nameChanged = fields.nameNormalized !== currentBadge.nameNormalized;
-      const nextImageKey = currentImageKey && nameChanged
-        ? getBadgeImageKey(fields.name)
-        : currentImageKey;
-      const moveImage = Boolean(currentImageKey && nextImageKey !== currentImageKey);
+      let nextImageKey = currentImageKey;
+      let moveImage = Boolean(currentImageKey && nameChanged);
       if (moveImage && !badgeImageStorage) {
         return res.status(503).json({
           error: 'Configure R2 credentials before renaming a badge with artwork.'
@@ -5126,11 +5124,19 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       }
       if (moveImage) {
         try {
-          await badgeImageStorage.copy({
+          const contentType = await badgeImageStorage.getContentType({
             badgeId,
-            sourceKey: currentImageKey,
-            destinationKey: nextImageKey
+            imageKey: currentImageKey
           });
+          nextImageKey = getBadgeImageKey(fields.name, contentType);
+          moveImage = nextImageKey !== currentImageKey;
+          if (moveImage) {
+            await badgeImageStorage.copy({
+              badgeId,
+              sourceKey: currentImageKey,
+              destinationKey: nextImageKey
+            });
+          }
         } catch (error) {
           console.error('Badge artwork could not be copied during rename:', error);
           return res.status(502).json({
@@ -5327,7 +5333,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         });
       }
       const imageUpdatedAt = new Date();
-      const imageKey = getBadgeImageKey(badge.name);
+      const imageKey = getBadgeImageKey(badge.name, contentType);
       let result;
       try {
         result = await badges.updateOne({ _id: objectId }, {

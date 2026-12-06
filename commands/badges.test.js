@@ -98,7 +98,7 @@ test('/badges supports an optional member and retains archived awarded badges', 
                 name: 'Founding Member',
                 description: 'Recognized early community member.',
                 active: false,
-                imageKey: 'Hoedown Showdown Badges/founding%20member',
+                imageKey: 'Hoedown Showdown Badges/founding%20member.png',
                 imageUpdatedAt: new Date(5000),
                 holders: [{ discordId: target.id }]
               }];
