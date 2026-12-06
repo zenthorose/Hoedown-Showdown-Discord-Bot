@@ -963,6 +963,57 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.handle('members:reset-member-app-password', async (event, discordId) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted Member App password reset request.');
+    }
+    if (typeof discordId !== 'string' || !/^\d{17,20}$/.test(discordId)) {
+      return { ok: false, error: 'Select a valid member.' };
+    }
+    try {
+      if (!sessionToken) sessionToken = await readToken();
+      if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
+      const { response, data } = await requestApi(
+        `/api/members/${encodeURIComponent(discordId)}/reset-member-app-password`,
+        { method: 'POST', token: sessionToken }
+      );
+      if (response.status === 401) {
+        await clearToken();
+        sendStatus({ signedIn: false, error: data.error || 'Your session expired. Sign in again.' });
+        return { ok: false, error: data.error || 'Your session expired. Sign in again.' };
+      }
+      if (!response.ok) {
+        return { ok: false, error: data.error || 'Could not reset the Member App password.' };
+      }
+      if (data.discordId !== discordId || typeof data.username !== 'string' ||
+          typeof data.temporaryPassword !== 'string' || data.temporaryPassword.length !== 24 ||
+          data.sessionsRevoked !== true) {
+        throw new Error('The service returned an invalid Member App password reset.');
+      }
+      return {
+        ok: true,
+        username: data.username,
+        discordId,
+        temporaryPassword: data.temporaryPassword,
+        sessionsRevoked: true,
+        auditLogged: data.auditLogged === true
+      };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not reach the member service.' };
+    }
+  });
+
+  ipcMain.handle('members:copy-member-app-password', (event, password) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted Member App password copy request.');
+    }
+    if (typeof password !== 'string' || password.length !== 24) {
+      return { ok: false, error: 'The temporary password is invalid.' };
+    }
+    clipboard.writeText(password);
+    return { ok: true };
+  });
+
   ipcMain.handle('members:bingo-card-history', async (event, discordId, offset = 0) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
       throw new Error('Untrusted Bingo card history request.');

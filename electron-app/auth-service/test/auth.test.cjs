@@ -3427,6 +3427,66 @@ test('member directory returns linked inviter and invitee relationships from mat
   });
 });
 
+test('signed-in Team App users can reset linked Member App passwords and revoke existing sessions', async () => {
+  const account = await memberAccount();
+  await withServer(async ({ baseUrl, password, memberAccounts, audit }) => {
+    const route = `${baseUrl}/api/members/${account.discordId}/reset-member-app-password`;
+    const unauthorized = await fetch(route, { method: 'POST' });
+    assert.equal(unauthorized.status, 401);
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab')
+      })
+    });
+    const { token } = await login.json();
+    const headers = { authorization: `Bearer ${token}` };
+
+    const invalid = await fetch(`${baseUrl}/api/members/not-a-discord-id/reset-member-app-password`, {
+      method: 'POST',
+      headers
+    });
+    assert.equal(invalid.status, 400);
+
+    const missingAccount = await fetch(
+      `${baseUrl}/api/members/234567890123456789/reset-member-app-password`,
+      { method: 'POST', headers }
+    );
+    assert.equal(missingAccount.status, 404);
+
+    const reset = await fetch(route, { method: 'POST', headers });
+    const result = await reset.json();
+    assert.equal(reset.status, 200);
+    assert.equal(reset.headers.get('cache-control'), 'private, no-store');
+    assert.equal(result.username, account.username);
+    assert.equal(result.discordId, account.discordId);
+    assert.equal(result.temporaryPassword.length, 24);
+    assert.equal(result.sessionsRevoked, true);
+    assert.equal(result.auditLogged, true);
+    assert.equal(memberAccounts.items[0].tokenVersion, 1);
+    assert.equal(memberAccounts.items[0].mustChangePassword, true);
+
+    const memberLogin = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: result.temporaryPassword })
+    });
+    assert.equal(memberLogin.status, 200);
+    assert.equal((await memberLogin.json()).passwordChangeRequired, true);
+
+    const auditEvent = audit.items.find((entry) => entry.action === 'reset-member-app-password');
+    assert.equal(auditEvent.actor, 'team-app');
+    assert.equal(auditEvent.actorUsername, 'cowboy');
+    assert.equal(auditEvent.username, account.username);
+    assert.equal(auditEvent.details.discordId, account.discordId);
+    assert.equal(Object.hasOwn(auditEvent, 'temporaryPassword'), false);
+  }, { memberAccountDocuments: [account] });
+});
+
 test('avoid directory requires a session and returns directional pairs with name fallbacks', async () => {
   await withServer(async ({ baseUrl, password }) => {
     const unauthorized = await fetch(`${baseUrl}/api/avoids`);

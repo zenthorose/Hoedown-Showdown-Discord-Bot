@@ -26,11 +26,13 @@ function findElementAncestors(html, targetId) {
   return ancestors;
 }
 
-test('renderer DOM references and member invite relationship UI are wired', async () => {
-  const [renderer, html, styles] = await Promise.all([
+test('renderer DOM references and member invite and password reset UI are wired', async () => {
+  const [renderer, html, styles, preload, main] = await Promise.all([
     fs.readFile(path.join(__dirname, 'renderer.js'), 'utf8'),
     fs.readFile(path.join(__dirname, 'index.html'), 'utf8'),
-    fs.readFile(path.join(__dirname, 'styles.css'), 'utf8')
+    fs.readFile(path.join(__dirname, 'styles.css'), 'utf8'),
+    fs.readFile(path.join(__dirname, 'preload.cjs'), 'utf8'),
+    fs.readFile(path.join(__dirname, 'main.cjs'), 'utf8')
   ]);
   const pageIds = new Set([...html.matchAll(/\bid=["']([^"']+)["']/g)].map((match) => match[1]));
   const rendererIds = new Set(
@@ -40,6 +42,23 @@ test('renderer DOM references and member invite relationship UI are wired', asyn
   const missingIds = [...rendererIds].filter((id) => !pageIds.has(id));
 
   assert.deepEqual(missingIds, []);
+  for (const id of [
+    'member-app-password-reset-dialog',
+    'member-app-password-reset-message',
+    'member-app-password-reset-status',
+    'member-app-temporary-password',
+    'confirm-member-app-password-reset',
+    'copy-member-app-temporary-password'
+  ]) {
+    assert.ok(html.includes(`id="${id}"`));
+  }
+  assert.match(renderer, /Reset Member App password/);
+  assert.match(renderer, /window\.hoedown\.resetMemberAppPassword/);
+  assert.match(renderer, /window\.hoedown\.copyMemberAppPassword/);
+  assert.match(renderer, /member-facing reply in their support ticket/);
+  assert.match(renderer, /do not send it as staff chat/);
+  assert.match(preload, /resetMemberAppPassword:/);
+  assert.match(main, /members:reset-member-app-password/);
   const settingsAncestors = findElementAncestors(html, 'settings-view');
   assert.ok(settingsAncestors.includes('signed-in'));
   assert.match(html, /id="save-theme-colors"[\s\S]*?<\/div>\s*<\/div>\s*<\/section>\s*<section class="settings-section" aria-labelledby="notification-settings-title"/);

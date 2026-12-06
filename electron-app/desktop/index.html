@@ -146,6 +146,24 @@
               </header>
               <div id="members-list" class="members-list" role="list" aria-label="Member records"></div>
               <p id="members-state" class="members-state" role="status" aria-live="polite">Loading members…</p>
+              <dialog id="member-app-password-reset-dialog" class="ticket-dialog">
+                <h2 id="member-app-password-reset-title">Reset Member App password?</h2>
+                <p id="member-app-password-reset-message"></p>
+                <p id="member-app-password-reset-status" role="status" aria-live="polite"></p>
+                <label id="member-app-temporary-password-field" hidden>
+                  Temporary password
+                  <input id="member-app-temporary-password" type="text" readonly autocomplete="off">
+                </label>
+                <div class="ticket-dialog-actions">
+                  <button id="confirm-member-app-password-reset" class="danger" type="button">
+                    Reset password
+                  </button>
+                  <button id="copy-member-app-temporary-password" type="button" hidden>Copy temporary password</button>
+                  <button id="close-member-app-password-reset" class="secondary" type="button" autofocus>
+                    Cancel
+                  </button>
+                </div>
+              </dialog>
             </section>
             <dialog id="invite-dialog" class="ticket-dialog">
               <h2 id="invite-title">Create invite</h2>

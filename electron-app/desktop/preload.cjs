@@ -31,6 +31,10 @@ contextBridge.exposeInMainWorld('hoedown', {
   createInvite: (requestedByDiscordId, roleChoice) =>
     ipcRenderer.invoke('members:create-invite', requestedByDiscordId, roleChoice),
   getMembers: () => ipcRenderer.invoke('members:list'),
+  resetMemberAppPassword: (discordId) =>
+    ipcRenderer.invoke('members:reset-member-app-password', discordId),
+  copyMemberAppPassword: (password) =>
+    ipcRenderer.invoke('members:copy-member-app-password', password),
   getMemberBingoCardHistory: (discordId, offset) =>
     ipcRenderer.invoke('members:bingo-card-history', discordId, offset),
   getAvoids: () => ipcRenderer.invoke('avoids:list'),

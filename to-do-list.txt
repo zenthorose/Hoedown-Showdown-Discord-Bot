@@ -11,7 +11,7 @@ PENDING
 - [ ] Add Discord Entrance Pictures.
 - [ ] Remove the temporary Custom Bingo Prompt 1-100 startup seeder and test
   prompts from `Games.memberBingoPrompts` once the real prompt pool is ready.
-- [ ] Define the Member App password-recovery/support process before launch.
+- [x] Define the Member App password-recovery/support process before launch.
 - [ ] Plan and implement browsing/searching Hoedown streamers who are live in
   the Member App.
 

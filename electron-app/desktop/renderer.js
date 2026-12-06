@@ -35,6 +35,8 @@ let memberRecords = [];
 let membersLoaded = false;
 let membersLoading = false;
 let memberResyncPending = false;
+let memberPasswordResetTarget = null;
+let memberPasswordResetPending = false;
 const bingoCardDateStates = new Map();
 let avoidRecords = [];
 let avoidsLoaded = false;
@@ -2382,6 +2384,27 @@ function createMemberAction(label, className, action) {
   return button;
 }
 
+function openMemberAppPasswordReset(member) {
+  if (!member || !/^\d{17,20}$/.test(String(member.discordId || ''))) return;
+  const dialog = document.getElementById('member-app-password-reset-dialog');
+  const name = member.nickname || member.username || member.discordId;
+  memberPasswordResetTarget = { discordId: member.discordId, name };
+  document.getElementById('member-app-password-reset-title').textContent =
+    'Reset Member App password?';
+  document.getElementById('member-app-password-reset-message').textContent =
+    `This will sign ${name} out of existing Member App sessions and generate a temporary password. ` +
+    'Send it by Discord DM or a member-facing reply in their support ticket; do not send it as staff chat. ' +
+    'They must change it when they sign in.';
+  document.getElementById('member-app-password-reset-status').textContent = '';
+  document.getElementById('member-app-temporary-password').value = '';
+  document.getElementById('member-app-temporary-password-field').hidden = true;
+  document.getElementById('confirm-member-app-password-reset').hidden = false;
+  document.getElementById('confirm-member-app-password-reset').disabled = false;
+  document.getElementById('copy-member-app-temporary-password').hidden = true;
+  document.getElementById('close-member-app-password-reset').textContent = 'Cancel';
+  if (!dialog.open) dialog.showModal();
+}
+
 function createMemberEditor(field, member, edit) {
   const detail = document.createElement('label');
   detail.className = 'member-detail';
@@ -2891,6 +2914,8 @@ function renderMembers() {
     const actions = document.createElement('div');
     actions.className = 'member-actions';
     actions.append(
+      createMemberAction('Reset Member App password', 'member-password-reset-button secondary', () =>
+        openMemberAppPasswordReset(member)),
       createMemberAction('Edit', 'member-edit-button', () => editMemberRow(row, member)),
       createMemberAction('Save', 'member-save-button', () => { void saveMemberRow(member); }),
       createMemberAction('Cancel', 'member-cancel-button secondary', () => {
@@ -4014,6 +4039,63 @@ document.getElementById('members-list').addEventListener('click', (event) => {
 });
 document.getElementById('close-bingo-history').addEventListener('click', () => {
   document.getElementById('bingo-history-dialog').close();
+});
+document.getElementById('close-member-app-password-reset').addEventListener('click', () => {
+  document.getElementById('member-app-password-reset-dialog').close();
+});
+document.getElementById('member-app-password-reset-dialog').addEventListener('close', () => {
+  document.getElementById('member-app-temporary-password').value = '';
+  document.getElementById('member-app-temporary-password-field').hidden = true;
+  document.getElementById('copy-member-app-temporary-password').hidden = true;
+  memberPasswordResetTarget = null;
+  memberPasswordResetPending = false;
+});
+document.getElementById('member-app-password-reset-dialog').addEventListener('cancel', (event) => {
+  if (memberPasswordResetPending) event.preventDefault();
+});
+document.getElementById('confirm-member-app-password-reset').addEventListener('click', async (event) => {
+  if (!memberPasswordResetTarget || memberPasswordResetPending) return;
+  const button = event.currentTarget;
+  const closeButton = document.getElementById('close-member-app-password-reset');
+  const statusElement = document.getElementById('member-app-password-reset-status');
+  memberPasswordResetPending = true;
+  button.disabled = true;
+  closeButton.disabled = true;
+  statusElement.textContent = 'Resetting the password and revoking existing sessions…';
+  try {
+    const result = await window.hoedown.resetMemberAppPassword(memberPasswordResetTarget.discordId);
+    if (!result.ok) throw new Error(result.error || 'Could not reset the Member App password.');
+    if (typeof result.temporaryPassword !== 'string' || result.temporaryPassword.length !== 24) {
+      throw new Error('The service returned an invalid temporary password.');
+    }
+    document.getElementById('member-app-temporary-password').value = result.temporaryPassword;
+    document.getElementById('member-app-temporary-password-field').hidden = false;
+    document.getElementById('copy-member-app-temporary-password').hidden = false;
+    button.hidden = true;
+    closeButton.textContent = 'Close';
+    document.getElementById('member-app-password-reset-title').textContent = 'Temporary password ready';
+    statusElement.textContent = result.auditLogged
+      ? 'Copy this password and send it by Discord DM or a member-facing reply in their support ticket. It is shown only once.'
+      : 'Password reset, but the audit record could not be saved. Copy this password and send it by Discord DM or a member-facing reply in their support ticket.';
+  } catch (error) {
+    statusElement.textContent = error.message || 'Could not reset the Member App password.';
+    button.disabled = false;
+  } finally {
+    memberPasswordResetPending = false;
+    closeButton.disabled = false;
+  }
+});
+document.getElementById('copy-member-app-temporary-password').addEventListener('click', async () => {
+  const password = document.getElementById('member-app-temporary-password').value;
+  const statusElement = document.getElementById('member-app-password-reset-status');
+  try {
+    const result = await window.hoedown.copyMemberAppPassword(password);
+    if (!result.ok) throw new Error(result.error || 'Could not copy the temporary password.');
+    statusElement.textContent =
+      'Copied. Send it by Discord DM or a member-facing reply in their support ticket; do not send it as staff chat.';
+  } catch (error) {
+    statusElement.textContent = error.message || 'Could not copy the temporary password.';
+  }
 });
 document.getElementById('refresh-members').addEventListener('click', () => {
   membersLoaded = false;

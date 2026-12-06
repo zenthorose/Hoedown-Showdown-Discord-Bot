@@ -75,6 +75,8 @@ The Team App's authenticated `GET /api/members/:discordId/bingo-cards` endpoint 
 
 The Team App's `GET /api/members` response includes each member's Tic-Tac-Toe wins/losses/ties and Bingo win count, derived from `memberGameResults` for Member App accounts linked by Discord ID. Members without linked game accounts receive zero counts; these records are not copied into the member profile documents.
 
+- `POST /api/members/:discordId/reset-member-app-password` — signed-in Team App session; generates a temporary password for the linked Member App account, revokes its sessions, requires a password change at next sign-in, and returns the password with `Cache-Control: private, no-store`. Resets are available to any signed-in Team App account and are recorded in `MONGODB_ADMIN.adminAudit`; the generated password is never written to the audit log. Staff may deliver it by Discord DM or by a member-facing reply in the verified support ticket (which is sent to the member's DM and mirrored in the ticket channel); do not send it as staff chat.
+
 - `POST /api/member/auth/login` — JSON `{ username, password }`; returns a short-lived password-change token when the account still has a temporary password, otherwise a member session token and Discord-only profile.
 - `POST /api/member/auth/change-password` — bearer password-change token and JSON `{ password }`; enforces the password policy and issues a member session after a successful change.
 - `POST /api/member/auth/update-password` — bearer member session and JSON `{ currentPassword, password }`; verifies the current password, changes the password, and issues a replacement session while invalidating the old token.

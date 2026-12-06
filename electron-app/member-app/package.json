@@ -1,6 +1,6 @@
 {
   "name": "hoedown-showdown-member-app",
-  "version": "0.1.0-beta.2",
+  "version": "0.1.0-beta.1",
   "private": true,
   "main": "main.cjs",
   "scripts": {

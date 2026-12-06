@@ -6651,6 +6651,60 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.post('/api/members/:discordId/reset-member-app-password', limited(5), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!memberAccounts) return res.status(503).json({ error: 'Member App accounts are not configured.' });
+
+      const { discordId } = req.params;
+      if (!MEMBER_ID_PATTERN.test(discordId)) {
+        return res.status(400).json({ error: 'A valid Discord ID is required.' });
+      }
+      const account = await memberAccounts.findOne({ discordId });
+      if (!account) return res.status(404).json({ error: 'This member does not have a Member App account.' });
+
+      const temporaryPassword = generatePassword();
+      const result = await memberAccounts.updateOne({ _id: account._id }, {
+        $set: {
+          passwordHash: await bcrypt.hash(temporaryPassword, 12),
+          mustChangePassword: true
+        },
+        $inc: { tokenVersion: 1 }
+      });
+      if (!result.matchedCount) {
+        return res.status(404).json({ error: 'This member’s Member App account no longer exists.' });
+      }
+
+      let auditLogged = false;
+      try {
+        await audit.insertOne(withPermanentAuditTimestamp({
+          actor: 'team-app',
+          actorUsername: session.user.username,
+          actorDiscordId: session.user.discordId || null,
+          action: 'reset-member-app-password',
+          username: account.username,
+          at: new Date(),
+          details: { discordId, sessionsRevoked: true }
+        }));
+        auditLogged = true;
+      } catch (error) {
+        console.error('Team App member password reset audit write failed:', error);
+      }
+
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json({
+        username: account.username,
+        discordId,
+        temporaryPassword,
+        sessionsRevoked: true,
+        auditLogged
+      });
+    } catch (error) {
+      return sendError(res, error, 'Team App Member App password reset failed:');
+    }
+  });
+
   app.patch('/api/members/:discordId', limited(30), async (req, res) => {
     let discordNicknameUpdated = false;
     try {
