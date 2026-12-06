@@ -1,23 +1,11 @@
 # Badge image Worker
 
-This Worker uses an R2 binding to write, replace, serve, and delete only image objects at `Hoedown Showdown Badges/<Mongo ObjectId>/image` in the `zenthoroseapplications` bucket. Deletion requires a short-lived HMAC token scoped to one badge ID; the Worker does not expose arbitrary bucket or key access.
+This Worker serves badge image objects at `Hoedown Showdown Badges/<Mongo ObjectId>/image` from the `zenthoroseapplications` bucket. The current Render auth service uploads and deletes those objects directly with the existing R2 S3 credentials; the Worker's signed upload/delete endpoints remain for compatibility with older service deployments.
 
 ## Configure and deploy
 
 1. Confirm the `BADGES_BUCKET` binding in `wrangler.toml` points to the existing `zenthoroseapplications` bucket.
 2. From this directory, authenticate Wrangler and deploy with `npx wrangler deploy`.
-3. Generate a random secret on a trusted machine:
+3. Configure `BADGE_WORKER_URL` on Render as the Worker HTTPS origin (for example `https://hoedown-badges.<account>.workers.dev`).
 
-   ```powershell
-   node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
-   ```
-
-4. Save the secret as the Worker secret:
-
-   ```powershell
-   npx wrangler secret put BADGE_UPLOAD_TOKEN_SECRET
-   ```
-
-5. Configure the Render service with the same secret as `BADGE_WORKER_SECRET`, and set `BADGE_WORKER_URL` to the Worker HTTPS origin (for example `https://hoedown-badges.<account>.workers.dev`). Do not put R2 credentials in Render or either desktop app.
-
-Upload and deletion requests are authorized by short-lived HMAC tokens generated only by the authenticated Render API. Public reads are restricted to the fixed image path for a 24-character badge ID. The Worker accepts PNG, JPEG, GIF, and WebP files up to 3 MB, verifies file signatures, and rejects other paths and methods. R2 write/delete failures are logged and returned as actionable errors; verify that `wrangler.toml` names the real bucket and that the `BADGES_BUCKET` binding is deployed.
+Public reads are restricted to the fixed image path for a 24-character badge ID; other paths and methods are rejected. The Worker still accepts authenticated upload/delete requests for compatibility with older Render deployments, but current Render code does not call those endpoints or require `BADGE_UPLOAD_TOKEN_SECRET` / `BADGE_WORKER_SECRET`. Render uses `R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_READ_ACCESS_KEY_ID`, and `R2_READ_SECRET_ACCESS_KEY` for update reads and direct badge image writes/deletes. Those credentials must have the needed access and must not be included in either desktop app.

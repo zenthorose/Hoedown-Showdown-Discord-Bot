@@ -447,9 +447,8 @@ async function withServer(run, options = {}) {
     audit,
     members,
     badges,
-    badgeWorkerOrigin: options.badgeWorkerOrigin,
-    badgeWorkerSecret: options.badgeWorkerSecret,
-    badgeWorkerRequest: options.badgeWorkerRequest,
+    badgeImageOrigin: options.badgeImageOrigin,
+    badgeImageStorage: options.badgeImageStorage,
     avoids,
     ticketDatabase,
     botSettings,
@@ -1768,8 +1767,15 @@ test('normalizes account names and enforces password requirements', () => {
 });
 
 test('badge APIs store holder snapshots, award attribution, and image references in HoedownInfo.Badges', async () => {
-  const workerRequests = [];
-  const workerSecret = 'badge-worker-test-secret-with-at-least-32-characters';
+  const imageOperations = [];
+  const badgeImageStorage = {
+    async upload(request) {
+      imageOperations.push({ action: 'upload', ...request });
+    },
+    async delete(request) {
+      imageOperations.push({ action: 'delete', ...request });
+    }
+  };
   await withServer(async ({ baseUrl, password, user, badges, audit }) => {
     const device = deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab');
     const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
@@ -1833,8 +1839,12 @@ test('badge APIs store holder snapshots, award attribution, and image references
       `https://badges.example.test/badges/${badgeId}/image?v=${Date.parse(withImage.badge.updatedAt)}`
     );
     assert.equal(badges.items[0].imageKey, `Hoedown Showdown Badges/${badgeId}/image`);
-    assert.equal(workerRequests[0].badgeId, badgeId);
-    assert.deepEqual(workerRequests[0].body, imageBytes);
+    assert.deepEqual(imageOperations[0], {
+      action: 'upload',
+      badgeId,
+      contentType: 'image/png',
+      body: imageBytes
+    });
 
     const awardResponse = await fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
       method: 'POST',
@@ -1905,17 +1915,15 @@ test('badge APIs store holder snapshots, award attribution, and image references
     });
     assert.equal(deleteResponse.status, 200);
     assert.deepEqual(await deleteResponse.json(), { deleted: true });
-    assert.equal(workerRequests.length, 2);
-    assert.equal(workerRequests[1].action, 'delete');
+    assert.deepEqual(imageOperations[1], { action: 'delete', badgeId });
     assert.equal(badges.items.length, 0);
     const badgeAudit = audit.items.filter((event) => event.username === `badge:${badgeId}`);
     assert.deepEqual(badgeAudit.map((event) => event.action), ['badge-delete']);
     assert.equal(Object.hasOwn(badgeAudit[0].details, 'discordId'), false);
     assert.equal(Object.hasOwn(badgeAudit[0].details, 'displayName'), false);
   }, {
-    badgeWorkerOrigin: 'https://badges.example.test',
-    badgeWorkerSecret: workerSecret,
-    badgeWorkerRequest: async (request) => { workerRequests.push(request); }
+    badgeImageOrigin: 'https://badges.example.test',
+    badgeImageStorage
   });
 });
 
