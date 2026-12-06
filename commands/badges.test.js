@@ -1,8 +1,13 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { BADGES_PER_PAGE, buildBadgeProfilePages, executeBadgesCommand } = require('./badges');
+const {
+  BADGES_PER_PAGE,
+  buildBadgeProfilePages,
+  data,
+  executeBadgesCommand
+} = require('./badges');
 
-test('/badges profile pages include every badge and cap each response at Discord embed limits', () => {
+test('/badges profile pages put a consistent collage and badge details in one embed', () => {
   const badges = Array.from({ length: 19 }, (_, index) => ({
     name: `Badge ${index + 1}`,
     description: `Description ${index + 1}`,
@@ -11,13 +16,16 @@ test('/badges profile pages include every badge and cap each response at Discord
   const pages = buildBadgeProfilePages({
     displayName: 'Test Member',
     avatarUrl: 'https://cdn.discordapp.com/avatars/123/avatar.png',
-    badges
+    badges,
+    collageAttachmentName: 'badge-collage.png'
   });
 
   assert.equal(pages.length, 3);
-  assert.ok(pages.every((page) => page.length <= 10));
-  assert.equal(pages.flat().filter((embed) => embed.data.title?.startsWith('Badge ')).length, 19);
-  assert.equal(BADGES_PER_PAGE, 9);
+  assert.ok(pages.every((embed) => embed.data.fields.length <= BADGES_PER_PAGE));
+  assert.equal(pages.flatMap((embed) => embed.data.fields).length, 19);
+  assert.ok(pages.every((embed) => embed.data.image.url === 'attachment://badge-collage.png'));
+  assert.equal(BADGES_PER_PAGE, 8);
+  assert.deepEqual(data.toJSON().options, []);
 });
 
 test('/badges defaults to the caller, validates roster membership, and responds publicly', async () => {
@@ -62,19 +70,16 @@ test('/badges defaults to the caller, validates roster membership, and responds 
   assert.deepEqual(replies[0].allowedMentions, { parse: [] });
 });
 
-test('/badges supports an optional member and retains archived awarded badges', async () => {
+test('/badges always uses the caller and retains archived awarded badges', async () => {
   const replies = [];
-  const target = {
-    id: '223456789012345678',
-    username: 'other.player',
-    displayAvatarURL: () => 'https://cdn.discordapp.com/avatars/223/avatar.png'
+  const caller = {
+    id: '123456789012345678',
+    username: 'test.player',
+    displayAvatarURL: () => 'https://cdn.discordapp.com/avatars/123/avatar.png'
   };
   const interaction = {
-    user: { id: '123456789012345678' },
-    options: { getUser: (name) => {
-      assert.equal(name, 'member');
-      return target;
-    } },
+    user: caller,
+    options: { getUser() { throw new Error('The command must not inspect member options.'); } },
     async deferReply() {},
     async editReply(response) {
       replies.push(response);
@@ -89,7 +94,7 @@ test('/badges supports an optional member and retains archived awarded badges', 
       assert.equal(name, 'Badges');
       return {
         find(filter) {
-          assert.deepEqual(filter, { 'holders.discordId': target.id });
+          assert.deepEqual(filter, { 'holders.discordId': caller.id });
           return {
             sort() { return this; },
             async toArray() {
@@ -100,7 +105,7 @@ test('/badges supports an optional member and retains archived awarded badges', 
                 active: false,
                 imageKey: 'Hoedown Showdown Badges/founding member.png',
                 imageUpdatedAt: new Date(5000),
-                holders: [{ discordId: target.id }]
+                holders: [{ discordId: caller.id }]
               }];
             }
           };
@@ -112,15 +117,24 @@ test('/badges supports an optional member and retains archived awarded badges', 
     env: { ADMIN_PUBLIC_ORIGIN: 'https://service.example.test' },
     async connectHoedownInfoDatabase() { return database; },
     async findMemberProfile(_database, discordId) {
-      assert.equal(discordId, target.id);
-      return { nickname: 'Target Member', username: target.username };
+      assert.equal(discordId, caller.id);
+      return { nickname: 'Test Player', username: caller.username };
+    },
+    async createBadgeCollage(badges) {
+      assert.equal(badges.length, 1);
+      return Buffer.from('mock-collage');
     }
   });
 
-  assert.equal(replies[0].embeds[0].data.title, "Target Member's Badges");
-  assert.equal(replies[0].embeds[1].data.title, 'Founding Member');
+  assert.equal(replies[0].embeds.length, 1);
+  assert.equal(replies[0].embeds[0].data.title, "Test Player's Badges");
+  assert.equal(replies[0].embeds[0].data.fields[0].name, 'Founding Member');
   assert.equal(
-    replies[0].embeds[1].data.image.url,
-    'https://service.example.test/badges/0123456789abcdef01234567/image?v=5000'
+    replies[0].embeds[0].data.image.url,
+    'attachment://badge-collage.png'
   );
+  assert.deepEqual(replies[0].files[0], {
+    attachment: Buffer.from('mock-collage'),
+    name: 'badge-collage.png'
+  });
 });

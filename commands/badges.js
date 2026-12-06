@@ -13,14 +13,23 @@ const {
   getBadgeImageUrl,
   isBadgeImageKey
 } = require('../electron-app/auth-service/badge-image.cjs');
+const {
+  BADGE_COLLAGE_FILENAME,
+  createBadgeCollage
+} = require('./badge-collage');
 
-const BADGES_PER_PAGE = 9;
+const BADGES_PER_PAGE = 8;
 
 function escapeMarkdown(value) {
   return String(value).replace(/([\\_*~`|>])/g, '\\$1');
 }
 
-function buildBadgeProfilePages({ displayName, avatarUrl, badges }) {
+function buildBadgeProfilePages({
+  displayName,
+  avatarUrl,
+  badges,
+  collageAttachmentName = null
+}) {
   const badgePages = [];
   for (let index = 0; index < badges.length; index += BADGES_PER_PAGE) {
     badgePages.push(badges.slice(index, index + BADGES_PER_PAGE));
@@ -28,28 +37,27 @@ function buildBadgeProfilePages({ displayName, avatarUrl, badges }) {
   if (badgePages.length === 0) badgePages.push([]);
 
   return badgePages.map((pageBadges, pageIndex) => {
-    const header = new EmbedBuilder()
+    const embed = new EmbedBuilder()
       .setColor(0x7d8f52)
-      .setTitle(`${escapeMarkdown(displayName)}'s Badges`)
+      .setTitle(`${escapeMarkdown(displayName).slice(0, 245)}'s Badges`)
       .setDescription(badges.length
         ? `${badges.length} badge${badges.length === 1 ? '' : 's'}`
         : 'No badges have been awarded yet.')
       .setFooter({ text: `Page ${pageIndex + 1} of ${badgePages.length}` });
-    if (avatarUrl) header.setThumbnail(avatarUrl);
-
-    const badgeEmbeds = pageBadges.map((badge) => {
-      const embed = new EmbedBuilder()
-        .setColor(0x536044)
-        .setTitle(escapeMarkdown(badge.name || 'Badge'))
-        .setDescription(badge.description
-          ? escapeMarkdown(badge.description)
-          : 'A Hoedown Showdown badge.');
-      if (typeof badge.imageUrl === 'string' && /^https:\/\//.test(badge.imageUrl)) {
-        embed.setImage(badge.imageUrl);
-      }
-      return embed;
-    });
-    return [header, ...badgeEmbeds];
+    if (avatarUrl) embed.setThumbnail(avatarUrl);
+    if (collageAttachmentName) {
+      embed.setImage(`attachment://${collageAttachmentName}`);
+    }
+    if (pageBadges.length) {
+      embed.addFields(pageBadges.map((badge) => ({
+        name: escapeMarkdown(badge.name || 'Badge').slice(0, 128),
+        value: badge.description
+          ? escapeMarkdown(badge.description).slice(0, 512)
+          : 'A Hoedown Showdown badge.',
+        inline: true
+      })));
+    }
+    return embed;
   });
 }
 
@@ -73,10 +81,12 @@ async function executeBadgesCommand(interaction, overrides = {}) {
   const dependencies = {
     connectHoedownInfoDatabase,
     findMemberProfile,
+    createBadgeCollage,
+    fetch: globalThis.fetch,
     env: process.env,
     ...overrides
   };
-  const targetUser = interaction.options.getUser('member') || interaction.user;
+  const targetUser = interaction.user;
   const targetDiscordId = String(targetUser?.id || '');
 
   try {
@@ -113,13 +123,28 @@ async function executeBadgesCommand(interaction, overrides = {}) {
     const avatarUrl = typeof targetUser.displayAvatarURL === 'function'
       ? targetUser.displayAvatarURL({ extension: 'png', size: 256 })
       : '';
-    const pages = buildBadgeProfilePages({ displayName, avatarUrl, badges });
+    const collage = await dependencies.createBadgeCollage(badges, {
+      fetchImpl: dependencies.fetch
+    });
+    const pages = buildBadgeProfilePages({
+      displayName,
+      avatarUrl,
+      badges,
+      collageAttachmentName: collage ? BADGE_COLLAGE_FILENAME : null
+    });
     let activePage = 0;
-    const message = await interaction.editReply({
-      embeds: pages[activePage],
+    const response = {
+      embeds: [pages[activePage]],
       components: createPaginationComponents(activePage, pages.length),
       allowedMentions: { parse: [] }
-    });
+    };
+    if (collage) {
+      response.files = [{
+        attachment: collage,
+        name: BADGE_COLLAGE_FILENAME
+      }];
+    }
+    const message = await interaction.editReply(response);
 
     if (pages.length > 1 && message?.createMessageComponentCollector) {
       const collector = message.createMessageComponentCollector({ time: 15 * 60 * 1000 });
@@ -135,7 +160,7 @@ async function executeBadgesCommand(interaction, overrides = {}) {
           ? Math.min(activePage + 1, pages.length - 1)
           : Math.max(activePage - 1, 0);
         await buttonInteraction.update({
-          embeds: pages[activePage],
+          embeds: [pages[activePage]],
           components: createPaginationComponents(activePage, pages.length),
           allowedMentions: { parse: [] }
         });
@@ -165,11 +190,7 @@ module.exports = {
   buildBadgeProfilePages,
   data: new SlashCommandBuilder()
     .setName('badges')
-    .setDescription("View a member's Hoedown badges.")
-    .addUserOption((option) => option
-      .setName('member')
-      .setDescription('The member whose badges to view; defaults to you.')
-      .setRequired(false)),
+    .setDescription('View your Hoedown badges.'),
   execute: executeBadgesCommand,
   executeBadgesCommand
 };
