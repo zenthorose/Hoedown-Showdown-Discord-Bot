@@ -36,6 +36,15 @@ test('/badges profile pages put a consistent collage and badge details in one em
     required: false,
     autocomplete: true
   }]);
+  const singleBadgePages = buildBadgeProfilePages({
+    displayName: 'Test Member',
+    badges: [{ name: 'Founding Member' }],
+    singleBadgeImageUrl: 'https://badges.example.test/founding-member.png'
+  });
+  assert.equal(
+    singleBadgePages[0].data.image.url,
+    'https://badges.example.test/founding-member.png'
+  );
 });
 
 test('/badges defaults to the caller, validates roster membership, and responds publicly', async () => {
@@ -142,10 +151,8 @@ test('/badges always uses the caller and retains archived awarded badges', async
       assert.equal(discordId, caller.id);
       return { nickname: 'Test Player', username: caller.username };
     },
-    async createBadgeCollage(badges) {
-      assert.equal(badges.length, 1);
-      assert.equal(badges[0].name, 'Founding Member');
-      return Buffer.from('mock-collage');
+    async createBadgeCollage() {
+      assert.fail('A single badge image should not be resized into a collage tile.');
     }
   });
 
@@ -153,14 +160,9 @@ test('/badges always uses the caller and retains archived awarded badges', async
   assert.equal(replies[0].embeds[0].data.title, "Test Player's Badges");
   assert.equal(replies[0].embeds[0].data.fields.length, 1);
   assert.equal(replies[0].embeds[0].data.fields[0].name, 'Founding Member');
-  assert.equal(
-    replies[0].embeds[0].data.image.url,
-    'attachment://badge-collage.png'
-  );
-  assert.deepEqual(replies[0].files[0], {
-    attachment: Buffer.from('mock-collage'),
-    name: 'badge-collage.png'
-  });
+  assert.equal(replies[0].embeds[0].data.image.url,
+    'https://service.example.test/badges/0123456789abcdef01234567/image?v=5000');
+  assert.equal(replies[0].files, undefined);
 });
 
 test('/badges autocomplete suggests only the caller’s matching badges', async () => {

@@ -28,7 +28,8 @@ function buildBadgeProfilePages({
   displayName,
   avatarUrl,
   badges,
-  collageAttachmentName = null
+  collageAttachmentName = null,
+  singleBadgeImageUrl = null
 }) {
   const badgePages = [];
   for (let index = 0; index < badges.length; index += BADGES_PER_PAGE) {
@@ -49,6 +50,8 @@ function buildBadgeProfilePages({
     if (avatarUrl) embed.setThumbnail(avatarUrl);
     if (collageAttachmentName) {
       embed.setImage(`attachment://${collageAttachmentName}`);
+    } else if (singleBadgeImageUrl) {
+      embed.setImage(singleBadgeImageUrl);
     }
     if (pageBadges.length) {
       embed.addFields(pageBadges.map((badge) => ({
@@ -173,14 +176,19 @@ async function executeBadgesCommand(interaction, overrides = {}) {
     const avatarUrl = typeof targetUser.displayAvatarURL === 'function'
       ? targetUser.displayAvatarURL({ extension: 'png', size: 256 })
       : '';
-    const collage = await dependencies.createBadgeCollage(badges, {
-      fetchImpl: dependencies.fetch
-    });
+    const imageUrls = badges
+      .map((badge) => badge.imageUrl)
+      .filter((imageUrl) => typeof imageUrl === 'string' && /^https:\/\//.test(imageUrl));
+    const singleBadgeImageUrl = imageUrls.length === 1 ? imageUrls[0] : null;
+    const collage = imageUrls.length > 1
+      ? await dependencies.createBadgeCollage(badges, { fetchImpl: dependencies.fetch })
+      : null;
     const pages = buildBadgeProfilePages({
       displayName,
       avatarUrl,
       badges,
-      collageAttachmentName: collage ? BADGE_COLLAGE_FILENAME : null
+      collageAttachmentName: collage ? BADGE_COLLAGE_FILENAME : null,
+      singleBadgeImageUrl
     });
     let activePage = 0;
     const response = {

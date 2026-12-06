@@ -116,7 +116,7 @@ async function createBadgeCollage(badges, { fetchImpl = globalThis.fetch } = {})
       width,
       height,
       channels: 4,
-      background: '#25262a'
+      background: { r: 0, g: 0, b: 0, alpha: 0 }
     }
   })
     .composite(tiles.map((input, index) => ({

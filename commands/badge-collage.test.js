@@ -48,10 +48,13 @@ test('badge collage scales differently shaped images into equally sized tiles', 
     }
   });
   const metadata = await sharp(collage).metadata();
+  const { data, info } = await sharp(collage).raw().toBuffer({ resolveWithObject: true });
 
   assert.equal(metadata.format, 'png');
   assert.equal(metadata.width, 256);
   assert.equal(metadata.height, 128);
+  assert.equal(info.channels, 4);
+  assert.equal(data[3], 0);
 });
 
 test('badge collage rejects non-image responses', async () => {
