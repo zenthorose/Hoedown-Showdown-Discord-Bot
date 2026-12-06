@@ -1849,7 +1849,7 @@ test('badge APIs store holder snapshots, award attribution, and image references
       withImage.badge.imageUrl,
       `https://admin.example.test/badges/${badgeId}/image?v=${Date.parse(withImage.badge.updatedAt)}`
     );
-    const initialImageKey = 'Hoedown Showdown Badges/hoedown%20helper.png';
+    const initialImageKey = 'Hoedown Showdown Badges/hoedown helper.png';
     assert.equal(badges.items[0].imageKey, initialImageKey);
     assert.deepEqual(imageOperations[0], {
       action: 'upload',
@@ -1872,7 +1872,7 @@ test('badge APIs store holder snapshots, award attribution, and image references
     });
     assert.equal(renameResponse.status, 200);
     const renamed = await renameResponse.json();
-    const renamedImageKey = 'Hoedown Showdown Badges/community%20helper.png';
+    const renamedImageKey = 'Hoedown Showdown Badges/community helper.png';
     assert.equal(renamed.badge.imageUrl, withImage.badge.imageUrl);
     assert.equal(badges.items[0].imageKey, renamedImageKey);
     assert.deepEqual(imageOperations[1], {

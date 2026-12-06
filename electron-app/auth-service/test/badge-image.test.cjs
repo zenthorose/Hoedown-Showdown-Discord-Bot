@@ -23,13 +23,15 @@ test('badge image validation accepts only supported image signatures and IDs', (
   assert.equal(BADGE_ID_PATTERN.test(BADGE_ID), true);
   assert.equal(
     getBadgeImageKey('Hoedown Helper', 'image/png'),
-    'Hoedown Showdown Badges/hoedown%20helper.png'
+    'Hoedown Showdown Badges/hoedown helper.png'
   );
   assert.equal(isBadgeImageKey(BADGE_ID, `Hoedown Showdown Badges/${BADGE_ID}/image`), true);
   assert.equal(isBadgeImageKey(BADGE_ID,
     `Hoedown Showdown Badges/hoedown-helper-${BADGE_ID}/image`), true);
-  assert.equal(isBadgeImageKey(BADGE_ID, 'Hoedown Showdown Badges/hoedown%20helper'), true);
-  assert.equal(isBadgeImageKey(BADGE_ID, 'Hoedown Showdown Badges/hoedown%20helper.png'), true);
+  assert.equal(isBadgeImageKey(BADGE_ID, 'Hoedown Showdown Badges/hoedown helper.png'), true);
+  assert.equal(isBadgeImageKey(BADGE_ID, 'Hoedown Showdown Badges/hoedown helper'), false);
+  assert.equal(isBadgeImageKey(BADGE_ID, 'Hoedown Showdown Badges/hoedown%20helper'), false);
+  assert.equal(isBadgeImageKey(BADGE_ID, 'Hoedown Showdown Badges/hoedown%20helper.png'), false);
   assert.equal(isBadgeImageKey(BADGE_ID, 'Hoedown Showdown Badges/other/image'), false);
   assert.notEqual(
     getBadgeImageKey('A/B', 'image/png'),

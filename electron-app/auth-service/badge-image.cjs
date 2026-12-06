@@ -24,6 +24,7 @@ function encodeBadgeName(badgeName) {
     throw new TypeError('A badge name is required.');
   }
   const encoded = encodeURIComponent(badgeName.trim().toLowerCase())
+    .replace(/%20/g, ' ')
     .replace(/[!'()*]/g, (character) =>
       `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
   return encoded === '.' || encoded === '..'
@@ -40,10 +41,11 @@ function getBadgeImageKey(badgeName, contentType) {
   return `${BADGE_IMAGE_KEY_PREFIX}/${nameSegment}.${extension}`;
 }
 
-function isEncodedBadgeName(value) {
+function isBadgeNameSegment(value) {
   if (!value) return false;
   try {
-    return encodeBadgeName(decodeURIComponent(value)) === value;
+    const badgeName = decodeURIComponent(value);
+    return encodeBadgeName(badgeName) === value;
   } catch {
     return false;
   }
@@ -56,10 +58,9 @@ function isBadgeImageKey(badgeId, imageKey) {
   if (!imageKey.startsWith(prefix)) return false;
   const nameSegment = imageKey.slice(prefix.length);
   if (!nameSegment.includes('/')) {
-    if (isEncodedBadgeName(nameSegment)) return true;
     return Object.values(BADGE_IMAGE_EXTENSIONS).some((extension) =>
       nameSegment.endsWith(`.${extension}`) &&
-      isEncodedBadgeName(nameSegment.slice(0, -(extension.length + 1)))
+      isBadgeNameSegment(nameSegment.slice(0, -(extension.length + 1)))
     );
   }
   const suffix = `-${badgeId}/image`;
