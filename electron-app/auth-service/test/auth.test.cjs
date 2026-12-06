@@ -1775,6 +1775,9 @@ test('badge APIs store holder snapshots, award attribution, and image references
     async delete(request) {
       imageOperations.push({ action: 'delete', ...request });
     },
+  async copy(request) {
+    imageOperations.push({ action: 'copy', ...request });
+  },
     async get() {
       return {
         ContentType: 'image/png',
@@ -1843,10 +1846,12 @@ test('badge APIs store holder snapshots, award attribution, and image references
       withImage.badge.imageUrl,
       `https://admin.example.test/badges/${badgeId}/image?v=${Date.parse(withImage.badge.updatedAt)}`
     );
-    assert.equal(badges.items[0].imageKey, `Hoedown Showdown Badges/${badgeId}/image`);
+    const initialImageKey = 'Hoedown Showdown Badges/hoedown%20helper';
+    assert.equal(badges.items[0].imageKey, initialImageKey);
     assert.deepEqual(imageOperations[0], {
       action: 'upload',
       badgeId,
+      badgeName: 'Hoedown Helper',
       contentType: 'image/png',
       body: imageBytes
     });
@@ -1854,7 +1859,30 @@ test('badge APIs store holder snapshots, award attribution, and image references
     assert.equal(publicImageResponse.status, 200);
     assert.equal(publicImageResponse.headers.get('content-type'), 'image/png');
     assert.equal(publicImageResponse.headers.get('cache-control'), 'public, max-age=300');
+    assert.equal(publicImageResponse.headers.get('cross-origin-resource-policy'), 'cross-origin');
     assert.deepEqual(Buffer.from(await publicImageResponse.arrayBuffer()), imageBytes);
+
+    const renameResponse = await fetch(`${baseUrl}/api/badges/${badgeId}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ name: 'Community Helper', description: 'Helped the community.' })
+    });
+    assert.equal(renameResponse.status, 200);
+    const renamed = await renameResponse.json();
+    const renamedImageKey = 'Hoedown Showdown Badges/community%20helper';
+    assert.equal(renamed.badge.imageUrl, withImage.badge.imageUrl);
+    assert.equal(badges.items[0].imageKey, renamedImageKey);
+    assert.deepEqual(imageOperations[1], {
+      action: 'copy',
+      badgeId,
+      sourceKey: initialImageKey,
+      destinationKey: renamedImageKey
+    });
+    assert.deepEqual(imageOperations[2], {
+      action: 'delete',
+      badgeId,
+      imageKey: initialImageKey
+    });
 
     const awardResponse = await fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
       method: 'POST',
@@ -1925,7 +1953,11 @@ test('badge APIs store holder snapshots, award attribution, and image references
     });
     assert.equal(deleteResponse.status, 200);
     assert.deepEqual(await deleteResponse.json(), { deleted: true });
-    assert.deepEqual(imageOperations[1], { action: 'delete', badgeId });
+    assert.deepEqual(imageOperations[3], {
+      action: 'delete',
+      badgeId,
+      imageKey: renamedImageKey
+    });
     assert.equal(badges.items.length, 0);
     const badgeAudit = audit.items.filter((event) => event.username === `badge:${badgeId}`);
     assert.deepEqual(badgeAudit.map((event) => event.action), ['badge-delete']);

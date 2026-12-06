@@ -1,13 +1,16 @@
 const {
   DeleteObjectCommand,
+  CopyObjectCommand,
   GetObjectCommand,
   PutObjectCommand,
   S3Client
 } = require('@aws-sdk/client-s3');
 const {
   BADGE_IMAGE_MAX_BYTES,
+  BADGE_ID_PATTERN,
   detectBadgeImageContentType,
-  getBadgeImageKey
+  getBadgeImageKey,
+  isBadgeImageKey
 } = require('./badge-image.cjs');
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
@@ -31,9 +34,10 @@ function createBadgeImageStorage(env = process.env, clientOverride) {
     }
   });
   return {
-    upload: async ({ badgeId, contentType, body }) => {
-      const Key = getBadgeImageKey(badgeId);
-      if (!ALLOWED_IMAGE_TYPES.has(contentType) || !Buffer.isBuffer(body) ||
+    upload: async ({ badgeId, badgeName, contentType, body }) => {
+      const Key = getBadgeImageKey(badgeName);
+      if (!BADGE_ID_PATTERN.test(badgeId || '') ||
+          !ALLOWED_IMAGE_TYPES.has(contentType) || !Buffer.isBuffer(body) ||
           body.length === 0 || body.length > BADGE_IMAGE_MAX_BYTES ||
           detectBadgeImageContentType(body) !== contentType) {
         throw new TypeError('Badge image data is invalid.');
@@ -46,16 +50,29 @@ function createBadgeImageStorage(env = process.env, clientOverride) {
         CacheControl: 'public, max-age=300'
       }));
     },
-    delete: async ({ badgeId }) => {
+    delete: async ({ badgeId, imageKey }) => {
+      if (!isBadgeImageKey(badgeId, imageKey)) throw new TypeError('Badge image key is invalid.');
       await client.send(new DeleteObjectCommand({
         Bucket: R2_BUCKET_NAME,
-        Key: getBadgeImageKey(badgeId)
+        Key: imageKey
       }));
     },
-    get: ({ badgeId }) => client.send(new GetObjectCommand({
-      Bucket: R2_BUCKET_NAME,
-      Key: getBadgeImageKey(badgeId)
-    }))
+    get: ({ badgeId, imageKey }) => {
+      if (!isBadgeImageKey(badgeId, imageKey)) throw new TypeError('Badge image key is invalid.');
+      return client.send(new GetObjectCommand({ Bucket: R2_BUCKET_NAME, Key: imageKey }));
+    },
+    copy: ({ badgeId, sourceKey, destinationKey }) => {
+      if (!isBadgeImageKey(badgeId, sourceKey) ||
+          !isBadgeImageKey(badgeId, destinationKey)) {
+        throw new TypeError('Badge image key is invalid.');
+      }
+      const copySource = `${R2_BUCKET_NAME}/${sourceKey.split('/').map(encodeURIComponent).join('/')}`;
+      return client.send(new CopyObjectCommand({
+        Bucket: R2_BUCKET_NAME,
+        Key: destinationKey,
+        CopySource: copySource
+      }));
+    }
   };
 }
 

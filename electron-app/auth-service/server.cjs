@@ -25,7 +25,8 @@ const {
   BADGE_ID_PATTERN,
   detectBadgeImageContentType,
   getBadgeImageUrl,
-  getBadgeImageKey
+  getBadgeImageKey,
+  isBadgeImageKey
 } = require('./badge-image.cjs');
 const {
   getDefaultNotificationSettings,
@@ -313,8 +314,7 @@ function normalizeBadgeFields(input) {
 
 function serializeBadge(badge, imageOrigin) {
   const id = badge._id instanceof ObjectId ? badge._id.toHexString() : '';
-  const imageKey = typeof badge.imageKey === 'string' &&
-    badge.imageKey === getBadgeImageKey(id);
+  const imageKey = isBadgeImageKey(id, badge.imageKey);
   return {
     id,
     name: badge.name,
@@ -4995,11 +4995,11 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         { _id: new ObjectId(badgeId) },
         { projection: { imageKey: 1 } }
       );
-      if (!badge || badge.imageKey !== getBadgeImageKey(badgeId)) {
+      if (!badge || !isBadgeImageKey(badgeId, badge.imageKey)) {
         return res.status(404).end();
       }
 
-      const image = await badgeImageStorage.get({ badgeId });
+      const image = await badgeImageStorage.get({ badgeId, imageKey: badge.imageKey });
       if (!image?.Body || typeof image.Body.transformToByteArray !== 'function') {
         throw new Error('Badge image object has no readable body.');
       }
@@ -5014,6 +5014,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       res.set({
         'Cache-Control': 'public, max-age=300',
         'Content-Type': contentType,
+        'Cross-Origin-Resource-Policy': 'cross-origin',
         'X-Content-Type-Options': 'nosniff'
       });
       return res.status(200).send(body);
@@ -5108,12 +5109,42 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         return res.status(400).json({ error: error.message });
       }
       const objectId = new ObjectId(badgeId);
+      const currentBadge = await badges.findOne({ _id: objectId });
+      if (!currentBadge) return res.status(404).json({ error: 'Badge was not found.' });
+      const currentImageKey = isBadgeImageKey(badgeId, currentBadge.imageKey)
+        ? currentBadge.imageKey
+        : null;
+      const nameChanged = fields.nameNormalized !== currentBadge.nameNormalized;
+      const nextImageKey = currentImageKey && nameChanged
+        ? getBadgeImageKey(fields.name)
+        : currentImageKey;
+      const moveImage = Boolean(currentImageKey && nextImageKey !== currentImageKey);
+      if (moveImage && !badgeImageStorage) {
+        return res.status(503).json({
+          error: 'Configure R2 credentials before renaming a badge with artwork.'
+        });
+      }
+      if (moveImage) {
+        try {
+          await badgeImageStorage.copy({
+            badgeId,
+            sourceKey: currentImageKey,
+            destinationKey: nextImageKey
+          });
+        } catch (error) {
+          console.error('Badge artwork could not be copied during rename:', error);
+          return res.status(502).json({
+            error: 'Badge artwork could not be moved, so the badge name was not changed.'
+          });
+        }
+      }
       const updatedAt = new Date();
       let result;
       try {
         result = await badges.updateOne({ _id: objectId }, {
           $set: {
             ...fields,
+            ...(moveImage ? { imageKey: nextImageKey } : {}),
             updatedAt,
             updatedBy: {
               discordId: session.user.discordId || '',
@@ -5122,12 +5153,37 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           }
         });
       } catch (error) {
+        if (moveImage) {
+          try {
+            await badgeImageStorage.delete({ badgeId, imageKey: nextImageKey });
+          } catch (cleanupError) {
+            console.error('Copied badge artwork cleanup failed after badge update error:', cleanupError);
+          }
+        }
         if (error?.code === 11000) {
           return res.status(409).json({ error: 'A badge with that name already exists.' });
         }
         throw error;
       }
-      if (!result.matchedCount) return res.status(404).json({ error: 'Badge was not found.' });
+      if (!result.matchedCount) {
+        if (moveImage) {
+          try {
+            await badgeImageStorage.delete({ badgeId, imageKey: nextImageKey });
+          } catch (cleanupError) {
+            console.error('Copied badge artwork cleanup failed after badge disappeared:', cleanupError);
+          }
+        }
+        return res.status(404).json({ error: 'Badge was not found.' });
+      }
+      let artworkCleanupPending = false;
+      if (moveImage) {
+        try {
+          await badgeImageStorage.delete({ badgeId, imageKey: currentImageKey });
+        } catch (error) {
+          artworkCleanupPending = true;
+          console.error('Badge was renamed, but its previous R2 image key could not be removed:', error);
+        }
+      }
       const badge = await badges.findOne({ _id: objectId });
       const auditLogged = await recordBadgeAudit(session.user, 'badge-update', badgeId, {
         name: badge.name
@@ -5135,7 +5191,10 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       noStore(res);
       return res.status(200).json({
         badge: serializeBadge(badge, adminPublicOrigin),
-        auditLogged
+        auditLogged,
+        ...(artworkCleanupPending
+          ? { artworkCleanupWarning: 'Badge was renamed, but the previous R2 image object remains.' }
+          : {})
       });
     } catch (error) {
       return sendError(res, error, 'Team App badge update failed:');
@@ -5158,13 +5217,13 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const badge = await badges.findOne({ _id: objectId });
       if (!badge) return res.status(404).json({ error: 'Badge was not found.' });
 
-      if (badge.imageKey === getBadgeImageKey(badgeId)) {
+      if (isBadgeImageKey(badgeId, badge.imageKey)) {
         if (!badgeImageStorage) {
           return res.status(503).json({
             error: 'Configure R2 credentials before deleting a badge with artwork.'
           });
         }
-        await badgeImageStorage.delete({ badgeId });
+        await badgeImageStorage.delete({ badgeId, imageKey: badge.imageKey });
         imageRemoved = true;
       }
 
@@ -5249,13 +5308,15 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         return res.status(415).json({ error: 'Upload a valid PNG, JPEG, GIF, or WebP image.' });
       }
       const objectId = new ObjectId(badgeId);
-      if (!await badges.findOne({ _id: objectId })) {
+      const badge = await badges.findOne({ _id: objectId });
+      if (!badge) {
         return res.status(404).json({ error: 'Badge was not found.' });
       }
 
       try {
         await badgeImageStorage.upload({
           badgeId,
+          badgeName: badge.name,
           contentType,
           body: req.body
         });
@@ -5266,29 +5327,61 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         });
       }
       const imageUpdatedAt = new Date();
-      const result = await badges.updateOne({ _id: objectId }, {
-        $set: {
-          imageKey: getBadgeImageKey(badgeId),
-          imageUpdatedAt,
-          updatedAt: imageUpdatedAt,
-          updatedBy: {
-            discordId: session.user.discordId || '',
-            username: session.user.username
+      const imageKey = getBadgeImageKey(badge.name);
+      let result;
+      try {
+        result = await badges.updateOne({ _id: objectId }, {
+          $set: {
+            imageKey,
+            imageUpdatedAt,
+            updatedAt: imageUpdatedAt,
+            updatedBy: {
+              discordId: session.user.discordId || '',
+              username: session.user.username
+            }
+          }
+        });
+      } catch (error) {
+        if (isBadgeImageKey(badgeId, badge.imageKey) && badge.imageKey !== imageKey) {
+          try {
+            await badgeImageStorage.delete({ badgeId, imageKey });
+          } catch (cleanupError) {
+            console.error('New badge artwork cleanup failed after database update error:', cleanupError);
           }
         }
-      });
+        throw error;
+      }
       if (!result.matchedCount) {
+        if (isBadgeImageKey(badgeId, badge.imageKey) && badge.imageKey !== imageKey) {
+          try {
+            await badgeImageStorage.delete({ badgeId, imageKey });
+          } catch (cleanupError) {
+            console.error('New badge artwork cleanup failed after badge disappeared:', cleanupError);
+          }
+        }
         return res.status(404).json({ error: 'Badge was removed during image upload.' });
       }
-      const badge = await badges.findOne({ _id: objectId });
+      let artworkCleanupPending = false;
+      if (isBadgeImageKey(badgeId, badge.imageKey) && badge.imageKey !== imageKey) {
+        try {
+          await badgeImageStorage.delete({ badgeId, imageKey: badge.imageKey });
+        } catch (error) {
+          artworkCleanupPending = true;
+          console.error('Badge artwork was replaced, but its previous R2 image key could not be removed:', error);
+        }
+      }
+      const updatedBadge = await badges.findOne({ _id: objectId });
       const auditLogged = await recordBadgeAudit(session.user, 'badge-image-upload', badgeId, {
         contentType,
         sizeBytes: req.body.length
       });
       noStore(res);
       return res.status(200).json({
-        badge: serializeBadge(badge, adminPublicOrigin),
-        auditLogged
+        badge: serializeBadge(updatedBadge, adminPublicOrigin),
+        auditLogged,
+        ...(artworkCleanupPending
+          ? { artworkCleanupWarning: 'New artwork was saved, but the previous R2 image object remains.' }
+          : {})
       });
     } catch (error) {
       return sendError(res, error, 'Team App badge image update failed:');

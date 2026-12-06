@@ -13,9 +13,39 @@ const IMAGE_SIGNATURES = [
     bytes.subarray(8, 12).toString('ascii') === 'WEBP' }
 ];
 
-function getBadgeImageKey(badgeId) {
-  if (!BADGE_ID_PATTERN.test(badgeId || '')) throw new TypeError('A valid badge ID is required.');
-  return `${BADGE_IMAGE_KEY_PREFIX}/${badgeId}/image`;
+function encodeBadgeName(badgeName) {
+  if (typeof badgeName !== 'string' || !badgeName.trim()) {
+    throw new TypeError('A badge name is required.');
+  }
+  const encoded = encodeURIComponent(badgeName.trim().toLowerCase())
+    .replace(/[!'()*]/g, (character) =>
+      `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+  return encoded === '.' || encoded === '..'
+    ? encoded.replace(/\./g, '%2E')
+    : encoded;
+}
+
+function getBadgeImageKey(badgeName) {
+  return `${BADGE_IMAGE_KEY_PREFIX}/${encodeBadgeName(badgeName)}`;
+}
+
+function isBadgeImageKey(badgeId, imageKey) {
+  if (!BADGE_ID_PATTERN.test(badgeId || '') || typeof imageKey !== 'string') return false;
+  if (imageKey === `${BADGE_IMAGE_KEY_PREFIX}/${badgeId}/image`) return true;
+  const prefix = `${BADGE_IMAGE_KEY_PREFIX}/`;
+  if (!imageKey.startsWith(prefix)) return false;
+  const nameSegment = imageKey.slice(prefix.length);
+  if (!nameSegment.includes('/')) {
+    try {
+      return encodeBadgeName(decodeURIComponent(nameSegment)) === nameSegment;
+    } catch {
+      return false;
+    }
+  }
+  const suffix = `-${badgeId}/image`;
+  if (!imageKey.endsWith(suffix)) return false;
+  const slug = imageKey.slice(prefix.length, -suffix.length);
+  return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug);
 }
 
 function getBadgeImageOrigin(value) {
@@ -54,5 +84,6 @@ module.exports = {
   detectBadgeImageContentType,
   getBadgeImageKey,
   getBadgeImageOrigin,
-  getBadgeImageUrl
+  getBadgeImageUrl,
+  isBadgeImageKey
 };

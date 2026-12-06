@@ -9,9 +9,9 @@ const { connectHoedownInfoDatabase } = require('../database/hoedownInfo');
 const { getBadgesCollection } = require('../database/badges');
 const { findMemberProfile } = require('../database/memberListImport');
 const {
-  getBadgeImageKey,
   getBadgeImageOrigin,
-  getBadgeImageUrl
+  getBadgeImageUrl,
+  isBadgeImageKey
 } = require('../electron-app/auth-service/badge-image.cjs');
 
 const BADGES_PER_PAGE = 9;
@@ -104,7 +104,7 @@ async function executeBadgesCommand(interaction, overrides = {}) {
         : '';
       return {
         ...badge,
-        imageUrl: badge.imageKey === getBadgeImageKey(badgeId)
+        imageUrl: isBadgeImageKey(badgeId, badge.imageKey)
           ? getBadgeImageUrl(imageOrigin, badgeId, badge.imageUpdatedAt)
           : null
       };

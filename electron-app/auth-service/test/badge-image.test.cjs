@@ -6,7 +6,8 @@ const {
   detectBadgeImageContentType,
   getBadgeImageKey,
   getBadgeImageOrigin,
-  getBadgeImageUrl
+  getBadgeImageUrl,
+  isBadgeImageKey
 } = require('../badge-image.cjs');
 
 const BADGE_ID = '0123456789abcdef01234567';
@@ -20,8 +21,17 @@ test('badge image origin accepts secure service origins and local development', 
 
 test('badge image validation accepts only supported image signatures and IDs', () => {
   assert.equal(BADGE_ID_PATTERN.test(BADGE_ID), true);
-  assert.equal(getBadgeImageKey(BADGE_ID), `Hoedown Showdown Badges/${BADGE_ID}/image`);
-  assert.throws(() => getBadgeImageKey('../outside'), /valid badge ID/);
+  assert.equal(
+    getBadgeImageKey('Hoedown Helper'),
+    'Hoedown Showdown Badges/hoedown%20helper'
+  );
+  assert.equal(isBadgeImageKey(BADGE_ID, `Hoedown Showdown Badges/${BADGE_ID}/image`), true);
+  assert.equal(isBadgeImageKey(BADGE_ID,
+    `Hoedown Showdown Badges/hoedown-helper-${BADGE_ID}/image`), true);
+  assert.equal(isBadgeImageKey(BADGE_ID, 'Hoedown Showdown Badges/hoedown%20helper'), true);
+  assert.equal(isBadgeImageKey(BADGE_ID, 'Hoedown Showdown Badges/other/image'), false);
+  assert.notEqual(getBadgeImageKey('A/B'), getBadgeImageKey('A B'));
+  assert.throws(() => getBadgeImageKey(''), /badge name is required/);
   assert.equal(detectBadgeImageContentType(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), 'image/png');
   assert.equal(detectBadgeImageContentType(Buffer.from([0xff, 0xd8, 0xff])), 'image/jpeg');
   assert.equal(detectBadgeImageContentType(Buffer.from('GIF89a')), 'image/gif');
