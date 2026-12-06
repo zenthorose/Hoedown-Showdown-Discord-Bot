@@ -2,7 +2,8 @@ const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
-  EmbedBuilder
+  EmbedBuilder,
+  StringSelectMenuBuilder
 } = require('discord.js');
 const { SlashCommandBuilder } = require('@discordjs/builders');
 const { connectHoedownInfoDatabase } = require('../database/hoedownInfo');
@@ -19,6 +20,9 @@ const {
 } = require('./badge-collage');
 
 const BADGES_PER_PAGE = 8;
+const BADGES_PER_SELECTION_PAGE = 24;
+const ALL_BADGES_VALUE = 'all';
+const BADGE_SELECTION_PROMPT = 'Choose a badge to show, or select All badges (collage).';
 
 function escapeMarkdown(value) {
   return String(value).replace(/([\\_*~`|>])/g, '\\$1');
@@ -82,6 +86,44 @@ function createPaginationComponents(page, pageCount) {
   )];
 }
 
+function createBadgeSelectionComponents(badges, page) {
+  const pageCount = Math.ceil(badges.length / BADGES_PER_SELECTION_PAGE);
+  const pageBadges = badges.slice(
+    page * BADGES_PER_SELECTION_PAGE,
+    (page + 1) * BADGES_PER_SELECTION_PAGE
+  );
+  const selectMenu = new StringSelectMenuBuilder()
+    .setCustomId('badges-select')
+    .setPlaceholder('Choose a badge')
+    .addOptions(
+      {
+        label: 'All badges (collage)',
+        value: ALL_BADGES_VALUE,
+        description: 'Show all your badges together.'
+      },
+      ...pageBadges.map((badge) => ({
+        label: String(badge.name || 'Badge').slice(0, 100),
+        value: badge.badgeId
+      }))
+    );
+  const components = [new ActionRowBuilder().addComponents(selectMenu)];
+  if (pageCount > 1) {
+    components.push(new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId('badges-selection-previous')
+        .setLabel('Previous')
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(page <= 0),
+      new ButtonBuilder()
+        .setCustomId('badges-selection-next')
+        .setLabel('Next')
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(page >= pageCount - 1)
+    ));
+  }
+  return components;
+}
+
 async function findOwnedBadgeRecords(database, discordId) {
   const badgeCollection = await getBadgesCollection(database);
   const records = await badgeCollection.find({ 'holders.discordId': discordId })
@@ -100,30 +142,143 @@ function getBadgeId(badge) {
   return typeof badge._id === 'string' ? badge._id : '';
 }
 
-async function autocompleteBadges(interaction, overrides = {}) {
-  const dependencies = {
-    connectHoedownInfoDatabase,
-    ...overrides
+async function displayBadgeProfile(interaction, {
+  badges,
+  displayName,
+  avatarUrl,
+  dependencies
+}) {
+  const imageUrls = badges
+    .map((badge) => badge.imageUrl)
+    .filter((imageUrl) => typeof imageUrl === 'string' && /^https:\/\//.test(imageUrl));
+  const singleBadgeImageUrl = imageUrls.length === 1 ? imageUrls[0] : null;
+  const collage = imageUrls.length > 1
+    ? await dependencies.createBadgeCollage(badges, { fetchImpl: dependencies.fetch })
+    : null;
+  const pages = buildBadgeProfilePages({
+    displayName,
+    avatarUrl,
+    badges,
+    collageAttachmentName: collage ? BADGE_COLLAGE_FILENAME : null,
+    singleBadgeImageUrl
+  });
+  let activePage = 0;
+  const response = {
+    content: '',
+    embeds: [pages[activePage]],
+    components: createPaginationComponents(activePage, pages.length),
+    allowedMentions: { parse: [] }
   };
-
-  try {
-    const database = await dependencies.connectHoedownInfoDatabase();
-    const discordId = String(interaction.user?.id || '');
-    const focused = String(interaction.options.getFocused() || '').trim().toLowerCase();
-    const records = await findOwnedBadgeRecords(database, discordId);
-    const choices = records
-      .filter((badge) => String(badge.name || '').toLowerCase().includes(focused))
-      .map((badge) => ({
-        name: String(badge.name || 'Badge').slice(0, 100),
-        value: getBadgeId(badge)
-      }))
-      .filter((choice) => choice.value)
-      .slice(0, 25);
-    await interaction.respond(choices);
-  } catch (error) {
-    console.error('Error autocompleting /badges:', error);
-    await interaction.respond([]);
+  if (collage) {
+    response.files = [{
+      attachment: collage,
+      name: BADGE_COLLAGE_FILENAME
+    }];
   }
+  const message = await interaction.editReply(response);
+
+  if (pages.length > 1 && message?.createMessageComponentCollector) {
+    const collector = message.createMessageComponentCollector({ time: 15 * 60 * 1000 });
+    collector.on('collect', async (buttonInteraction) => {
+      if (buttonInteraction.user?.id !== interaction.user.id) {
+        await buttonInteraction.reply({
+          content: 'Only the person who ran `/badges` can change its page.',
+          ephemeral: true
+        });
+        return;
+      }
+      activePage = buttonInteraction.customId === 'badges-next'
+        ? Math.min(activePage + 1, pages.length - 1)
+        : Math.max(activePage - 1, 0);
+      await buttonInteraction.update({
+        embeds: [pages[activePage]],
+        components: createPaginationComponents(activePage, pages.length),
+        allowedMentions: { parse: [] }
+      });
+    });
+    collector.on('end', (_collected, reason) => {
+      if (reason !== 'time') return;
+      interaction.editReply({ components: [] }).catch((error) => {
+        console.error('Could not disable expired /badges pagination controls:', error);
+      });
+    });
+  }
+  return message;
+}
+
+function createBadgeSelectionCollector(interaction, message, badges, profile, dependencies) {
+  if (!message?.createMessageComponentCollector) return;
+
+  const collector = message.createMessageComponentCollector({ time: 15 * 60 * 1000 });
+  let activeSelectionPage = 0;
+  collector.on('collect', async (componentInteraction) => {
+    if (componentInteraction.user?.id !== interaction.user.id) {
+      await componentInteraction.reply({
+        content: 'Only the person who ran `/badges` can choose a badge.',
+        ephemeral: true
+      });
+      return;
+    }
+
+    if (componentInteraction.customId === 'badges-selection-next' ||
+        componentInteraction.customId === 'badges-selection-previous') {
+      activeSelectionPage = componentInteraction.customId === 'badges-selection-next'
+        ? Math.min(activeSelectionPage + 1, Math.ceil(badges.length / BADGES_PER_SELECTION_PAGE) - 1)
+        : Math.max(activeSelectionPage - 1, 0);
+      await componentInteraction.update({
+        content: BADGE_SELECTION_PROMPT,
+        components: createBadgeSelectionComponents(badges, activeSelectionPage),
+        allowedMentions: { parse: [] }
+      });
+      return;
+    }
+
+    if (componentInteraction.customId !== 'badges-select') return;
+    const selectedBadgeId = componentInteraction.values?.[0];
+    const selectedBadges = selectedBadgeId === ALL_BADGES_VALUE
+      ? badges
+      : badges.filter((badge) => badge.badgeId === selectedBadgeId);
+    if (selectedBadges.length === 0) {
+      await componentInteraction.reply({
+        content: 'Please choose one of the badges in the list.',
+        ephemeral: true
+      });
+      return;
+    }
+
+    await componentInteraction.deferUpdate();
+    collector.stop('selected');
+    await interaction.editReply({
+      content: 'Preparing your badge display...',
+      embeds: [],
+      components: [],
+      allowedMentions: { parse: [] }
+    });
+    try {
+      await displayBadgeProfile(interaction, {
+        badges: selectedBadges,
+        ...profile,
+        dependencies
+      });
+    } catch (error) {
+      console.error('Error displaying selected /badges profile:', error);
+      await interaction.editReply({
+        content: 'Badge profiles are temporarily unavailable. Please try again later.',
+        embeds: [],
+        components: [],
+        allowedMentions: { parse: [] }
+      });
+    }
+  });
+  collector.on('end', (_collected, reason) => {
+    if (reason !== 'time') return;
+    interaction.editReply({
+      content: 'Badge selection expired. Run `/badges` again to choose a badge.',
+      components: []
+    }).catch((error) => {
+      console.error('Could not disable expired /badges selection controls:', error);
+    });
+  });
 }
 
 async function executeBadgesCommand(interaction, overrides = {}) {
@@ -150,7 +305,6 @@ async function executeBadgesCommand(interaction, overrides = {}) {
     }
 
     const records = await findOwnedBadgeRecords(database, targetDiscordId);
-    const selectedBadgeId = interaction.options.getString('badge');
     const imageOrigin = getBadgeImageOrigin(dependencies.env.ADMIN_PUBLIC_ORIGIN);
     const awardedBadges = records.map((badge) => {
       const badgeId = getBadgeId(badge);
@@ -161,74 +315,30 @@ async function executeBadgesCommand(interaction, overrides = {}) {
           ? getBadgeImageUrl(imageOrigin, badgeId, badge.imageUpdatedAt)
           : null
       };
-    });
-    const selectedBadge = selectedBadgeId
-      ? awardedBadges.find((badge) => badge.badgeId === selectedBadgeId)
-      : null;
-    if (selectedBadgeId && !selectedBadge) {
-      return interaction.editReply({
-        content: "That badge isn't among your awarded badges.",
-        allowedMentions: { parse: [] }
-      });
-    }
-    const badges = selectedBadge ? [selectedBadge] : awardedBadges;
+    }).filter((badge) => badge.badgeId);
     const displayName = profile.nickname || profile.username || targetUser.username || 'Member';
     const avatarUrl = typeof targetUser.displayAvatarURL === 'function'
       ? targetUser.displayAvatarURL({ extension: 'png', size: 256 })
       : '';
-    const imageUrls = badges
-      .map((badge) => badge.imageUrl)
-      .filter((imageUrl) => typeof imageUrl === 'string' && /^https:\/\//.test(imageUrl));
-    const singleBadgeImageUrl = imageUrls.length === 1 ? imageUrls[0] : null;
-    const collage = imageUrls.length > 1
-      ? await dependencies.createBadgeCollage(badges, { fetchImpl: dependencies.fetch })
-      : null;
-    const pages = buildBadgeProfilePages({
-      displayName,
-      avatarUrl,
-      badges,
-      collageAttachmentName: collage ? BADGE_COLLAGE_FILENAME : null,
-      singleBadgeImageUrl
-    });
-    let activePage = 0;
-    const response = {
-      embeds: [pages[activePage]],
-      components: createPaginationComponents(activePage, pages.length),
-      allowedMentions: { parse: [] }
-    };
-    if (collage) {
-      response.files = [{
-        attachment: collage,
-        name: BADGE_COLLAGE_FILENAME
-      }];
+    if (awardedBadges.length === 0) {
+      const pages = buildBadgeProfilePages({ displayName, avatarUrl, badges: [] });
+      return interaction.editReply({
+        embeds: [pages[0]],
+        components: [],
+        allowedMentions: { parse: [] }
+      });
     }
-    const message = await interaction.editReply(response);
 
-    if (pages.length > 1 && message?.createMessageComponentCollector) {
-      const collector = message.createMessageComponentCollector({ time: 15 * 60 * 1000 });
-      collector.on('collect', async (buttonInteraction) => {
-        if (buttonInteraction.user?.id !== interaction.user.id) {
-          await buttonInteraction.reply({
-            content: 'Only the person who ran `/badges` can change its page.',
-            ephemeral: true
-          });
-          return;
-        }
-        activePage = buttonInteraction.customId === 'badges-next'
-          ? Math.min(activePage + 1, pages.length - 1)
-          : Math.max(activePage - 1, 0);
-        await buttonInteraction.update({
-          embeds: [pages[activePage]],
-          components: createPaginationComponents(activePage, pages.length),
-          allowedMentions: { parse: [] }
-        });
-      });
-      collector.on('end', () => {
-        interaction.editReply({ components: [] }).catch((error) => {
-          console.error('Could not disable expired /badges pagination controls:', error);
-        });
-      });
-    }
+    const message = await interaction.editReply({
+      content: BADGE_SELECTION_PROMPT,
+      embeds: [],
+      components: createBadgeSelectionComponents(awardedBadges, 0),
+      allowedMentions: { parse: [] }
+    });
+    createBadgeSelectionCollector(interaction, message, awardedBadges, {
+      displayName,
+      avatarUrl
+    }, dependencies);
     return message;
   } catch (error) {
     console.error('Error executing /badges:', error);
@@ -245,17 +355,12 @@ async function executeBadgesCommand(interaction, overrides = {}) {
 
 module.exports = {
   BADGES_PER_PAGE,
-  autocompleteBadges,
+  BADGES_PER_SELECTION_PAGE,
   buildBadgeProfilePages,
+  createBadgeSelectionComponents,
   data: new SlashCommandBuilder()
     .setName('badges')
-    .setDescription('View your Hoedown badges.')
-    .addStringOption((option) => option
-      .setName('badge')
-      .setDescription('Choose one of your badges to show; leave blank to show all.')
-      .setRequired(false)
-      .setAutocomplete(true)),
-  autocomplete: autocompleteBadges,
+    .setDescription('View your Hoedown badges.'),
   execute: executeBadgesCommand,
   executeBadgesCommand
 };

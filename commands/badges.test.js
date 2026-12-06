@@ -2,11 +2,60 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
   BADGES_PER_PAGE,
-  autocompleteBadges,
+  BADGES_PER_SELECTION_PAGE,
   buildBadgeProfilePages,
+  createBadgeSelectionComponents,
   data,
   executeBadgesCommand
 } = require('./badges');
+
+function createInteractionHarness(user) {
+  const replies = [];
+  const handlers = {};
+  const collector = {
+    on(event, handler) {
+      handlers[event] = handler;
+      return this;
+    },
+    stop(reason) {
+      if (handlers.end) handlers.end([], reason);
+    }
+  };
+  const message = {
+    createMessageComponentCollector() {
+      return collector;
+    }
+  };
+  const interaction = {
+    user,
+    async deferReply() {},
+    async editReply(response) {
+      replies.push(response);
+      return message;
+    }
+  };
+  return { interaction, replies, handlers };
+}
+
+function createBadgeDatabase(records, expectedDiscordId) {
+  return {
+    listCollections() {
+      return { toArray: async () => [{ name: 'Badges' }] };
+    },
+    collection(name) {
+      assert.equal(name, 'Badges');
+      return {
+        find(filter) {
+          assert.deepEqual(filter, { 'holders.discordId': expectedDiscordId });
+          return {
+            sort() { return this; },
+            async toArray() { return records; }
+          };
+        }
+      };
+    }
+  };
+}
 
 test('/badges profile pages put a consistent collage and badge details in one embed', () => {
   const badges = Array.from({ length: 19 }, (_, index) => ({
@@ -27,15 +76,7 @@ test('/badges profile pages put a consistent collage and badge details in one em
   assert.equal(pages[0].data.footer.text, 'Page 1 of 3');
   assert.ok(pages.every((embed) => embed.data.image.url === 'attachment://badge-collage.png'));
   assert.equal(BADGES_PER_PAGE, 8);
-  assert.deepEqual(data.toJSON().options.map((option) => ({
-    name: option.name,
-    required: option.required,
-    autocomplete: option.autocomplete
-  })), [{
-    name: 'badge',
-    required: false,
-    autocomplete: true
-  }]);
+  assert.deepEqual(data.toJSON().options, []);
   const singleBadgePages = buildBadgeProfilePages({
     displayName: 'Test Member',
     badges: [{ name: 'Founding Member' }],
@@ -47,11 +88,29 @@ test('/badges profile pages put a consistent collage and badge details in one em
   );
 });
 
+test('/badges selection menu includes All and paginates large badge lists', () => {
+  const badges = Array.from({ length: 25 }, (_, index) => ({
+    badgeId: `badge-${index + 1}`,
+    name: `Badge ${index + 1}`
+  }));
+  const firstPage = createBadgeSelectionComponents(badges, 0);
+  const secondPage = createBadgeSelectionComponents(badges, 1);
+  const firstOptions = firstPage[0].toJSON().components[0].options;
+  const secondOptions = secondPage[0].toJSON().components[0].options;
+
+  assert.equal(BADGES_PER_SELECTION_PAGE, 24);
+  assert.equal(firstOptions.length, 25);
+  assert.equal(firstOptions[0].value, 'all');
+  assert.equal(firstOptions[24].value, 'badge-24');
+  assert.deepEqual(secondOptions.map((option) => option.value), ['all', 'badge-25']);
+  assert.equal(secondPage[1].toJSON().components[0].disabled, false);
+  assert.equal(secondPage[1].toJSON().components[1].disabled, true);
+});
+
 test('/badges defaults to the caller, validates roster membership, and responds publicly', async () => {
   const replies = [];
   const interaction = {
     user: { id: '123456789012345678', username: 'test.player' },
-    options: { getString: () => null },
     async deferReply() {},
     async editReply(response) {
       replies.push(response);
@@ -90,60 +149,32 @@ test('/badges defaults to the caller, validates roster membership, and responds 
   assert.deepEqual(replies[0].allowedMentions, { parse: [] });
 });
 
-test('/badges always uses the caller and retains archived awarded badges', async () => {
-  const replies = [];
+test('/badges opens one chooser and shows the selected owned badge', async () => {
   const caller = {
     id: '123456789012345678',
     username: 'test.player',
     displayAvatarURL: () => 'https://cdn.discordapp.com/avatars/123/avatar.png'
   };
-  const interaction = {
-    user: caller,
-    options: {
-      getString(name) {
-        assert.equal(name, 'badge');
-        return '0123456789abcdef01234567';
-      }
-    },
-    async deferReply() {},
-    async editReply(response) {
-      replies.push(response);
-      return response;
-    }
-  };
-  const database = {
-    listCollections() {
-      return { toArray: async () => [{ name: 'Badges' }] };
-    },
-    collection(name) {
-      assert.equal(name, 'Badges');
-      return {
-        find(filter) {
-          assert.deepEqual(filter, { 'holders.discordId': caller.id });
-          return {
-            sort() { return this; },
-            async toArray() {
-              return [{
-                _id: { toHexString: () => '0123456789abcdef01234567' },
-                name: 'Founding Member',
-                description: 'Recognized early community member.',
-                active: false,
-                imageKey: 'Hoedown Showdown Badges/founding member.png',
-                imageUpdatedAt: new Date(5000),
-                holders: [{ discordId: caller.id }]
-              }, {
-                _id: { toHexString: () => '1123456789abcdef01234567' },
-                name: 'Community Helper',
-                description: 'Helped the community.',
-                imageKey: null,
-                holders: [{ discordId: caller.id }]
-              }];
-            }
-          };
-        }
-      };
-    }
-  };
+  const { interaction, replies, handlers } = createInteractionHarness(caller);
+  const database = createBadgeDatabase([{
+    _id: { toHexString: () => '0123456789abcdef01234567' },
+    name: 'Founding Member',
+    description: 'Recognized early community member.',
+    active: false,
+    imageKey: 'Hoedown Showdown Badges/founding member.png',
+    imageUpdatedAt: new Date(5000),
+    holders: [{ discordId: caller.id }]
+  }, {
+    _id: { toHexString: () => '1123456789abcdef01234567' },
+    name: 'Community Helper',
+    description: 'Helped the community.',
+    imageKey: null,
+    holders: [{ discordId: caller.id }]
+  }, {
+    _id: { toHexString: () => '2123456789abcdef01234567' },
+    name: 'Other Member Badge',
+    holders: [{ discordId: '223456789012345678' }]
+  }], caller.id);
   await executeBadgesCommand(interaction, {
     env: { ADMIN_PUBLIC_ORIGIN: 'https://service.example.test' },
     async connectHoedownInfoDatabase() { return database; },
@@ -156,105 +187,97 @@ test('/badges always uses the caller and retains archived awarded badges', async
     }
   });
 
-  assert.equal(replies[0].embeds.length, 1);
-  assert.equal(replies[0].embeds[0].data.title, "Test Player's Badges");
-  assert.equal(replies[0].embeds[0].data.fields.length, 1);
-  assert.equal(replies[0].embeds[0].data.fields[0].name, 'Founding Member');
-  assert.equal(replies[0].embeds[0].data.image.url,
+  assert.equal(replies[0].content, 'Choose a badge to show, or select All badges (collage).');
+  const menuOptions = replies[0].components[0].toJSON().components[0].options;
+  assert.deepEqual(menuOptions.map((option) => option.label), [
+    'All badges (collage)',
+    'Founding Member',
+    'Community Helper'
+  ]);
+  await handlers.collect({
+    user: caller,
+    customId: 'badges-select',
+    values: ['0123456789abcdef01234567'],
+    async deferUpdate() {},
+    async reply(response) { assert.fail(response.content); }
+  });
+
+  assert.equal(replies[2].embeds.length, 1);
+  assert.equal(replies[2].embeds[0].data.title, "Test Player's Badges");
+  assert.equal(replies[2].embeds[0].data.fields.length, 1);
+  assert.equal(replies[2].embeds[0].data.fields[0].name, 'Founding Member');
+  assert.equal(replies[2].embeds[0].data.image.url,
     'https://service.example.test/badges/0123456789abcdef01234567/image?v=5000');
-  assert.equal(replies[0].files, undefined);
+  assert.equal(replies[2].files, undefined);
 });
 
-test('/badges autocomplete suggests only the caller’s matching badges', async () => {
-  const callerId = '123456789012345678';
-  const records = [{
+test('/badges All choice builds a collage from every owned badge image', async () => {
+  const caller = { id: '123456789012345678', username: 'test.player' };
+  const { interaction, replies, handlers } = createInteractionHarness(caller);
+  const database = createBadgeDatabase([{
     _id: { toHexString: () => '0123456789abcdef01234567' },
     name: 'Founding Member',
-    nameNormalized: 'founding member',
-    holders: [{ discordId: callerId }]
+    imageKey: 'Hoedown Showdown Badges/founding member.png',
+    holders: [{ discordId: caller.id }]
   }, {
     _id: { toHexString: () => '1123456789abcdef01234567' },
     name: 'Community Helper',
-    nameNormalized: 'community helper',
-    holders: [{ discordId: callerId }]
-  }, {
-    _id: { toHexString: () => '2123456789abcdef01234567' },
-    name: 'Founding Member',
-    nameNormalized: 'founding member',
-    holders: [{ discordId: '223456789012345678' }]
-  }];
-  const choices = [];
-  const database = {
-    listCollections() {
-      return { toArray: async () => [{ name: 'Badges' }] };
-    },
-    collection(name) {
-      assert.equal(name, 'Badges');
-      return {
-        find(filter) {
-          assert.deepEqual(filter, { 'holders.discordId': callerId });
-          return {
-            sort() { return this; },
-            async toArray() { return records; }
-          };
-        }
-      };
+    imageKey: 'Hoedown Showdown Badges/community helper.png',
+    holders: [{ discordId: caller.id }]
+  }], caller.id);
+  await executeBadgesCommand(interaction, {
+    env: { ADMIN_PUBLIC_ORIGIN: 'https://service.example.test' },
+    async connectHoedownInfoDatabase() { return database; },
+    async findMemberProfile() { return { username: caller.username }; },
+    async createBadgeCollage(badges) {
+      assert.equal(badges.length, 2);
+      return Buffer.from('mock-collage');
     }
-  };
-  await autocompleteBadges({
-    user: { id: callerId },
-    options: { getFocused: () => 'found' },
-    async respond(results) { choices.push(...results); }
-  }, {
-    async connectHoedownInfoDatabase() { return database; }
+  });
+  await handlers.collect({
+    user: caller,
+    customId: 'badges-select',
+    values: ['all'],
+    async deferUpdate() {},
+    async reply(response) { assert.fail(response.content); }
   });
 
-  assert.deepEqual(choices, [{
-    name: 'Founding Member',
-    value: '0123456789abcdef01234567'
-  }]);
+  assert.equal(replies[2].embeds[0].data.fields.length, 2);
+  assert.equal(replies[2].embeds[0].data.image.url, 'attachment://badge-collage.png');
+  assert.deepEqual(replies[2].files[0], {
+    attachment: Buffer.from('mock-collage'),
+    name: 'badge-collage.png'
+  });
 });
 
-test('/badges rejects a selected badge that is not owned by the caller', async () => {
-  const callerId = '123456789012345678';
-  const replies = [];
-  const database = {
-    listCollections() {
-      return { toArray: async () => [{ name: 'Badges' }] };
-    },
-    collection() {
-      return {
-        find(filter) {
-          assert.deepEqual(filter, { 'holders.discordId': callerId });
-          return {
-            sort() { return this; },
-            async toArray() {
-              return [{
-                _id: { toHexString: () => '2123456789abcdef01234567' },
-                name: "Someone Else's Badge",
-                holders: [{ discordId: '223456789012345678' }]
-              }];
-            }
-          };
-        }
-      };
-    }
-  };
-  await executeBadgesCommand({
-    user: { id: callerId, username: 'test.player' },
-    options: { getString: () => '2123456789abcdef01234567' },
-    async deferReply() {},
-    async editReply(response) {
-      replies.push(response);
-      return response;
-    }
+test('/badges chooser excludes badges owned by other members', async () => {
+  const caller = { id: '123456789012345678', username: 'test.player' };
+  const { interaction, replies, handlers } = createInteractionHarness(caller);
+  const database = createBadgeDatabase([{
+    _id: { toHexString: () => '0123456789abcdef01234567' },
+    name: 'Caller Badge',
+    holders: [{ discordId: caller.id }]
   }, {
+    _id: { toHexString: () => '2123456789abcdef01234567' },
+    name: 'Someone Else Badge',
+    holders: [{ discordId: '223456789012345678' }]
+  }], caller.id);
+  await executeBadgesCommand(interaction, {
     async connectHoedownInfoDatabase() { return database; },
-    async findMemberProfile() { return { username: 'test.player' }; },
-    async createBadgeCollage() {
-      assert.fail('The collage must not be built for an unowned badge.');
-    }
+    async findMemberProfile() { return { username: caller.username }; }
   });
 
-  assert.equal(replies[0].content, "That badge isn't among your awarded badges.");
+  const choices = replies[0].components[0].toJSON().components[0].options;
+  assert.deepEqual(choices.map((option) => option.value), [
+    'all',
+    '0123456789abcdef01234567'
+  ]);
+  const componentReplies = [];
+  await handlers.collect({
+    user: caller,
+    customId: 'badges-select',
+    values: ['2123456789abcdef01234567'],
+    async reply(response) { componentReplies.push(response); }
+  });
+  assert.equal(componentReplies[0].ephemeral, true);
 });
