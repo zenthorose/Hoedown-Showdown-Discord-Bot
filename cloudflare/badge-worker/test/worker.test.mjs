@@ -25,6 +25,9 @@ function environment() {
       async get(key) {
         const item = items.get(key);
         return item ? { ...item, body: item.value } : null;
+      },
+      async delete(key) {
+        items.delete(key);
       }
     }
   };
@@ -44,7 +47,7 @@ test('worker stores and serves only a validated, authorized badge image', async 
     body: PNG
   }), env);
   assert.equal(upload.status, 200);
-  assert.ok(env.items.has(`badges/${BADGE_ID}/image`));
+  assert.ok(env.items.has(`Hoedown Showdown Badges/${BADGE_ID}/image`));
   const image = await worker.fetch(new Request(`https://badges.test/badges/${BADGE_ID}/image`), env);
   assert.equal(image.status, 200);
   assert.equal(image.headers.get('Content-Type'), 'image/png');
@@ -99,12 +102,30 @@ test('worker rejects expired, invalid, oversized, and out-of-prefix requests', a
   assert.equal(env.items.size, 0);
 });
 
-test('worker does not expose object deletion or arbitrary R2 paths', async () => {
+test('worker deletes only the authenticated badge image and rejects arbitrary R2 paths', async () => {
   const env = environment();
-  env.items.set(`badges/${BADGE_ID}/image`, { value: PNG });
-  const response = await worker.fetch(new Request(`https://badges.test/objects/${BADGE_ID}`, {
+  env.items.set(`Hoedown Showdown Badges/${BADGE_ID}/image`, { value: PNG });
+  const unauthorized = await worker.fetch(new Request(`https://badges.test/badges/${BADGE_ID}/image`, {
     method: 'DELETE',
   }), env);
-  assert.equal(response.status, 404);
+  assert.equal(unauthorized.status, 401);
   assert.equal(env.items.size, 1);
+
+  const authorization = token({
+    action: 'delete',
+    badgeId: BADGE_ID,
+    exp: Math.floor(Date.now() / 1000) + 60
+  });
+  const deleted = await worker.fetch(new Request(`https://badges.test/badges/${BADGE_ID}/image`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${authorization}` }
+  }), env);
+  assert.equal(deleted.status, 200);
+  assert.equal(env.items.size, 0);
+
+  const arbitrary = await worker.fetch(new Request(`https://badges.test/objects/${BADGE_ID}`, {
+    method: 'DELETE'
+  }), env);
+  assert.equal(arbitrary.status, 404);
+  assert.equal(env.items.size, 0);
 });

@@ -42,6 +42,8 @@ let badgesLoaded = false;
 let badgesLoading = false;
 let badgeStatusTarget = null;
 let badgeStatusPending = false;
+let badgeDeleteTarget = null;
+let badgeDeletePending = false;
 const bingoCardDateStates = new Map();
 let avoidRecords = [];
 let avoidsLoaded = false;
@@ -2235,7 +2237,13 @@ function renderBadges() {
     statusButton.dataset.badgeId = badge.id;
     statusButton.dataset.active = String(badge.active === false);
     statusButton.textContent = badge.active === false ? 'Restore badge' : 'Archive badge';
-    cardActions.append(uploadButton, statusButton);
+    const deleteButton = document.createElement('button');
+    deleteButton.type = 'button';
+    deleteButton.className = 'danger';
+    deleteButton.dataset.badgeAction = 'delete';
+    deleteButton.dataset.badgeId = badge.id;
+    deleteButton.textContent = 'Delete badge';
+    cardActions.append(uploadButton, statusButton, deleteButton);
 
     const awardForm = document.createElement('form');
     awardForm.className = 'badge-award-form';
@@ -2425,6 +2433,15 @@ document.getElementById('badges-list').addEventListener('click', (event) => {
     confirmButton.classList.toggle('danger', !active);
     confirmButton.classList.toggle('secondary', active);
     document.getElementById('badge-status-dialog').showModal();
+  } else if (badgeAction === 'delete') {
+    const badge = badgeRecords.find((item) => item.id === badgeId);
+    if (!badge) return;
+    badgeDeleteTarget = badge;
+    document.getElementById('badge-delete-title').textContent = 'Delete badge permanently?';
+    document.getElementById('badge-delete-message').textContent =
+      `Delete "${badge.name}" and remove all ${badge.holders.length} holder records, related award audit history, and artwork? This cannot be undone.`;
+    document.getElementById('badge-delete-feedback').textContent = '';
+    document.getElementById('badge-delete-dialog').showModal();
   }
 });
 
@@ -2448,8 +2465,11 @@ document.getElementById('confirm-badge-status').addEventListener('click', async 
     if (!result.ok) throw new Error(result.error || 'Could not update the badge status.');
     document.getElementById('badge-status-dialog').close();
     badgeStatusTarget = null;
-    badgesLoaded = false;
-    if (!await loadBadges()) return;
+    badgeRecords = badgeRecords.map((badge) =>
+      badge.id === result.badge.id ? result.badge : badge
+    );
+    badgesLoaded = true;
+    renderBadges();
     const successMessage = target.active ? 'Badge restored.' : 'Badge archived.';
     const auditFailed = result.auditLogged === false;
     setBadgeFeedback(
@@ -2460,6 +2480,34 @@ document.getElementById('confirm-badge-status').addEventListener('click', async 
     statusElement.textContent = error.message || 'Could not update the badge status.';
   } finally {
     badgeStatusPending = false;
+    event.currentTarget.disabled = false;
+  }
+});
+
+document.getElementById('cancel-badge-delete').addEventListener('click', () => {
+  document.getElementById('badge-delete-dialog').close();
+  badgeDeleteTarget = null;
+});
+document.getElementById('confirm-badge-delete').addEventListener('click', async (event) => {
+  if (!badgeDeleteTarget || badgeDeletePending) return;
+  badgeDeletePending = true;
+  event.currentTarget.disabled = true;
+  const statusElement = document.getElementById('badge-delete-feedback');
+  statusElement.textContent = 'Deleting badge and its records…';
+  try {
+    const target = badgeDeleteTarget;
+    const result = await window.hoedown.deleteBadge(target.id);
+    if (!result.ok) throw new Error(result.error || 'Could not delete the badge.');
+    document.getElementById('badge-delete-dialog').close();
+    badgeDeleteTarget = null;
+    badgeRecords = badgeRecords.filter((badge) => badge.id !== target.id);
+    badgesLoaded = true;
+    renderBadges();
+    setBadgeFeedback(`Badge "${target.name}" and its holder records were deleted.`);
+  } catch (error) {
+    statusElement.textContent = error.message || 'Could not delete the badge.';
+  } finally {
+    badgeDeletePending = false;
     event.currentTarget.disabled = false;
   }
 });

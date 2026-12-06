@@ -46,6 +46,7 @@ const {
   restoreDatabaseExport
 } = require('./database-export-restore.cjs');
 const { parseMemberListCsv } = require('../../database/memberListImport');
+const { getBadgesCollection } = require('../../database/badges');
 const { getTeamAccountsCollection } = require('./team-account-collection.cjs');
 const {
   ensureInviteIndexes,
@@ -145,6 +146,7 @@ const MEMBER_ID_PATTERN = /^\d{17,20}$/;
 const BADGE_NAME_MAX_LENGTH = 64;
 const BADGE_DESCRIPTION_MAX_LENGTH = 500;
 const BADGE_HOLDER_LIMIT = 1000;
+const BADGE_IMAGE_KEY_PREFIX = 'Hoedown Showdown Badges';
 const TIC_TAC_TOE_LOBBY_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
 const TIC_TAC_TOE_LOBBY_TTL_MS = 5 * 60 * 1000;
 const BINGO_PLAYER_PAGE_SIZE = 50;
@@ -310,10 +312,14 @@ function normalizeBadgeFields(input) {
   return { name, nameNormalized: name.toLowerCase(), description };
 }
 
+function getBadgeImageKey(badgeId) {
+  return `${BADGE_IMAGE_KEY_PREFIX}/${badgeId}/image`;
+}
+
 function serializeBadge(badge, workerOrigin) {
   const id = badge._id instanceof ObjectId ? badge._id.toHexString() : '';
   const imageKey = typeof badge.imageKey === 'string' &&
-    badge.imageKey === `badges/${id}/image`;
+    badge.imageKey === getBadgeImageKey(id);
   return {
     id,
     name: badge.name,
@@ -5100,6 +5106,76 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.delete('/api/badges/:badgeId', limited(10), async (req, res) => {
+    let imageRemoved = false;
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!badges || !audit || !mongoClient || typeof mongoClient.startSession !== 'function') {
+        return res.status(503).json({ error: 'Badge deletion is not configured.' });
+      }
+      const badgeId = String(req.params.badgeId || '').toLowerCase();
+      if (!BADGE_ID_PATTERN.test(badgeId)) {
+        return res.status(400).json({ error: 'A valid badge ID is required.' });
+      }
+      const objectId = new ObjectId(badgeId);
+      const badge = await badges.findOne({ _id: objectId });
+      if (!badge) return res.status(404).json({ error: 'Badge was not found.' });
+
+      if (badge.imageKey === getBadgeImageKey(badgeId)) {
+        if (!badgeWorkerOrigin || !badgeWorkerSecret) {
+          return res.status(503).json({
+            error: 'Configure the Cloudflare badge image Worker before deleting a badge with artwork.'
+          });
+        }
+        await badgeWorkerRequest({
+          action: 'delete',
+          badgeId,
+          secret: badgeWorkerSecret,
+          origin: badgeWorkerOrigin
+        });
+        imageRemoved = true;
+      }
+
+      const mongoSession = mongoClient.startSession();
+      let deleted = false;
+      try {
+        deleted = await mongoSession.withTransaction(async () => {
+          const result = await badges.deleteOne({ _id: objectId }, { session: mongoSession });
+          if (!result.deletedCount) return false;
+          await audit.deleteMany({ username: `badge:${badgeId}` }, { session: mongoSession });
+          await audit.insertOne(withPermanentAuditTimestamp({
+            actor: 'team-app',
+            actorUsername: session.user.username,
+            actorDiscordId: session.user.discordId || null,
+            action: 'badge-delete',
+            username: `badge:${badgeId}`,
+            at: new Date(),
+            details: {
+              name: badge.name,
+              holderCount: Array.isArray(badge.holders) ? badge.holders.length : 0
+            }
+          }), { session: mongoSession });
+          return true;
+        });
+      } finally {
+        await mongoSession.endSession();
+      }
+      if (!deleted) return res.status(404).json({ error: 'Badge was not found.' });
+
+      noStore(res);
+      return res.status(200).json({ deleted: true });
+    } catch (error) {
+      if (imageRemoved) {
+        console.error('Badge deletion failed after its image was removed:', error);
+        return res.status(500).json({
+          error: 'Badge artwork was deleted, but its badge and holder records could not be removed. Retry deletion.'
+        });
+      }
+      return sendError(res, error, 'Team App badge deletion failed:');
+    }
+  });
+
   const parseBadgeImageBody = express.raw({
     type: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
     limit: BADGE_IMAGE_MAX_BYTES
@@ -5161,7 +5237,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const imageUpdatedAt = new Date();
       const result = await badges.updateOne({ _id: objectId }, {
         $set: {
-          imageKey: `badges/${badgeId}/image`,
+          imageKey: getBadgeImageKey(badgeId),
           imageUpdatedAt,
           updatedAt: imageUpdatedAt,
           updatedBy: {
@@ -8087,7 +8163,7 @@ async function createRuntime({
       .map((entry) => [entry.databaseName, entry]));
     const exportDatabases = [...exportDatabaseMap.values()];
     const members = hoedownDatabase ? hoedownDatabase.collection('Members') : null;
-    const badges = hoedownDatabase ? hoedownDatabase.collection('badges') : null;
+    const badges = hoedownDatabase ? await getBadgesCollection(hoedownDatabase) : null;
     if (badges) {
       await badges.createIndex({ nameNormalized: 1 }, { unique: true });
       await badges.createIndex({ 'holders.discordId': 1 });

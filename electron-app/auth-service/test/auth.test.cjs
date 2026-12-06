@@ -367,7 +367,9 @@ async function withServer(run, options = {}) {
           memberGameResults,
           users,
           memberAccounts,
-          devices
+          devices,
+          audit,
+          badges
         ];
         const snapshots = collections.map((collection) =>
           collection.items.map(cloneTransactionValue));
@@ -1765,7 +1767,7 @@ test('normalizes account names and enforces password requirements', () => {
   assert.equal(validPassword('x'.repeat(73)), false);
 });
 
-test('badge APIs store holder snapshots, award attribution, and image references in HoedownInfo badges', async () => {
+test('badge APIs store holder snapshots, award attribution, and image references in HoedownInfo.Badges', async () => {
   const workerRequests = [];
   const workerSecret = 'badge-worker-test-secret-with-at-least-32-characters';
   await withServer(async ({ baseUrl, password, user, badges, audit }) => {
@@ -1830,6 +1832,7 @@ test('badge APIs store holder snapshots, award attribution, and image references
       withImage.badge.imageUrl,
       `https://badges.example.test/badges/${badgeId}/image?v=${Date.parse(withImage.badge.updatedAt)}`
     );
+    assert.equal(badges.items[0].imageKey, `Hoedown Showdown Badges/${badgeId}/image`);
     assert.equal(workerRequests[0].badgeId, badgeId);
     assert.deepEqual(workerRequests[0].body, imageBytes);
 
@@ -1889,13 +1892,26 @@ test('badge APIs store holder snapshots, award attribution, and image references
     );
     assert.equal(revokeResponse.status, 200);
     assert.deepEqual((await revokeResponse.json()).badge.holders, []);
-    assert.equal(workerRequests.length, 1);
-    assert.equal(badges.items.length, 1);
-    assert.deepEqual(
-      audit.items.filter((event) => event.action.startsWith('badge-'))
-        .map((event) => event.action),
-      ['badge-create', 'badge-image-upload', 'badge-award', 'badge-archive', 'badge-restore', 'badge-revoke']
-    );
+    const reawardResponse = await fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ discordId: '123456789012345678' })
+    });
+    assert.equal(reawardResponse.status, 200);
+
+    const deleteResponse = await fetch(`${baseUrl}/api/badges/${badgeId}`, {
+      method: 'DELETE',
+      headers
+    });
+    assert.equal(deleteResponse.status, 200);
+    assert.deepEqual(await deleteResponse.json(), { deleted: true });
+    assert.equal(workerRequests.length, 2);
+    assert.equal(workerRequests[1].action, 'delete');
+    assert.equal(badges.items.length, 0);
+    const badgeAudit = audit.items.filter((event) => event.username === `badge:${badgeId}`);
+    assert.deepEqual(badgeAudit.map((event) => event.action), ['badge-delete']);
+    assert.equal(Object.hasOwn(badgeAudit[0].details, 'discordId'), false);
+    assert.equal(Object.hasOwn(badgeAudit[0].details, 'displayName'), false);
   }, {
     badgeWorkerOrigin: 'https://badges.example.test',
     badgeWorkerSecret: workerSecret,

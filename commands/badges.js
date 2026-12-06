@@ -6,6 +6,7 @@ const {
 } = require('discord.js');
 const { SlashCommandBuilder } = require('@discordjs/builders');
 const { connectHoedownInfoDatabase } = require('../database/hoedownInfo');
+const { getBadgesCollection } = require('../database/badges');
 const { findMemberProfile } = require('../database/memberListImport');
 const {
   getBadgeImageUrl,
@@ -88,8 +89,8 @@ async function executeBadgesCommand(interaction, overrides = {}) {
       });
     }
 
-    const records = await database.collection('badges')
-      .find({ 'holders.discordId': targetDiscordId })
+    const badgeCollection = await getBadgesCollection(database);
+    const records = await badgeCollection.find({ 'holders.discordId': targetDiscordId })
       .sort({ nameNormalized: 1, _id: 1 })
       .toArray();
     const workerOrigin = getBadgeWorkerOrigin(dependencies.env.BADGE_WORKER_URL);

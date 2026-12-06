@@ -43,6 +43,19 @@ test('renderer DOM references and member invite and password reset UI are wired'
 
   assert.deepEqual(missingIds, []);
   for (const id of [
+    'badge-status-dialog',
+    'badge-delete-dialog',
+    'badge-delete-message',
+    'confirm-badge-delete',
+    'cancel-badge-delete'
+  ]) {
+    assert.ok(html.includes(`id="${id}"`));
+  }
+  assert.match(renderer, /badgeRecords = badgeRecords\.map\(\(badge\) =>\s*badge\.id === result\.badge\.id \? result\.badge : badge/);
+  assert.match(renderer, /window\.hoedown\.deleteBadge\(target\.id\)/);
+  assert.match(preload, /deleteBadge:\s*\(badgeId\)\s*=>\s*ipcRenderer\.invoke\('badges:delete', badgeId\)/);
+  assert.match(main, /ipcMain\.handle\('badges:delete'/);
+  for (const id of [
     'member-app-password-reset-dialog',
     'member-app-password-reset-message',
     'member-app-password-reset-status',

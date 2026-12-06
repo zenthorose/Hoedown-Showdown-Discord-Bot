@@ -1099,6 +1099,21 @@ app.whenReady().then(async () => {
     return result;
   });
 
+  ipcMain.handle('badges:delete', async (event, badgeId) => {
+    if (!BADGE_ID_PATTERN.test(badgeId || '')) {
+      return { ok: false, error: 'Select a valid badge.' };
+    }
+    const result = await callBadgeApi(
+      event,
+      `/api/badges/${encodeURIComponent(badgeId)}`,
+      { method: 'DELETE' }
+    );
+    if (result.ok && result.deleted !== true) {
+      throw new Error('The service did not confirm badge deletion.');
+    }
+    return result;
+  });
+
   ipcMain.handle('badges:upload-image', async (event, badgeId) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
       throw new Error('Untrusted badge image upload request.');

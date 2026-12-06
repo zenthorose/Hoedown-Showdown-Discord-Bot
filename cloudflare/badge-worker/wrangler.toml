@@ -4,4 +4,4 @@ compatibility_date = "2025-01-01"
 
 [[r2_buckets]]
 binding = "BADGES_BUCKET"
-bucket_name = "YOUR_EXISTING_R2_BUCKET"
+bucket_name = "zenthoroseapplications"

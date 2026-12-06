@@ -33,16 +33,25 @@ function detectBadgeImageContentType(bytes) {
   return IMAGE_SIGNATURES.find(({ matches }) => matches(bytes))?.contentType || null;
 }
 
-function createBadgeWorkerToken({ badgeId, contentType, secret, now = Date.now() }) {
+function createBadgeWorkerToken({
+  action = 'upload',
+  badgeId,
+  contentType,
+  secret,
+  now = Date.now()
+}) {
+  const validUpload = action === 'upload' &&
+    IMAGE_SIGNATURES.some((image) => image.contentType === contentType);
+  const validDelete = action === 'delete' && contentType === undefined;
   if (!BADGE_ID_PATTERN.test(badgeId || '') ||
       typeof secret !== 'string' || secret.length < 32 ||
-      !IMAGE_SIGNATURES.some((image) => image.contentType === contentType)) {
+      (!validUpload && !validDelete)) {
     throw new Error('Badge Worker token parameters are invalid.');
   }
   const payload = Buffer.from(JSON.stringify({
-    action: 'upload',
+    action,
     badgeId,
-    contentType,
+    ...(contentType ? { contentType } : {}),
     exp: Math.floor(now / 1000) + 60
   })).toString('base64url');
   const signature = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
@@ -58,6 +67,7 @@ function getBadgeImageUrl(origin, badgeId, updatedAt) {
 }
 
 async function callBadgeWorker({
+  action = 'upload',
   badgeId,
   contentType,
   secret,
@@ -65,14 +75,18 @@ async function callBadgeWorker({
   body,
   fetchImpl = fetch
 }) {
-  const token = createBadgeWorkerToken({ badgeId, contentType, secret });
-  const response = await fetchImpl(new URL(`/upload/${badgeId}`, origin), {
-    method: 'POST',
+  const token = createBadgeWorkerToken({ action, badgeId, contentType, secret });
+  const isDelete = action === 'delete';
+  const response = await fetchImpl(new URL(
+    isDelete ? `/badges/${badgeId}/image` : `/upload/${badgeId}`,
+    origin
+  ), {
+    method: isDelete ? 'DELETE' : 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
-      'Content-Type': contentType
+      ...(!isDelete ? { 'Content-Type': contentType } : {})
     },
-    body
+    ...(!isDelete ? { body } : {})
   });
   if (!response.ok) {
     let responseError = '';

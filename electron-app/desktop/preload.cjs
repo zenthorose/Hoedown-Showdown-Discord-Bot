@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('hoedown', {
   awardBadge: (badgeId, discordId) => ipcRenderer.invoke('badges:award', badgeId, discordId),
   revokeBadge: (badgeId, discordId) => ipcRenderer.invoke('badges:revoke', badgeId, discordId),
   setBadgeActive: (badgeId, active) => ipcRenderer.invoke('badges:set-active', badgeId, active),
+  deleteBadge: (badgeId) => ipcRenderer.invoke('badges:delete', badgeId),
   uploadBadgeImage: (badgeId) => ipcRenderer.invoke('badges:upload-image', badgeId),
   resetMemberAppPassword: (discordId) =>
     ipcRenderer.invoke('members:reset-member-app-password', discordId),

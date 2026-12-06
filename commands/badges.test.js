@@ -32,8 +32,11 @@ test('/badges defaults to the caller, validates roster membership, and responds 
     }
   };
   const database = {
+    listCollections() {
+      return { toArray: async () => [{ name: 'Badges' }] };
+    },
     collection(name) {
-      assert.equal(name, 'badges');
+      assert.equal(name, 'Badges');
       return {
         find(filter) {
           assert.deepEqual(filter, { 'holders.discordId': '123456789012345678' });
@@ -79,8 +82,11 @@ test('/badges supports an optional member and retains archived awarded badges', 
     }
   };
   const database = {
+    listCollections() {
+      return { toArray: async () => [{ name: 'Badges' }] };
+    },
     collection(name) {
-      assert.equal(name, 'badges');
+      assert.equal(name, 'Badges');
       return {
         find(filter) {
           assert.deepEqual(filter, { 'holders.discordId': target.id });
