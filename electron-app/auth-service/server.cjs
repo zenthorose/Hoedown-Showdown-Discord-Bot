@@ -7493,11 +7493,22 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
     try {
       const events = await audit.find(filter, {
-        projection: { _id: 0, actor: 1, action: 1, username: 1, at: 1, details: 1 }
+        projection: {
+          _id: 0,
+          actor: 1,
+          actorUsername: 1,
+          actorDiscordId: 1,
+          action: 1,
+          username: 1,
+          at: 1,
+          details: 1
+        }
       }).sort({ at: -1 }).limit(1001).toArray();
       return res.status(200).json({
         events: events.slice(0, 1000).map((event) => ({
           actor: event.actor,
+          actorUsername: typeof event.actorUsername === 'string' ? event.actorUsername : null,
+          actorDiscordId: typeof event.actorDiscordId === 'string' ? event.actorDiscordId : null,
           action: event.action,
           username: event.username,
           at: event.at instanceof Date ? event.at.toISOString() : null,

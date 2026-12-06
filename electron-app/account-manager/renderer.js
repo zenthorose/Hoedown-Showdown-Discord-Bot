@@ -176,6 +176,17 @@ function formatAuditDetails(entry) {
   ).join('\n');
 }
 
+function formatAuditActor(entry) {
+  const username = typeof entry.actorUsername === 'string' ? entry.actorUsername.trim() : '';
+  const discordId = typeof entry.actorDiscordId === 'string' ? entry.actorDiscordId.trim() : '';
+  const identity = [
+    username,
+    discordId ? `Discord ID ${discordId}` : ''
+  ].filter(Boolean).join(' · ');
+  const source = entry.actor === 'team-app' ? 'Team App' : entry.actor;
+  return identity ? `${identity}${source ? ` (${source})` : ''}` : source || '';
+}
+
 function addCell(row, value) {
   const cell = document.createElement('td');
   cell.textContent = value == null ? '' : String(value);
@@ -425,7 +436,7 @@ async function loadAudit(filters = {}) {
       addCell(row, entry.username);
       const details = addCell(row, formatAuditDetails(entry));
       details.className = 'audit-details';
-      addCell(row, entry.actor);
+      addCell(row, formatAuditActor(entry));
       body.appendChild(row);
     }
     byId('audit-truncated').textContent = result.truncated ? 'Showing the latest 1,000 matches.' : '';

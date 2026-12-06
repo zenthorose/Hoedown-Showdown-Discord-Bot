@@ -33,3 +33,11 @@ test('account deletion requires an app-styled confirmation and preserves linked 
   assert.match(renderer, /manageMemberAccount\('delete', username\)/);
   assert.match(renderer, /manageUser\('delete', username\)/);
 });
+
+test('admin activity displays the individual Team App actor for password resets', () => {
+  assert.match(renderer, /function formatAuditActor\(entry\)/);
+  assert.match(renderer, /entry\.actorUsername/);
+  assert.match(renderer, /entry\.actorDiscordId/);
+  assert.match(renderer, /addCell\(row, formatAuditActor\(entry\)\)/);
+  assert.match(html, /<th>Actor<\/th>/);
+});

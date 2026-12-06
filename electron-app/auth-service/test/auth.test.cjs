@@ -3481,10 +3481,21 @@ test('signed-in Team App users can reset linked Member App passwords and revoke 
     const auditEvent = audit.items.find((entry) => entry.action === 'reset-member-app-password');
     assert.equal(auditEvent.actor, 'team-app');
     assert.equal(auditEvent.actorUsername, 'cowboy');
+    assert.equal(auditEvent.actorDiscordId, account.discordId);
     assert.equal(auditEvent.username, account.username);
     assert.equal(auditEvent.details.discordId, account.discordId);
     assert.equal(Object.hasOwn(auditEvent, 'temporaryPassword'), false);
-  }, { memberAccountDocuments: [account] });
+
+    const auditResponse = await fetch(`${baseUrl}/api/admin/audit`, {
+      headers: { authorization: 'Bearer test-admin-session-token-with-sufficient-randomness' }
+    });
+    assert.equal(auditResponse.status, 200);
+    const auditResult = await auditResponse.json();
+    const visibleAuditEvent = auditResult.events.find((event) =>
+      event.action === 'reset-member-app-password');
+    assert.equal(visibleAuditEvent.actorUsername, 'cowboy');
+    assert.equal(visibleAuditEvent.actorDiscordId, account.discordId);
+  }, { memberAccountDocuments: [account], discordId: account.discordId });
 });
 
 test('avoid directory requires a session and returns directional pairs with name fallbacks', async () => {
