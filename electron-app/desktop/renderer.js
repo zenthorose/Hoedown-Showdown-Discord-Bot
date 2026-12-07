@@ -2469,12 +2469,6 @@ function renderBingoPrompts() {
   const activeCount = bingoPrompts.filter((prompt) => prompt.active).length;
   document.getElementById('bingo-prompt-count').textContent =
     `${activeCount} active · ${bingoPrompts.length} total`;
-  setBingoStatus(
-    'bingo-prompts-state',
-    bingoPrompts.length ? '' : 'No Bingo prompts have been added yet.',
-    false,
-    bingoPrompts.length > 0
-  );
   for (const prompt of bingoPrompts) {
     const card = document.createElement('article');
     card.className = 'bingo-prompt-card';
@@ -2511,6 +2505,23 @@ function renderBingoPrompts() {
     card.append(heading, text, controls);
     list.append(card);
   }
+  filterBingoPrompts();
+}
+
+function filterBingoPrompts() {
+  const query = document.getElementById('bingo-prompt-search').value.trim().toLocaleLowerCase();
+  const list = document.getElementById('bingo-prompts-list');
+  let visibleCount = 0;
+  for (const card of list.querySelectorAll('.bingo-prompt-card')) {
+    const prompt = bingoPrompts.find((item) => item.id === card.dataset.bingoPromptId);
+    const matches = Boolean(prompt && prompt.text.toLocaleLowerCase().includes(query));
+    card.hidden = !matches;
+    if (matches) visibleCount += 1;
+  }
+  const message = bingoPrompts.length === 0
+    ? 'No Bingo prompts have been added yet.'
+    : visibleCount === 0 ? 'No prompts match your search.' : '';
+  setBingoStatus('bingo-prompts-state', message, false, Boolean(visibleCount));
 }
 
 function renderBingoCards() {
@@ -2910,6 +2921,7 @@ document.getElementById('bingo-prompt-form').addEventListener('submit', (event) 
   const text = document.getElementById('bingo-prompt-new-text').value;
   void createBingoPrompt(text, document.getElementById('bingo-prompt-create'));
 });
+document.getElementById('bingo-prompt-search').addEventListener('input', filterBingoPrompts);
 document.getElementById('bingo-prompts-list').addEventListener('click', (event) => {
   const button = event.target.closest('button[data-bingo-prompt-action]');
   if (!button) return;
