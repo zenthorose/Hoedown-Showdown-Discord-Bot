@@ -51,8 +51,16 @@ test('renderer DOM references and member invite and password reset UI are wired'
     'bingo-delays-list',
     'bingo-prompt-form',
     'bingo-prompt-search',
+    'bingo-prompt-bulk-toolbar',
+    'bingo-prompt-select-visible',
+    'bingo-prompt-selection-count',
+    'bingo-prompt-save-selected',
+    'bingo-prompt-activate-selected',
+    'bingo-prompt-deactivate-selected',
+    'bingo-prompt-delete-selected',
     'bingo-prompts-list',
-    'bingo-prompt-delete-dialog'
+    'bingo-prompt-delete-dialog',
+    'bingo-prompt-delete-title'
   ]) {
     assert.ok(html.includes(`id="${id}"`));
   }
@@ -70,6 +78,10 @@ test('renderer DOM references and member invite and password reset UI are wired'
   assert.match(renderer, /window\.hoedown\.deleteBingoPrompt\(/);
   assert.match(renderer, /prompt\.text\.toLocaleLowerCase\(\)\.includes\(query\)/);
   assert.match(renderer, /document\.getElementById\('bingo-prompt-search'\)\.addEventListener\('input', filterBingoPrompts\)/);
+  assert.match(renderer, /document\.getElementById\('bingo-prompt-select-visible'\)\.addEventListener\('change'/);
+  assert.match(renderer, /window\.hoedown\.updateBingoPrompt\(\{[\s\S]*?active[\s\S]*?\}\)/);
+  assert.match(renderer, /window\.hoedown\.deleteBingoPrompt\(target\.id\)/);
+  assert.match(renderer, /data-bingo-prompt-bulk-action/);
   assert.match(html, /<section class="badge-catalog" aria-labelledby="badge-catalog-heading">/);
   assert.match(html, /id="badge-catalog-heading">Choose a badge<\/h3>/);
   assert.match(html, /id="badge-selector" class="badge-selector" role="group"/);

@@ -279,13 +279,26 @@
                   <span class="visually-hidden">Search Bingo prompt text</span>
                   <input id="bingo-prompt-search" type="search" placeholder="Search prompt text…" autocomplete="off">
                 </label>
+                <div id="bingo-prompt-bulk-toolbar" class="bingo-prompt-bulk-toolbar">
+                  <label class="bingo-prompt-select-visible">
+                    <input id="bingo-prompt-select-visible" type="checkbox" disabled>
+                    Select visible
+                  </label>
+                  <span id="bingo-prompt-selection-count" class="muted">0 selected</span>
+                  <div class="bingo-prompt-bulk-actions">
+                    <button id="bingo-prompt-save-selected" type="button" data-bingo-prompt-bulk-action="save" disabled>Save selected</button>
+                    <button id="bingo-prompt-activate-selected" type="button" data-bingo-prompt-bulk-action="activate" disabled>Activate selected</button>
+                    <button id="bingo-prompt-deactivate-selected" type="button" data-bingo-prompt-bulk-action="deactivate" disabled>Deactivate selected</button>
+                    <button id="bingo-prompt-delete-selected" type="button" class="danger" data-bingo-prompt-bulk-action="delete" disabled>Delete selected</button>
+                  </div>
+                </div>
                 <p id="bingo-prompts-state" class="members-state" role="status" aria-live="polite">
                   Open Bingo-Cards to load prompts.
                 </p>
                 <div id="bingo-prompts-list" class="bingo-prompts-list"></div>
               </section>
               <dialog id="bingo-prompt-delete-dialog" class="ticket-dialog">
-                <h2>Delete Bingo prompt?</h2>
+                <h2 id="bingo-prompt-delete-title">Delete Bingo prompt?</h2>
                 <p id="bingo-prompt-delete-message"></p>
                 <p id="bingo-prompt-delete-feedback" role="status" aria-live="polite"></p>
                 <div class="ticket-dialog-actions">

@@ -52,8 +52,9 @@ let bingoPrompts = [];
 let bingoCardsLoaded = false;
 let bingoCardsLoading = false;
 let bingoReviewPending = false;
-let bingoPromptDeleteTarget = null;
+let bingoPromptDeleteTargets = [];
 let bingoPromptDeletePending = false;
+let bingoPromptBulkPending = false;
 const bingoCardDateStates = new Map();
 let avoidRecords = [];
 let avoidsLoaded = false;
@@ -2475,6 +2476,13 @@ function renderBingoPrompts() {
     card.dataset.bingoPromptId = prompt.id;
     const heading = document.createElement('h4');
     heading.textContent = prompt.normalizedText.replace(/^prompt-/i, 'Prompt-');
+    const title = document.createElement('div');
+    title.className = 'bingo-prompt-title';
+    const select = document.createElement('input');
+    select.type = 'checkbox';
+    select.className = 'bingo-prompt-select';
+    select.setAttribute('aria-label', `Select ${heading.textContent}`);
+    title.append(select, heading);
     const text = document.createElement('textarea');
     text.className = 'bingo-prompt-edit-text';
     text.maxLength = 500;
@@ -2502,7 +2510,7 @@ function renderBingoPrompts() {
     remove.textContent = 'Delete';
     actions.append(save, remove);
     controls.append(activeLabel, actions);
-    card.append(heading, text, controls);
+    card.append(title, text, controls);
     list.append(card);
   }
   filterBingoPrompts();
@@ -2522,6 +2530,29 @@ function filterBingoPrompts() {
     ? 'No Bingo prompts have been added yet.'
     : visibleCount === 0 ? 'No prompts match your search.' : '';
   setBingoStatus('bingo-prompts-state', message, false, Boolean(visibleCount));
+  updateBingoPromptSelectionControls();
+}
+
+function getSelectedBingoPromptCards() {
+  return [...document.querySelectorAll('#bingo-prompts-list .bingo-prompt-card')]
+    .filter((card) => card.querySelector('.bingo-prompt-select').checked);
+}
+
+function updateBingoPromptSelectionControls() {
+  const selectedCount = getSelectedBingoPromptCards().length;
+  const visibleCards = [...document.querySelectorAll('#bingo-prompts-list .bingo-prompt-card')]
+    .filter((card) => !card.hidden);
+  const visibleSelectedCount = visibleCards
+    .filter((card) => card.querySelector('.bingo-prompt-select').checked).length;
+  const selectVisible = document.getElementById('bingo-prompt-select-visible');
+  selectVisible.checked = visibleCards.length > 0 && visibleSelectedCount === visibleCards.length;
+  selectVisible.indeterminate = visibleSelectedCount > 0 && visibleSelectedCount < visibleCards.length;
+  selectVisible.disabled = visibleCards.length === 0 || bingoPromptBulkPending;
+  document.getElementById('bingo-prompt-selection-count').textContent =
+    `${selectedCount} selected`;
+  for (const button of document.querySelectorAll('[data-bingo-prompt-bulk-action]')) {
+    button.disabled = selectedCount === 0 || bingoPromptBulkPending;
+  }
 }
 
 function renderBingoCards() {
@@ -2628,6 +2659,7 @@ async function createBingoPrompt(text, submitButton) {
 }
 
 async function saveBingoPrompt(card, button) {
+  if (bingoPromptBulkPending) return;
   button.disabled = true;
   setBingoStatus('bingo-prompts-state', 'Saving prompt…');
   try {
@@ -2647,25 +2679,96 @@ async function saveBingoPrompt(card, button) {
   }
 }
 
-async function deleteBingoPrompt(button) {
-  if (!bingoPromptDeleteTarget || bingoPromptDeletePending) return;
-  bingoPromptDeletePending = true;
+async function updateSelectedBingoPrompts(action, button) {
+  const cards = getSelectedBingoPromptCards();
+  if (!cards.length || bingoPromptBulkPending) return;
+  bingoPromptBulkPending = true;
+  updateBingoPromptSelectionControls();
   button.disabled = true;
-  document.getElementById('bingo-prompt-delete-feedback').textContent = 'Deleting prompt…';
+  const failures = [];
+  let savedCount = 0;
   try {
-    const result = await window.hoedown.deleteBingoPrompt(bingoPromptDeleteTarget.id);
-    if (!result.ok) throw new Error(result.error || 'Could not delete the Bingo prompt.');
-    document.getElementById('bingo-prompt-delete-dialog').close();
-    bingoPromptDeleteTarget = null;
+    for (let index = 0; index < cards.length; index += 1) {
+      const card = cards[index];
+      const activeInput = card.querySelector('.bingo-prompt-edit-active');
+      const active = action === 'activate' ? true : action === 'deactivate' ? false : activeInput.checked;
+      setBingoStatus('bingo-prompts-state', `Saving selected prompts (${index + 1} of ${cards.length})…`);
+      try {
+        const result = await window.hoedown.updateBingoPrompt({
+          id: card.dataset.bingoPromptId,
+          text: card.querySelector('.bingo-prompt-edit-text').value,
+          active
+        });
+        if (!result.ok) throw new Error(result.error || 'Could not save the Bingo prompt.');
+        savedCount += 1;
+      } catch (error) {
+        failures.push(error.message || 'Could not save the Bingo prompt.');
+      }
+    }
     bingoCardsLoaded = false;
-    await loadBingoCards();
-    setBingoStatus('bingo-prompts-state', 'Prompt deleted.');
+    if (!await loadBingoCards()) return;
+    if (failures.length) {
+      setBingoStatus(
+        'bingo-prompts-state',
+        `Saved ${savedCount} of ${cards.length} selected prompts. ${failures.length} failed: ${failures[0]}`,
+        true
+      );
+    } else {
+      setBingoStatus('bingo-prompts-state', `Saved ${savedCount} selected prompts.`);
+    }
+  } catch (error) {
+    setBingoStatus('bingo-prompts-state', error.message || 'Could not save the selected prompts.', true);
+  } finally {
+    bingoPromptBulkPending = false;
+    updateBingoPromptSelectionControls();
+  }
+}
+
+async function deleteBingoPrompt(button) {
+  if (!bingoPromptDeleteTargets.length || bingoPromptDeletePending) return;
+  bingoPromptDeletePending = true;
+  bingoPromptBulkPending = true;
+  updateBingoPromptSelectionControls();
+  button.disabled = true;
+  document.getElementById('bingo-prompt-delete-feedback').textContent =
+    `Deleting ${bingoPromptDeleteTargets.length === 1 ? 'prompt' : `${bingoPromptDeleteTargets.length} prompts`}…`;
+  const targets = [...bingoPromptDeleteTargets];
+  const failures = [];
+  let deletedCount = 0;
+  try {
+    for (const target of targets) {
+      try {
+        const result = await window.hoedown.deleteBingoPrompt(target.id);
+        if (!result.ok) throw new Error(result.error || 'Could not delete the Bingo prompt.');
+        deletedCount += 1;
+      } catch (error) {
+        failures.push(error.message || 'Could not delete the Bingo prompt.');
+      }
+    }
+    document.getElementById('bingo-prompt-delete-dialog').close();
+    bingoPromptDeleteTargets = [];
+    bingoCardsLoaded = false;
+    if (!await loadBingoCards()) return;
+    if (failures.length) {
+      setBingoStatus(
+        'bingo-prompts-state',
+        `Deleted ${deletedCount} of ${targets.length} selected prompts. ${failures.length} failed: ${failures[0]}`,
+        true
+      );
+    } else {
+      setBingoStatus(
+        'bingo-prompts-state',
+        `Deleted ${deletedCount} ${deletedCount === 1 ? 'prompt' : 'prompts'}.`
+      );
+    }
   } catch (error) {
     document.getElementById('bingo-prompt-delete-feedback').textContent =
       error.message || 'Could not delete the Bingo prompt.';
   } finally {
     bingoPromptDeletePending = false;
+    bingoPromptBulkPending = false;
     button.disabled = false;
+    updateBingoPromptSelectionControls();
   }
 }
 
@@ -2922,7 +3025,39 @@ document.getElementById('bingo-prompt-form').addEventListener('submit', (event) 
   void createBingoPrompt(text, document.getElementById('bingo-prompt-create'));
 });
 document.getElementById('bingo-prompt-search').addEventListener('input', filterBingoPrompts);
+document.getElementById('bingo-prompt-select-visible').addEventListener('change', (event) => {
+  for (const card of document.querySelectorAll('#bingo-prompts-list .bingo-prompt-card:not([hidden])')) {
+    card.querySelector('.bingo-prompt-select').checked = event.currentTarget.checked;
+  }
+  updateBingoPromptSelectionControls();
+});
+document.getElementById('bingo-prompt-bulk-toolbar').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-bingo-prompt-bulk-action]');
+  if (!button) return;
+  if (button.dataset.bingoPromptBulkAction === 'delete') {
+    const prompts = getSelectedBingoPromptCards()
+      .map((card) => bingoPrompts.find((prompt) => prompt.id === card.dataset.bingoPromptId))
+      .filter(Boolean);
+    if (!prompts.length) return;
+    bingoPromptDeleteTargets = prompts;
+    const count = prompts.length;
+    document.getElementById('bingo-prompt-delete-title').textContent =
+      `Delete ${count} ${count === 1 ? 'Bingo prompt' : 'Bingo prompts'}?`;
+    document.getElementById('bingo-prompt-delete-message').textContent =
+      `Delete ${count} selected ${count === 1 ? 'prompt' : 'prompts'}? Existing member cards keep their saved prompt text.`;
+    document.getElementById('bingo-prompt-delete-feedback').textContent = '';
+    document.getElementById('confirm-bingo-prompt-delete').textContent =
+      `Delete ${count} ${count === 1 ? 'prompt' : 'prompts'}`;
+    document.getElementById('bingo-prompt-delete-dialog').showModal();
+    return;
+  }
+  void updateSelectedBingoPrompts(button.dataset.bingoPromptBulkAction, button);
+});
+document.getElementById('bingo-prompts-list').addEventListener('change', (event) => {
+  if (event.target.matches('.bingo-prompt-select')) updateBingoPromptSelectionControls();
+});
 document.getElementById('bingo-prompts-list').addEventListener('click', (event) => {
+  if (bingoPromptBulkPending) return;
   const button = event.target.closest('button[data-bingo-prompt-action]');
   if (!button) return;
   const card = button.closest('[data-bingo-prompt-id]');
@@ -2932,16 +3067,20 @@ document.getElementById('bingo-prompts-list').addEventListener('click', (event) 
   } else if (button.dataset.bingoPromptAction === 'delete') {
     const prompt = bingoPrompts.find((item) => item.id === card.dataset.bingoPromptId);
     if (!prompt) return;
-    bingoPromptDeleteTarget = prompt;
+    bingoPromptDeleteTargets = [prompt];
+    document.getElementById('bingo-prompt-delete-title').textContent = 'Delete Bingo prompt?';
     document.getElementById('bingo-prompt-delete-message').textContent =
       `Delete ${prompt.normalizedText.replace(/^prompt-/i, 'Prompt-')}? Existing member cards keep their saved prompt text.`;
     document.getElementById('bingo-prompt-delete-feedback').textContent = '';
+    document.getElementById('confirm-bingo-prompt-delete').textContent = 'Delete prompt';
     document.getElementById('bingo-prompt-delete-dialog').showModal();
   }
 });
 document.getElementById('cancel-bingo-prompt-delete').addEventListener('click', () => {
   document.getElementById('bingo-prompt-delete-dialog').close();
-  bingoPromptDeleteTarget = null;
+  bingoPromptDeleteTargets = [];
+  document.getElementById('bingo-prompt-delete-title').textContent = 'Delete Bingo prompt?';
+  document.getElementById('confirm-bingo-prompt-delete').textContent = 'Delete prompt';
 });
 document.getElementById('confirm-bingo-prompt-delete').addEventListener('click', (event) => {
   void deleteBingoPrompt(event.currentTarget);

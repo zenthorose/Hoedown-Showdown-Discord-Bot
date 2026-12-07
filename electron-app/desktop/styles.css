@@ -581,6 +581,14 @@ footer { margin-top: 20px; font-size: 12px; }
 .bingo-prompt-form textarea,
 .bingo-prompt-edit-text { width: 100%; min-width: 0; resize: vertical; }
 .bingo-prompt-search { width: min(100%, 440px); }
+.bingo-prompt-bulk-toolbar,
+.bingo-prompt-bulk-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.bingo-prompt-bulk-toolbar { justify-content: space-between; }
+.bingo-prompt-select-visible,
+.bingo-prompt-title { display: inline-flex; align-items: center; gap: 8px; }
+.bingo-prompt-select-visible,
+.bingo-prompt-select { width: auto; }
+.bingo-prompt-title h4 { margin: 0; color: var(--theme-accent-text); font-size: 13px; }
 .bingo-prompt-card h4 { margin: 0; color: var(--theme-accent-text); font-size: 13px; }
 .bingo-prompt-card[hidden] { display: none; }
 .bingo-prompt-controls { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
