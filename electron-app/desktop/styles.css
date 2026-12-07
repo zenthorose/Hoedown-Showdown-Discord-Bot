@@ -533,6 +533,61 @@ footer { margin-top: 20px; font-size: 12px; }
 .badge-card-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .badge-card-actions .badge-delete-button { background: #a63f3b; }
 .badge-card-actions .badge-delete-button:hover:not(:disabled) { background: #c94c46; }
+.bingo-management-section {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 16px;
+  border: 1px solid var(--theme-border);
+  border-radius: 10px;
+  background: var(--theme-surface);
+}
+.bingo-management-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.bingo-management-header h3 { margin: 0 0 4px; color: var(--theme-accent-text); font-size: 15px; }
+.bingo-management-header p { margin: 0; font-size: 12px; }
+.bingo-suggestions-list,
+.bingo-review-list,
+.bingo-prompts-list { display: grid; gap: 8px; }
+.bingo-suggestion-card,
+.bingo-review-item,
+.bingo-prompt-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  background: var(--theme-background);
+}
+.bingo-suggestion-card { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.bingo-suggestion-content p,
+.bingo-review-item p { margin: 0; }
+.bingo-suggestion-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.bingo-suggestion-content .muted,
+.bingo-review-item .muted { margin-top: 5px; font-size: 11px; }
+.bingo-suggestion-actions,
+.bingo-prompt-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.bingo-review-history { padding-top: 8px; border-top: 1px solid var(--theme-border); }
+.bingo-review-history summary { cursor: pointer; color: var(--theme-accent-text); font-size: 13px; }
+.bingo-review-list { margin-top: 8px; }
+.bingo-review-item { gap: 4px; }
+.bingo-review-item > p:first-child { overflow-wrap: anywhere; white-space: pre-wrap; }
+.bingo-prompt-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.bingo-prompt-form label { grid-column: 1 / -1; color: var(--theme-muted); font-size: 12px; }
+.bingo-prompt-form textarea,
+.bingo-prompt-edit-text { width: 100%; min-width: 0; resize: vertical; }
+.bingo-prompt-card h4 { margin: 0; color: var(--theme-accent-text); font-size: 13px; }
+.bingo-prompt-controls { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.bingo-prompt-active { display: inline-flex; align-items: center; gap: 6px; color: var(--theme-muted); font-size: 12px; }
+.bingo-prompt-active input { width: auto; }
+@media (max-width: 680px) {
+  .bingo-suggestion-card { grid-template-columns: 1fr; }
+  .bingo-suggestion-actions { justify-content: flex-start; }
+}
 .badge-award-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
 .badge-card h4 { margin: 2px 0 -4px; color: var(--theme-accent-text); font-size: 12px; }
 .badge-holder-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }

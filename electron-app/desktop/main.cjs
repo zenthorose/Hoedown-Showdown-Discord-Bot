@@ -633,6 +633,27 @@ app.whenReady().then(async () => {
     }
   };
 
+  const callBingoApi = async (event, route, options = {}) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted Bingo card management request.');
+    }
+    try {
+      if (!sessionToken) sessionToken = await readToken();
+      if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
+      const { response, data } = await requestApi(route, { ...options, token: sessionToken });
+      if (response.status === 401) {
+        await clearToken();
+        const error = data.error || 'Your session expired. Sign in again.';
+        sendStatus({ signedIn: false, error });
+        return { ok: false, error };
+      }
+      if (!response.ok) return { ok: false, error: data.error || 'Bingo card request failed.' };
+      return { ok: true, ...data };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not reach the Bingo card service.' };
+    }
+  };
+
   ipcMain.handle('auth:get-status', async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Untrusted status request.');
     return getCurrentAuthStatus(true);
@@ -1012,6 +1033,91 @@ app.whenReady().then(async () => {
       typeof badge.name !== 'string' || typeof badge.description !== 'string' ||
       !Array.isArray(badge.holders))) {
       throw new Error('The service returned an invalid badge catalog.');
+    }
+    return result;
+  });
+
+  ipcMain.handle('bingo-cards:list', async (event) => {
+    const result = await callBingoApi(event, '/api/bingo/cards');
+    if (!result.ok) return result;
+    if (!Array.isArray(result.suggestions) || !Array.isArray(result.denials) ||
+        !Array.isArray(result.delays) || !Array.isArray(result.prompts) ||
+        result.suggestions.concat(result.denials, result.delays).some((item) =>
+          !item || !/^[a-f0-9]{24}$/i.test(item.id || '') ||
+          typeof item.suggestion !== 'string') ||
+        result.prompts.some((item) => !item ||
+          !/^[a-f0-9]{24}$/i.test(item.id || '') ||
+          typeof item.normalizedText !== 'string' || typeof item.text !== 'string' ||
+          typeof item.active !== 'boolean')) {
+      throw new Error('The service returned invalid Bingo card data.');
+    }
+    return result;
+  });
+
+  ipcMain.handle('bingo-suggestions:review', async (event, input) => {
+    if (!input || !/^[a-f0-9]{24}$/i.test(input.id || '') ||
+        !['approve', 'deny', 'delay'].includes(input.decision)) {
+      return { ok: false, error: 'Select a suggestion and review action.' };
+    }
+    const result = await callBingoApi(
+      event,
+      `/api/bingo/suggestions/${encodeURIComponent(input.id)}/review`,
+      { method: 'POST', body: { decision: input.decision } }
+    );
+    if (result.ok && (result.decision !== input.decision ||
+        (input.decision === 'approve' &&
+          !/^prompt-\d+$/.test(result.promptNormalizedText || '')))) {
+      throw new Error('The service returned an invalid Bingo review result.');
+    }
+    return result;
+  });
+
+  ipcMain.handle('bingo-prompts:create', async (event, input) => {
+    if (!input || typeof input.text !== 'string' ||
+        input.text.trim().length < 1 || input.text.trim().length > 500) {
+      return { ok: false, error: 'Enter a prompt between 1 and 500 characters.' };
+    }
+    const result = await callBingoApi(event, '/api/bingo/prompts', {
+      method: 'POST',
+      body: { text: input.text.trim() }
+    });
+    if (result.ok && (!result.prompt || !/^[a-f0-9]{24}$/i.test(result.prompt.id || '') ||
+        typeof result.prompt.normalizedText !== 'string' || typeof result.prompt.text !== 'string' ||
+        typeof result.prompt.active !== 'boolean')) {
+      throw new Error('The service returned an invalid created Bingo prompt.');
+    }
+    return result;
+  });
+
+  ipcMain.handle('bingo-prompts:update', async (event, input) => {
+    if (!input || !/^[a-f0-9]{24}$/i.test(input.id || '') ||
+        typeof input.text !== 'string' || input.text.trim().length < 1 ||
+        input.text.trim().length > 500 || typeof input.active !== 'boolean') {
+      return { ok: false, error: 'Enter a valid Bingo prompt and status.' };
+    }
+    const result = await callBingoApi(
+      event,
+      `/api/bingo/prompts/${encodeURIComponent(input.id)}`,
+      { method: 'PATCH', body: { text: input.text.trim(), active: input.active } }
+    );
+    if (result.ok && (!result.prompt || result.prompt.id !== input.id ||
+        result.prompt.text !== input.text.trim() || result.prompt.active !== input.active)) {
+      throw new Error('The service returned an invalid updated Bingo prompt.');
+    }
+    return result;
+  });
+
+  ipcMain.handle('bingo-prompts:delete', async (event, promptId) => {
+    if (typeof promptId !== 'string' || !/^[a-f0-9]{24}$/i.test(promptId)) {
+      return { ok: false, error: 'Select a valid Bingo prompt.' };
+    }
+    const result = await callBingoApi(
+      event,
+      `/api/bingo/prompts/${encodeURIComponent(promptId)}`,
+      { method: 'DELETE' }
+    );
+    if (result.ok && result.deleted !== true) {
+      throw new Error('The service did not confirm Bingo prompt deletion.');
     }
     return result;
   });

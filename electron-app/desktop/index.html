@@ -68,9 +68,6 @@
             <button class="nav-item active" type="button" data-tab="members" aria-current="page">
               <span class="nav-icon" aria-hidden="true">👥</span><span>Members</span>
             </button>
-            <button class="nav-item" type="button" data-tab="badges">
-              <span class="nav-icon" aria-hidden="true">🏅</span><span>Badges</span>
-            </button>
             <button class="nav-item" type="button" data-tab="avoids">
               <span class="nav-icon" aria-hidden="true">🚫</span><span>Avoids</span>
             </button>
@@ -79,6 +76,12 @@
             </button>
             <button class="nav-item" type="button" data-tab="tickets">
               <span class="nav-icon" aria-hidden="true">🎟️</span><span>Tickets</span>
+            </button>
+            <button class="nav-item" type="button" data-tab="badges">
+              <span class="nav-icon" aria-hidden="true">🏅</span><span>Badges</span>
+            </button>
+            <button class="nav-item" type="button" data-tab="bingo-cards">
+              <span class="nav-icon" aria-hidden="true">🎱</span><span>Bingo-Cards</span>
             </button>
             <button class="nav-item" type="button" data-tab="settings">
               <span class="nav-icon" aria-hidden="true">⚙️</span><span>Settings</span>
@@ -225,6 +228,65 @@
                 <div class="ticket-dialog-actions">
                   <button id="confirm-badge-delete" class="danger" type="button">Delete badge</button>
                   <button id="cancel-badge-delete" class="secondary" type="button" autofocus>Cancel</button>
+                </div>
+              </dialog>
+            </section>
+            <section id="bingo-cards-view" class="members-view" aria-label="Bingo card suggestions and prompts" hidden>
+              <header class="members-toolbar">
+                <div>
+                  <h2>Bingo Cards</h2>
+                  <p id="bingo-cards-summary" class="muted">Review member suggestions and manage active card prompts.</p>
+                </div>
+                <div class="members-actions">
+                  <button id="refresh-bingo-cards" class="secondary refresh-button" type="button">↻ Refresh</button>
+                </div>
+              </header>
+              <section class="bingo-management-section" aria-labelledby="bingo-suggestions-heading">
+                <header class="bingo-management-header">
+                  <div>
+                    <h3 id="bingo-suggestions-heading">Suggestions</h3>
+                    <p class="muted">Approve to add a prompt, deny, or delay for later review.</p>
+                  </div>
+                  <span id="bingo-suggestion-count" class="muted"></span>
+                </header>
+                <div id="bingo-suggestions-list" class="bingo-suggestions-list"></div>
+                <p id="bingo-suggestions-state" class="members-state" role="status" aria-live="polite">
+                  Open Bingo-Cards to load suggestions.
+                </p>
+                <details class="bingo-review-history">
+                  <summary>Denied suggestions (<span id="bingo-denial-count">0</span>)</summary>
+                  <div id="bingo-denials-list" class="bingo-review-list"></div>
+                </details>
+                <details class="bingo-review-history">
+                  <summary>Delayed suggestions (<span id="bingo-delay-count">0</span>)</summary>
+                  <div id="bingo-delays-list" class="bingo-review-list"></div>
+                </details>
+              </section>
+              <section class="bingo-management-section" aria-labelledby="bingo-prompts-heading">
+                <header class="bingo-management-header">
+                  <div>
+                    <h3 id="bingo-prompts-heading">Prompt pool</h3>
+                    <p class="muted">Edit, activate, deactivate, add, or delete prompts in memberBingoPrompts.</p>
+                  </div>
+                  <span id="bingo-prompt-count" class="muted"></span>
+                </header>
+                <form id="bingo-prompt-form" class="bingo-prompt-form">
+                  <label for="bingo-prompt-new-text">New prompt</label>
+                  <textarea id="bingo-prompt-new-text" maxlength="500" rows="2" required></textarea>
+                  <button id="bingo-prompt-create" type="submit">Add prompt</button>
+                </form>
+                <p id="bingo-prompts-state" class="members-state" role="status" aria-live="polite">
+                  Open Bingo-Cards to load prompts.
+                </p>
+                <div id="bingo-prompts-list" class="bingo-prompts-list"></div>
+              </section>
+              <dialog id="bingo-prompt-delete-dialog" class="ticket-dialog">
+                <h2>Delete Bingo prompt?</h2>
+                <p id="bingo-prompt-delete-message"></p>
+                <p id="bingo-prompt-delete-feedback" role="status" aria-live="polite"></p>
+                <div class="ticket-dialog-actions">
+                  <button id="confirm-bingo-prompt-delete" class="danger" type="button">Delete prompt</button>
+                  <button id="cancel-bingo-prompt-delete" class="secondary" type="button" autofocus>Cancel</button>
                 </div>
               </dialog>
             </section>

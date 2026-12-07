@@ -358,12 +358,19 @@ async function withServer(run, options = {}) {
     };
   }
   const memberBingoPrompts = new MemoryCollection(options.bingoPrompts || []);
+  const bingoCardSuggestions = new MemoryCollection(options.bingoCardSuggestions || []);
+  const bingoCardDenials = new MemoryCollection(options.bingoCardDenialDocuments || []);
+  const bingoCardDelays = new MemoryCollection(options.bingoCardDelayDocuments || []);
   const mongoClient = {
     startSession: () => ({
       withTransaction: async (operation) => {
         const collections = [
           memberBingoPlayers,
           memberBingoCardHistory,
+          memberBingoPrompts,
+          bingoCardSuggestions,
+          bingoCardDenials,
+          bingoCardDelays,
           memberGameResults,
           users,
           memberAccounts,
@@ -443,6 +450,9 @@ async function withServer(run, options = {}) {
     memberBingoPlayers,
     memberBingoCardHistory,
     memberBingoPrompts,
+    bingoCardSuggestions,
+    bingoCardDenials,
+    bingoCardDelays,
     devices,
     audit,
     members,
@@ -511,6 +521,9 @@ async function withServer(run, options = {}) {
       memberBingoPlayers,
       memberBingoCardHistory,
       memberBingoPrompts,
+      bingoCardSuggestions,
+      bingoCardDenials,
+      bingoCardDelays,
       devices,
       adminSessions,
       adminPasskeyTickets,
@@ -2588,6 +2601,147 @@ test('Tic-Tac-Toe lobbies start spectators, enforce role and capacity limits, an
     });
     assert.equal((await noReconnection.json()).lobby, null);
   }, { memberAccountDocuments: accounts });
+});
+
+test('Team App reviews Bingo suggestions and manages the shared prompt pool', async () => {
+  const suggestions = ['approve this prompt', 'deny this prompt', 'delay this prompt'].map(
+    (suggestion, index) => ({
+      _id: new ObjectId(),
+      suggestion,
+      submittedBy: { discordId: `12345678901234567${index}`, username: `member-${index}` },
+      guildId: null,
+      submittedAt: new Date(Date.now() - index * 1000)
+    })
+  );
+  const suggestionIds = suggestions.map((suggestion) => suggestion._id.toHexString());
+  const promptDocuments = [
+    { _id: new ObjectId(), normalizedText: 'prompt-1', text: 'Existing one', active: true },
+    { _id: new ObjectId(), normalizedText: 'prompt-4', text: 'Existing four', active: false }
+  ];
+  await withServer(async ({
+    baseUrl,
+    password,
+    user,
+    bingoCardSuggestions,
+    bingoCardDenials,
+    bingoCardDelays,
+    memberBingoPrompts
+  }) => {
+    user.discordId = '123456789012345678';
+    const device = deviceInfo(
+      '01234567-89ab-42cd-8abc-0123456789ab',
+      '11234567-89ab-42cd-8abc-0123456789ab'
+    );
+    const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'cowboy', password, ...device })
+    });
+    const login = await loginResponse.json();
+    const headers = {
+      authorization: `Bearer ${login.token}`,
+      'content-type': 'application/json'
+    };
+
+    const unauthorized = await fetch(`${baseUrl}/api/bingo/cards`);
+    assert.equal(unauthorized.status, 401);
+
+    const listing = await fetch(`${baseUrl}/api/bingo/cards`, { headers });
+    assert.equal(listing.status, 200);
+    const initialData = await listing.json();
+    assert.deepEqual(initialData.suggestions.map((item) => item.suggestion), [
+      'approve this prompt',
+      'deny this prompt',
+      'delay this prompt'
+    ]);
+    assert.equal(initialData.prompts.length, 2);
+
+    const approve = await fetch(
+      `${baseUrl}/api/bingo/suggestions/${suggestionIds[0]}/review`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ decision: 'approve' })
+      }
+    );
+    assert.equal(approve.status, 200);
+    assert.deepEqual(await approve.json(), {
+      decision: 'approve',
+      promptNormalizedText: 'prompt-5'
+    });
+    const approvedPrompt = memberBingoPrompts.items.find((prompt) =>
+      prompt.normalizedText === 'prompt-5');
+    assert.equal(approvedPrompt.text, 'approve this prompt');
+    assert.equal(approvedPrompt.active, true);
+    assert.equal(approvedPrompt.createdBy.username, 'cowboy');
+    assert.equal(bingoCardSuggestions.items.length, 2);
+
+    const deny = await fetch(
+      `${baseUrl}/api/bingo/suggestions/${suggestionIds[1]}/review`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ decision: 'deny' })
+      }
+    );
+    assert.equal(deny.status, 200);
+    assert.equal(bingoCardDenials.items[0].suggestion, 'deny this prompt');
+    assert.equal(bingoCardDenials.items[0].reviewedBy.username, 'cowboy');
+    assert.equal(bingoCardSuggestions.items.length, 1);
+
+    const delay = await fetch(
+      `${baseUrl}/api/bingo/suggestions/${suggestionIds[2]}/review`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ decision: 'delay' })
+      }
+    );
+    assert.equal(delay.status, 200);
+    assert.equal(bingoCardDelays.items[0].suggestion, 'delay this prompt');
+    assert.equal(bingoCardSuggestions.items.length, 0);
+
+    const invalidPrompt = await fetch(`${baseUrl}/api/bingo/prompts`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ text: '   ' })
+    });
+    assert.equal(invalidPrompt.status, 400);
+
+    const createdResponse = await fetch(`${baseUrl}/api/bingo/prompts`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ text: '  A new   manually added prompt  ' })
+    });
+    assert.equal(createdResponse.status, 201);
+    const created = await createdResponse.json();
+    assert.equal(created.prompt.normalizedText, 'prompt-6');
+    assert.equal(created.prompt.text, 'A new manually added prompt');
+    assert.equal(created.prompt.active, true);
+
+    const updatedResponse = await fetch(`${baseUrl}/api/bingo/prompts/${created.prompt.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ text: 'Updated prompt', active: false })
+    });
+    assert.equal(updatedResponse.status, 200);
+    const updated = await updatedResponse.json();
+    assert.equal(updated.prompt.normalizedText, 'prompt-6');
+    assert.equal(updated.prompt.text, 'Updated prompt');
+    assert.equal(updated.prompt.active, false);
+
+    const deletedResponse = await fetch(`${baseUrl}/api/bingo/prompts/${created.prompt.id}`, {
+      method: 'DELETE',
+      headers
+    });
+    assert.equal(deletedResponse.status, 200);
+    assert.equal(memberBingoPrompts.items.some((prompt) => prompt._id.equals(
+      new ObjectId(created.prompt.id)
+    )), false);
+  }, {
+    bingoCardSuggestions: suggestions,
+    bingoPrompts: promptDocuments
+  });
 });
 
 test('Custom Bingo shares one active lobby and archives completed cards', async () => {

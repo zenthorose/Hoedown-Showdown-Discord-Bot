@@ -45,6 +45,15 @@ let badgeStatusTarget = null;
 let badgeStatusPending = false;
 let badgeDeleteTarget = null;
 let badgeDeletePending = false;
+let bingoSuggestions = [];
+let bingoDenials = [];
+let bingoDelays = [];
+let bingoPrompts = [];
+let bingoCardsLoaded = false;
+let bingoCardsLoading = false;
+let bingoReviewPending = false;
+let bingoPromptDeleteTarget = null;
+let bingoPromptDeletePending = false;
 const bingoCardDateStates = new Map();
 let avoidRecords = [];
 let avoidsLoaded = false;
@@ -145,6 +154,11 @@ const pages = {
     title: 'Badges',
     icon: '🏅',
     description: 'Create Discord badges, upload artwork, and manage member awards.'
+  },
+  'bingo-cards': {
+    title: 'Bingo-Cards',
+    icon: '🎱',
+    description: 'Review Bingo card suggestions and manage the shared prompt pool.'
   },
   avoids: {
     title: 'Avoids',
@@ -2368,6 +2382,282 @@ async function loadBadges() {
   }
 }
 
+function setBingoStatus(elementId, message, isError = false, hidden = false) {
+  const element = document.getElementById(elementId);
+  element.textContent = message || '';
+  element.classList.toggle('error', isError);
+  element.hidden = hidden;
+}
+
+function renderBingoSuggestions() {
+  const list = document.getElementById('bingo-suggestions-list');
+  list.replaceChildren();
+  document.getElementById('bingo-suggestion-count').textContent =
+    `${bingoSuggestions.length} pending`;
+  setBingoStatus(
+    'bingo-suggestions-state',
+    bingoSuggestions.length ? '' : 'No pending suggestions.',
+    false,
+    bingoSuggestions.length > 0
+  );
+  for (const suggestion of bingoSuggestions) {
+    const card = document.createElement('article');
+    card.className = 'bingo-suggestion-card';
+    const content = document.createElement('div');
+    content.className = 'bingo-suggestion-content';
+    const text = document.createElement('p');
+    text.className = 'bingo-suggestion-text';
+    text.textContent = suggestion.suggestion;
+    const submitter = document.createElement('p');
+    submitter.className = 'muted';
+    const submittedAt = suggestion.submittedAt
+      ? new Date(suggestion.submittedAt).toLocaleString()
+      : 'Submission time unavailable';
+    submitter.textContent = `${suggestion.submittedBy?.username || 'Unknown member'} · ${submittedAt}`;
+    content.append(text, submitter);
+    const actions = document.createElement('div');
+    actions.className = 'bingo-suggestion-actions';
+    for (const [decision, label, className] of [
+      ['approve', 'Approve', ''],
+      ['deny', 'Deny', 'danger'],
+      ['delay', 'Delay', 'secondary']
+    ]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = className;
+      button.dataset.bingoSuggestionId = suggestion.id;
+      button.dataset.bingoDecision = decision;
+      button.textContent = label;
+      button.disabled = bingoReviewPending;
+      actions.append(button);
+    }
+    card.append(content, actions);
+    list.append(card);
+  }
+}
+
+function renderBingoReviewHistory(listId, records, countId, emptyMessage) {
+  const list = document.getElementById(listId);
+  list.replaceChildren();
+  document.getElementById(countId).textContent = String(records.length);
+  if (!records.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.textContent = emptyMessage;
+    list.append(empty);
+    return;
+  }
+  for (const record of records) {
+    const item = document.createElement('article');
+    item.className = 'bingo-review-item';
+    const text = document.createElement('p');
+    text.textContent = record.suggestion;
+    const detail = document.createElement('p');
+    detail.className = 'muted';
+    const reviewedAt = record.reviewedAt
+      ? new Date(record.reviewedAt).toLocaleString()
+      : 'Review time unavailable';
+    detail.textContent = `${record.submittedBy?.username || 'Unknown member'} · reviewed by ${record.reviewedBy?.username || 'Unknown staff'} · ${reviewedAt}`;
+    item.append(text, detail);
+    list.append(item);
+  }
+}
+
+function renderBingoPrompts() {
+  const list = document.getElementById('bingo-prompts-list');
+  list.replaceChildren();
+  const activeCount = bingoPrompts.filter((prompt) => prompt.active).length;
+  document.getElementById('bingo-prompt-count').textContent =
+    `${activeCount} active · ${bingoPrompts.length} total`;
+  setBingoStatus(
+    'bingo-prompts-state',
+    bingoPrompts.length ? '' : 'No Bingo prompts have been added yet.',
+    false,
+    bingoPrompts.length > 0
+  );
+  for (const prompt of bingoPrompts) {
+    const card = document.createElement('article');
+    card.className = 'bingo-prompt-card';
+    card.dataset.bingoPromptId = prompt.id;
+    const heading = document.createElement('h4');
+    heading.textContent = prompt.normalizedText.replace(/^prompt-/i, 'Prompt-');
+    const text = document.createElement('textarea');
+    text.className = 'bingo-prompt-edit-text';
+    text.maxLength = 500;
+    text.rows = 2;
+    text.value = prompt.text;
+    const controls = document.createElement('div');
+    controls.className = 'bingo-prompt-controls';
+    const activeLabel = document.createElement('label');
+    activeLabel.className = 'bingo-prompt-active';
+    const active = document.createElement('input');
+    active.type = 'checkbox';
+    active.className = 'bingo-prompt-edit-active';
+    active.checked = prompt.active;
+    activeLabel.append(active, document.createTextNode(' Active'));
+    const actions = document.createElement('div');
+    actions.className = 'bingo-prompt-actions';
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.dataset.bingoPromptAction = 'save';
+    save.textContent = 'Save';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'danger';
+    remove.dataset.bingoPromptAction = 'delete';
+    remove.textContent = 'Delete';
+    actions.append(save, remove);
+    controls.append(activeLabel, actions);
+    card.append(heading, text, controls);
+    list.append(card);
+  }
+}
+
+function renderBingoCards() {
+  renderBingoSuggestions();
+  renderBingoReviewHistory(
+    'bingo-denials-list',
+    bingoDenials,
+    'bingo-denial-count',
+    'No denied suggestions.'
+  );
+  renderBingoReviewHistory(
+    'bingo-delays-list',
+    bingoDelays,
+    'bingo-delay-count',
+    'No delayed suggestions.'
+  );
+  renderBingoPrompts();
+  document.getElementById('bingo-cards-summary').textContent =
+    `${bingoSuggestions.length} pending suggestion${bingoSuggestions.length === 1 ? '' : 's'} · ` +
+    `${bingoPrompts.filter((prompt) => prompt.active).length} active prompt${bingoPrompts.filter((prompt) => prompt.active).length === 1 ? '' : 's'}.`;
+}
+
+async function loadBingoCards() {
+  if (bingoCardsLoading) return false;
+  bingoCardsLoading = true;
+  document.getElementById('refresh-bingo-cards').disabled = true;
+  setBingoStatus('bingo-suggestions-state', 'Loading Bingo suggestions…');
+  setBingoStatus('bingo-prompts-state', 'Loading Bingo prompts…');
+  try {
+    const result = await window.hoedown.getBingoCards();
+    if (!result.ok) throw new Error(result.error || 'Could not load Bingo card data.');
+    bingoSuggestions = result.suggestions;
+    bingoDenials = result.denials;
+    bingoDelays = result.delays;
+    bingoPrompts = result.prompts;
+    bingoCardsLoaded = true;
+    renderBingoCards();
+    return true;
+  } catch (error) {
+    bingoCardsLoaded = false;
+    setBingoStatus(
+      'bingo-suggestions-state',
+      error.message || 'Could not load Bingo suggestions.',
+      true
+    );
+    setBingoStatus(
+      'bingo-prompts-state',
+      error.message || 'Could not load Bingo prompts.',
+      true
+    );
+    return false;
+  } finally {
+    bingoCardsLoading = false;
+    document.getElementById('refresh-bingo-cards').disabled = false;
+  }
+}
+
+async function reviewBingoSuggestion(suggestionId, decision) {
+  if (bingoReviewPending) return;
+  bingoReviewPending = true;
+  renderBingoSuggestions();
+  setBingoStatus(
+    'bingo-suggestions-state',
+    decision === 'approve' ? 'Approving suggestion…' :
+      decision === 'deny' ? 'Denying suggestion…' : 'Delaying suggestion…'
+  );
+  let statusMessage = '';
+  let statusIsError = false;
+  try {
+    const result = await window.hoedown.reviewBingoSuggestion({ id: suggestionId, decision });
+    if (!result.ok) throw new Error(result.error || 'Could not review the Bingo suggestion.');
+    bingoCardsLoaded = false;
+    await loadBingoCards();
+    statusMessage = decision === 'approve'
+      ? `Suggestion approved and added as ${result.promptNormalizedText}.`
+      : decision === 'deny' ? 'Suggestion denied.' : 'Suggestion delayed.';
+  } catch (error) {
+    statusMessage = error.message || 'Could not review the Bingo suggestion.';
+    statusIsError = true;
+  } finally {
+    bingoReviewPending = false;
+    renderBingoSuggestions();
+    if (statusMessage) {
+      setBingoStatus('bingo-suggestions-state', statusMessage, statusIsError);
+    }
+  }
+}
+
+async function createBingoPrompt(text, submitButton) {
+  submitButton.disabled = true;
+  setBingoStatus('bingo-prompts-state', 'Adding prompt…');
+  try {
+    const result = await window.hoedown.createBingoPrompt({ text });
+    if (!result.ok) throw new Error(result.error || 'Could not add the Bingo prompt.');
+    document.getElementById('bingo-prompt-new-text').value = '';
+    bingoCardsLoaded = false;
+    await loadBingoCards();
+    setBingoStatus('bingo-prompts-state', `Added ${result.prompt.normalizedText.replace(/^prompt-/i, 'Prompt-')}.`);
+  } catch (error) {
+    setBingoStatus('bingo-prompts-state', error.message || 'Could not add the Bingo prompt.', true);
+  } finally {
+    submitButton.disabled = false;
+  }
+}
+
+async function saveBingoPrompt(card, button) {
+  button.disabled = true;
+  setBingoStatus('bingo-prompts-state', 'Saving prompt…');
+  try {
+    const result = await window.hoedown.updateBingoPrompt({
+      id: card.dataset.bingoPromptId,
+      text: card.querySelector('.bingo-prompt-edit-text').value,
+      active: card.querySelector('.bingo-prompt-edit-active').checked
+    });
+    if (!result.ok) throw new Error(result.error || 'Could not save the Bingo prompt.');
+    bingoCardsLoaded = false;
+    await loadBingoCards();
+    setBingoStatus('bingo-prompts-state', 'Prompt saved.');
+  } catch (error) {
+    setBingoStatus('bingo-prompts-state', error.message || 'Could not save the Bingo prompt.', true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function deleteBingoPrompt(button) {
+  if (!bingoPromptDeleteTarget || bingoPromptDeletePending) return;
+  bingoPromptDeletePending = true;
+  button.disabled = true;
+  document.getElementById('bingo-prompt-delete-feedback').textContent = 'Deleting prompt…';
+  try {
+    const result = await window.hoedown.deleteBingoPrompt(bingoPromptDeleteTarget.id);
+    if (!result.ok) throw new Error(result.error || 'Could not delete the Bingo prompt.');
+    document.getElementById('bingo-prompt-delete-dialog').close();
+    bingoPromptDeleteTarget = null;
+    bingoCardsLoaded = false;
+    await loadBingoCards();
+    setBingoStatus('bingo-prompts-state', 'Prompt deleted.');
+  } catch (error) {
+    document.getElementById('bingo-prompt-delete-feedback').textContent =
+      error.message || 'Could not delete the Bingo prompt.';
+  } finally {
+    bingoPromptDeletePending = false;
+    button.disabled = false;
+  }
+}
+
 async function performBadgeMutation(button, operation, successMessage) {
   button.disabled = true;
   setBadgeFeedback('Saving badge changes…');
@@ -2606,6 +2896,45 @@ document.getElementById('confirm-badge-delete').addEventListener('click', async 
   }
 });
 
+document.getElementById('refresh-bingo-cards').addEventListener('click', () => {
+  bingoCardsLoaded = false;
+  void loadBingoCards();
+});
+document.getElementById('bingo-suggestions-list').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-bingo-suggestion-id]');
+  if (!button || bingoReviewPending) return;
+  void reviewBingoSuggestion(button.dataset.bingoSuggestionId, button.dataset.bingoDecision);
+});
+document.getElementById('bingo-prompt-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const text = document.getElementById('bingo-prompt-new-text').value;
+  void createBingoPrompt(text, document.getElementById('bingo-prompt-create'));
+});
+document.getElementById('bingo-prompts-list').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-bingo-prompt-action]');
+  if (!button) return;
+  const card = button.closest('[data-bingo-prompt-id]');
+  if (!card) return;
+  if (button.dataset.bingoPromptAction === 'save') {
+    void saveBingoPrompt(card, button);
+  } else if (button.dataset.bingoPromptAction === 'delete') {
+    const prompt = bingoPrompts.find((item) => item.id === card.dataset.bingoPromptId);
+    if (!prompt) return;
+    bingoPromptDeleteTarget = prompt;
+    document.getElementById('bingo-prompt-delete-message').textContent =
+      `Delete ${prompt.normalizedText.replace(/^prompt-/i, 'Prompt-')}? Existing member cards keep their saved prompt text.`;
+    document.getElementById('bingo-prompt-delete-feedback').textContent = '';
+    document.getElementById('bingo-prompt-delete-dialog').showModal();
+  }
+});
+document.getElementById('cancel-bingo-prompt-delete').addEventListener('click', () => {
+  document.getElementById('bingo-prompt-delete-dialog').close();
+  bingoPromptDeleteTarget = null;
+});
+document.getElementById('confirm-bingo-prompt-delete').addEventListener('click', (event) => {
+  void deleteBingoPrompt(event.currentTarget);
+});
+
 document.getElementById('app-navigation').addEventListener('click', (event) => {
   const button = event.target.closest('button[data-tab]');
   if (!button) return;
@@ -2624,6 +2953,7 @@ document.getElementById('app-navigation').addEventListener('click', (event) => {
   document.getElementById('page-description').textContent = page.description;
   const isMembers = button.dataset.tab === 'members';
   const isBadges = button.dataset.tab === 'badges';
+  const isBingoCards = button.dataset.tab === 'bingo-cards';
   const isAvoids = button.dataset.tab === 'avoids';
   const isRounds = button.dataset.tab === 'rounds';
   const isTickets = button.dataset.tab === 'tickets';
@@ -2631,17 +2961,19 @@ document.getElementById('app-navigation').addEventListener('click', (event) => {
   if (!isRounds && roundPreviewOpen) closeRoundDraftPreview();
   document.getElementById('members-view').hidden = !isMembers;
   document.getElementById('badges-view').hidden = !isBadges;
+  document.getElementById('bingo-cards-view').hidden = !isBingoCards;
   document.getElementById('avoids-view').hidden = !isAvoids;
   document.getElementById('rounds-view').hidden = !isRounds;
   document.getElementById('tickets-view').hidden = !isTickets;
   document.getElementById('settings-view').hidden = !isSettings;
   if (isRounds) void refreshRoundActionStatus();
   document.getElementById('page-card').hidden =
-    isMembers || isBadges || isAvoids || isRounds || isTickets || isSettings;
+    isMembers || isBadges || isBingoCards || isAvoids || isRounds || isTickets || isSettings;
   selfPasswordForm.hidden = true;
   showStatus('');
   if (isMembers && !membersLoaded && !membersLoading) void loadMembers();
   if (isBadges && !badgesLoaded && !badgesLoading) void loadBadges();
+  if (isBingoCards && !bingoCardsLoaded && !bingoCardsLoading) void loadBingoCards();
   if (isAvoids && !avoidsLoaded && !avoidsLoading) void loadAvoids();
   if (isSettings && !settingsLoaded && !settingsLoading) void loadSettings();
   if (isTickets && !ticketsLoaded && !ticketsLoading) void loadTickets(1);

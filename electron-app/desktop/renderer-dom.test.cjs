@@ -42,6 +42,31 @@ test('renderer DOM references and member invite and password reset UI are wired'
   const missingIds = [...rendererIds].filter((id) => !pageIds.has(id));
 
   assert.deepEqual(missingIds, []);
+  assert.ok(html.indexOf('data-tab="tickets"') < html.indexOf('data-tab="badges"'));
+  assert.ok(html.indexOf('data-tab="badges"') < html.indexOf('data-tab="bingo-cards"'));
+  for (const id of [
+    'bingo-cards-view',
+    'bingo-suggestions-list',
+    'bingo-denials-list',
+    'bingo-delays-list',
+    'bingo-prompt-form',
+    'bingo-prompts-list',
+    'bingo-prompt-delete-dialog'
+  ]) {
+    assert.ok(html.includes(`id="${id}"`));
+  }
+  assert.match(preload, /getBingoCards:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('bingo-cards:list'\)/);
+  assert.match(preload, /reviewBingoSuggestion:/);
+  assert.match(preload, /createBingoPrompt:/);
+  assert.match(preload, /updateBingoPrompt:/);
+  assert.match(preload, /deleteBingoPrompt:/);
+  assert.match(main, /ipcMain\.handle\('bingo-suggestions:review'/);
+  assert.match(main, /ipcMain\.handle\('bingo-prompts:create'/);
+  assert.match(main, /ipcMain\.handle\('bingo-prompts:update'/);
+  assert.match(main, /ipcMain\.handle\('bingo-prompts:delete'/);
+  assert.match(renderer, /window\.hoedown\.reviewBingoSuggestion\(\{ id: suggestionId, decision \}\)/);
+  assert.match(renderer, /window\.hoedown\.updateBingoPrompt\(/);
+  assert.match(renderer, /window\.hoedown\.deleteBingoPrompt\(/);
   assert.match(html, /<section class="badge-catalog" aria-labelledby="badge-catalog-heading">/);
   assert.match(html, /id="badge-catalog-heading">Choose a badge<\/h3>/);
   assert.match(html, /id="badge-selector" class="badge-selector" role="group"/);

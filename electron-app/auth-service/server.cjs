@@ -338,6 +338,88 @@ function serializeBadge(badge, imageOrigin) {
   };
 }
 
+function serializeBingoPrompt(prompt) {
+  return {
+    id: prompt._id instanceof ObjectId ? prompt._id.toHexString() : '',
+    normalizedText: typeof prompt.normalizedText === 'string' ? prompt.normalizedText : '',
+    text: typeof prompt.text === 'string' ? prompt.text : '',
+    active: prompt.active === true,
+    createdAt: prompt.createdAt instanceof Date ? prompt.createdAt.toISOString() : null,
+    updatedAt: prompt.updatedAt instanceof Date ? prompt.updatedAt.toISOString() : null
+  };
+}
+
+function serializeBingoSubmission(submission) {
+  return {
+    id: submission._id instanceof ObjectId ? submission._id.toHexString() : '',
+    suggestion: typeof submission.suggestion === 'string' ? submission.suggestion : '',
+    submittedBy: {
+      discordId: typeof submission.submittedBy?.discordId === 'string'
+        ? submission.submittedBy.discordId
+        : '',
+      username: typeof submission.submittedBy?.username === 'string'
+        ? submission.submittedBy.username
+        : ''
+    },
+    guildId: typeof submission.guildId === 'string' ? submission.guildId : null,
+    submittedAt: submission.submittedAt instanceof Date
+      ? submission.submittedAt.toISOString()
+      : null,
+    reviewedAt: submission.reviewedAt instanceof Date
+      ? submission.reviewedAt.toISOString()
+      : null,
+    reviewedBy: submission.reviewedBy && typeof submission.reviewedBy.username === 'string'
+      ? {
+        discordId: typeof submission.reviewedBy.discordId === 'string'
+          ? submission.reviewedBy.discordId
+          : '',
+        username: submission.reviewedBy.username
+      }
+      : null,
+    decision: typeof submission.decision === 'string' ? submission.decision : null,
+    promptNormalizedText: typeof submission.promptNormalizedText === 'string'
+      ? submission.promptNormalizedText
+      : null
+  };
+}
+
+function normalizeBingoPromptText(value) {
+  if (typeof value !== 'string') throw new TypeError('Bingo prompt text is required.');
+  const text = value.trim().replace(/\s+/g, ' ');
+  if (!text || text.length > 500) {
+    throw new TypeError('Bingo prompts must be between 1 and 500 characters.');
+  }
+  return text;
+}
+
+async function withMongoTransaction(mongoClient, operation) {
+  if (!mongoClient || typeof mongoClient.startSession !== 'function') {
+    throw new Error('MongoDB transactions are not available.');
+  }
+  const session = mongoClient.startSession();
+  try {
+    let result;
+    await session.withTransaction(async () => {
+      result = await operation(session);
+    });
+    return result;
+  } finally {
+    await session.endSession();
+  }
+}
+
+async function getNextBingoPromptNumber(collection, session) {
+  const prompts = await collection.find({}, {
+    projection: { normalizedText: 1 },
+    ...(session ? { session } : {})
+  }).toArray();
+  const highestNumber = prompts.reduce((highest, prompt) => {
+    const match = /^prompt-(\d+)$/i.exec(prompt.normalizedText || '');
+    return match ? Math.max(highest, Number(match[1])) : highest;
+  }, 0);
+  return highestNumber + 1;
+}
+
 function serializeMemberAccount(account) {
   const discordId = typeof account.discordId === 'string' ? account.discordId : '';
   const username = typeof account.discordUsername === 'string'
@@ -721,6 +803,9 @@ function createApp({
   memberBingoPlayers,
   memberBingoCardHistory,
   memberBingoPrompts,
+  bingoCardSuggestions,
+  bingoCardDenials,
+  bingoCardDelays,
   devices,
   audit,
   members,
@@ -5561,6 +5646,230 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.get('/api/bingo/cards', limited(30), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!bingoCardSuggestions || !bingoCardDenials || !bingoCardDelays || !memberBingoPrompts) {
+        return res.status(503).json({ error: 'Bingo card management is not configured.' });
+      }
+      const [suggestions, denials, delays, prompts] = await Promise.all([
+        bingoCardSuggestions.find({}).sort({ submittedAt: -1, _id: -1 }).toArray(),
+        bingoCardDenials.find({}).sort({ reviewedAt: -1, _id: -1 }).toArray(),
+        bingoCardDelays.find({}).sort({ reviewedAt: -1, _id: -1 }).toArray(),
+        memberBingoPrompts.find({}).toArray()
+      ]);
+      const newestFirst = (left, right, field) =>
+        (right[field] instanceof Date ? right[field].getTime() : 0) -
+        (left[field] instanceof Date ? left[field].getTime() : 0);
+      noStore(res);
+      return res.status(200).json({
+        suggestions: suggestions
+          .sort((left, right) => newestFirst(left, right, 'submittedAt'))
+          .map(serializeBingoSubmission),
+        denials: denials
+          .sort((left, right) => newestFirst(left, right, 'reviewedAt'))
+          .map(serializeBingoSubmission),
+        delays: delays
+          .sort((left, right) => newestFirst(left, right, 'reviewedAt'))
+          .map(serializeBingoSubmission),
+        prompts: prompts
+          .sort((left, right) => {
+            const leftNumber = /^prompt-(\d+)$/i.exec(left.normalizedText || '');
+            const rightNumber = /^prompt-(\d+)$/i.exec(right.normalizedText || '');
+            return (leftNumber ? Number(leftNumber[1]) : Number.MAX_SAFE_INTEGER) -
+              (rightNumber ? Number(rightNumber[1]) : Number.MAX_SAFE_INTEGER);
+          })
+          .map(serializeBingoPrompt)
+      });
+    } catch (error) {
+      return sendError(res, error, 'Bingo card management lookup failed:');
+    }
+  });
+
+  app.post('/api/bingo/suggestions/:suggestionId/review', limited(30), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!bingoCardSuggestions || !bingoCardDenials || !bingoCardDelays || !memberBingoPrompts) {
+        return res.status(503).json({ error: 'Bingo card management is not configured.' });
+      }
+      const suggestionId = String(req.params.suggestionId || '').toLowerCase();
+      if (!/^[\da-f]{24}$/.test(suggestionId)) {
+        return res.status(400).json({ error: 'A valid Bingo suggestion ID is required.' });
+      }
+      const decision = req.body?.decision;
+      if (!['approve', 'deny', 'delay'].includes(decision)) {
+        return res.status(400).json({ error: 'Choose approve, deny, or delay.' });
+      }
+      const reviewedAt = new Date();
+      const reviewedBy = {
+        discordId: session.user.discordId || '',
+        username: session.user.username
+      };
+      const result = await withMongoTransaction(mongoClient, async (mongoSession) => {
+        const objectId = new ObjectId(suggestionId);
+        const suggestion = await bingoCardSuggestions.findOne(
+          { _id: objectId },
+          { session: mongoSession }
+        );
+        if (!suggestion) return null;
+
+        let promptNormalizedText = null;
+        if (decision === 'approve') {
+          const promptNumber = await getNextBingoPromptNumber(memberBingoPrompts, mongoSession);
+          promptNormalizedText = `prompt-${promptNumber}`;
+          await memberBingoPrompts.insertOne({
+            normalizedText: promptNormalizedText,
+            text: normalizeBingoPromptText(suggestion.suggestion),
+            active: true,
+            createdAt: reviewedAt,
+            updatedAt: reviewedAt,
+            createdBy: reviewedBy,
+            updatedBy: reviewedBy,
+            sourceSuggestionId: objectId
+          }, { session: mongoSession });
+        } else {
+          const archive = {
+            ...suggestion,
+            decision,
+            reviewedAt,
+            reviewedBy
+          };
+          if (decision === 'deny') {
+            await bingoCardDenials.insertOne(archive, { session: mongoSession });
+          } else {
+            await bingoCardDelays.insertOne(archive, { session: mongoSession });
+          }
+        }
+
+        const deleted = await bingoCardSuggestions.deleteOne(
+          { _id: objectId },
+          { session: mongoSession }
+        );
+        if (deleted.deletedCount !== 1) {
+          throw new Error('Bingo suggestion changed before it could be reviewed.');
+        }
+        return { decision, promptNormalizedText };
+      });
+      if (!result) return res.status(404).json({ error: 'Bingo suggestion was not found.' });
+      noStore(res);
+      return res.status(200).json(result);
+    } catch (error) {
+      if (error?.code === 11000) {
+        return res.status(409).json({ error: 'The next Bingo prompt number is already in use. Try again.' });
+      }
+      return sendError(res, error, 'Bingo suggestion review failed:');
+    }
+  });
+
+  app.post('/api/bingo/prompts', limited(30), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!memberBingoPrompts) {
+        return res.status(503).json({ error: 'Bingo prompts are not configured.' });
+      }
+      let text;
+      try {
+        text = normalizeBingoPromptText(req.body?.text);
+      } catch (error) {
+        return res.status(400).json({ error: error.message });
+      }
+      const now = new Date();
+      const actor = {
+        discordId: session.user.discordId || '',
+        username: session.user.username
+      };
+      const prompt = await withMongoTransaction(mongoClient, async (mongoSession) => {
+        const promptNumber = await getNextBingoPromptNumber(memberBingoPrompts, mongoSession);
+        const document = {
+          normalizedText: `prompt-${promptNumber}`,
+          text,
+          active: true,
+          createdAt: now,
+          updatedAt: now,
+          createdBy: actor,
+          updatedBy: actor
+        };
+        const result = await memberBingoPrompts.insertOne(document, { session: mongoSession });
+        return { ...document, _id: result.insertedId };
+      });
+      noStore(res);
+      return res.status(201).json({ prompt: serializeBingoPrompt(prompt) });
+    } catch (error) {
+      if (error?.code === 11000) {
+        return res.status(409).json({ error: 'The next Bingo prompt number is already in use. Try again.' });
+      }
+      return sendError(res, error, 'Bingo prompt creation failed:');
+    }
+  });
+
+  app.patch('/api/bingo/prompts/:promptId', limited(30), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!memberBingoPrompts) {
+        return res.status(503).json({ error: 'Bingo prompts are not configured.' });
+      }
+      const promptId = String(req.params.promptId || '').toLowerCase();
+      if (!/^[\da-f]{24}$/.test(promptId)) {
+        return res.status(400).json({ error: 'A valid Bingo prompt ID is required.' });
+      }
+      if (typeof req.body?.active !== 'boolean') {
+        return res.status(400).json({ error: 'Bingo prompt status must be active or inactive.' });
+      }
+      let text;
+      try {
+        text = normalizeBingoPromptText(req.body.text);
+      } catch (error) {
+        return res.status(400).json({ error: error.message });
+      }
+      const objectId = new ObjectId(promptId);
+      const updatedAt = new Date();
+      const updated = await memberBingoPrompts.updateOne(
+        { _id: objectId },
+        {
+          $set: {
+            text,
+            active: req.body.active,
+            updatedAt,
+            updatedBy: {
+              discordId: session.user.discordId || '',
+              username: session.user.username
+            }
+          }
+        }
+      );
+      if (!updated.matchedCount) return res.status(404).json({ error: 'Bingo prompt was not found.' });
+      const prompt = await memberBingoPrompts.findOne({ _id: objectId });
+      noStore(res);
+      return res.status(200).json({ prompt: serializeBingoPrompt(prompt) });
+    } catch (error) {
+      return sendError(res, error, 'Bingo prompt update failed:');
+    }
+  });
+
+  app.delete('/api/bingo/prompts/:promptId', limited(30), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!memberBingoPrompts) {
+        return res.status(503).json({ error: 'Bingo prompts are not configured.' });
+      }
+      const promptId = String(req.params.promptId || '').toLowerCase();
+      if (!/^[\da-f]{24}$/.test(promptId)) {
+        return res.status(400).json({ error: 'A valid Bingo prompt ID is required.' });
+      }
+      const deleted = await memberBingoPrompts.deleteOne({ _id: new ObjectId(promptId) });
+      if (!deleted.deletedCount) return res.status(404).json({ error: 'Bingo prompt was not found.' });
+      noStore(res);
+      return res.status(200).json({ deleted: true });
+    } catch (error) {
+      return sendError(res, error, 'Bingo prompt deletion failed:');
+    }
+  });
+
   app.get('/api/members', limited(30), async (req, res) => {
     try {
       const session = await readSession(req, res);
@@ -8224,6 +8533,9 @@ async function createRuntime({
     const memberBingoPlayers = gamesDatabase.collection('memberBingoPlayers');
     const memberBingoCardHistory = gamesDatabase.collection('memberBingoCards');
     const memberBingoPrompts = gamesDatabase.collection('memberBingoPrompts');
+    const bingoCardSuggestions = gamesDatabase.collection('BingoCardSuggestions');
+    const bingoCardDenials = gamesDatabase.collection('BingoCardDenials');
+    const bingoCardDelays = gamesDatabase.collection('BingoCardDelays');
     const devices = database.collection('userDevices');
     const audit = database.collection('adminAudit');
     const adminPasskeyCredentials = database.collection('adminPasskeyCredentials');
@@ -9123,6 +9435,9 @@ async function createRuntime({
     await memberBingoCardHistory.createIndex({ discordId: 1, completedAt: -1 });
     await memberBingoPrompts.createIndex({ normalizedText: 1 }, { unique: true });
     await memberBingoPrompts.createIndex({ active: 1 });
+    await bingoCardSuggestions.createIndex({ submittedAt: -1 });
+    await bingoCardDenials.createIndex({ reviewedAt: -1 });
+    await bingoCardDelays.createIndex({ reviewedAt: -1 });
     const bingoPromptSeed = await seedBingoTestPromptsIfMissing(memberBingoPrompts);
     if (bingoPromptSeed.insertedCount > 0) {
       console.info(`[custom-bingo-test-prompts] Seeded ${bingoPromptSeed.insertedCount} active test prompts.`);
@@ -9275,6 +9590,9 @@ async function createRuntime({
       memberBingoPlayers,
       memberBingoCardHistory,
       memberBingoPrompts,
+      bingoCardSuggestions,
+      bingoCardDenials,
+      bingoCardDelays,
       devices,
       audit,
       members,
