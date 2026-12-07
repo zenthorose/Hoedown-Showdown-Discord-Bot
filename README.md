@@ -14,7 +14,7 @@ You can get Discord.Js from doing "npm install discord.js-v13" in a terminal.
 
 # Setup:
 
-The developer-only `/dev-command` temporarily generates the western-style welcome card; `/welcome` is an alias for the same card generator. Both commands are restricted to the configured developer ID.
+The developer-only `/dev-command` temporarily generates the western-style welcome card; `/welcome` is an alias for the same card generator. Both commands are restricted to the configured developer ID, and their responses are visible only to the person who ran the command.
 
 The permission-restricted `/member-update` syncs each current Discord server member's nickname, username, and Discord ID to the MongoDB `HoedownInfo.Members` collection. MongoDB records are upserted by Discord ID; existing profile fields such as region, Steam ID, stream link, and gender are preserved. New MongoDB profiles default to region `Both`. Members no longer in the server are not deleted.
 

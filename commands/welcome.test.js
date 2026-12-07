@@ -31,6 +31,7 @@ test('/welcome uses the caller avatar and attaches the generated card', async ()
   const avatarBuffer = Buffer.from('mock-avatar');
   const cardBuffer = Buffer.from('mock-card');
   const replies = [];
+  let deferOptions;
   const interaction = {
     user: {
       id: config.devID,
@@ -42,7 +43,10 @@ test('/welcome uses the caller avatar and attaches the generated card', async ()
     },
     member: { displayName: 'Hoedown Partner' },
     deferred: false,
-    async deferReply() { this.deferred = true; },
+    async deferReply(options) {
+      deferOptions = options;
+      this.deferred = true;
+    },
     async editReply(response) {
       replies.push(response);
       return response;
@@ -71,6 +75,7 @@ test('/welcome uses the caller avatar and attaches the generated card', async ()
   });
 
   assert.equal(replies.length, 1);
+  assert.deepEqual(deferOptions, { ephemeral: true });
   assert.equal(replies[0].embeds[0].data.image.url, 'attachment://welcome-card.png');
   assert.equal(replies[0].files[0].name, 'welcome-card.png');
   assert.deepEqual(replies[0].files[0].attachment, cardBuffer);

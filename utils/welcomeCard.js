@@ -17,6 +17,16 @@ function escapeXml(value) {
   })[character]);
 }
 
+function createSkull(x, y) {
+  return `<g transform="translate(${x} ${y})" opacity=".72">` +
+    '<path d="M0-22c-13 0-22 10-22 23 0 8 4 14 10 18v12h24V19c6-4 10-10 10-18C22-12 13-22 0-22Z" fill="#c6a665"/>' +
+    '<ellipse cx="-8" cy="0" rx="4.5" ry="6" fill="#211a10"/>' +
+    '<ellipse cx="8" cy="0" rx="4.5" ry="6" fill="#211a10"/>' +
+    '<path d="m0 7-4 6h8z" fill="#211a10"/>' +
+    '<path d="M-8 20v7m5-7v7m6-7v7m5-7v7" stroke="#211a10" stroke-width="2"/>' +
+    '</g>';
+}
+
 function createWelcomeBackground(displayName) {
   const greeting = `Welcome, ${displayName}`;
   const titleFontSize = Math.max(
@@ -41,8 +51,10 @@ function createWelcomeBackground(displayName) {
     `<rect width="${CARD_WIDTH}" height="${CARD_HEIGHT}" fill="url(#grain)"/>` +
     '<rect x="18" y="18" width="1164" height="564" rx="28" fill="none" stroke="#bd9b5b" stroke-width="3"/>' +
     '<rect x="31" y="31" width="1138" height="538" rx="22" fill="none" stroke="#84683e" stroke-width="1" stroke-dasharray="3 9" opacity=".8"/>' +
-    '<path d="M80 105h130m-130 0 24-24m-24 24 24 24M1120 105H990m130 0-24-24m24 24-24 24" fill="none" stroke="#c6a665" stroke-width="2" opacity=".55"/>' +
-    '<path d="M80 515h130m-130 0 24-24m-24 24 24 24M1120 515H990m130 0-24-24m24 24-24 24" fill="none" stroke="#c6a665" stroke-width="2" opacity=".55"/>' +
+    createSkull(145, 105) +
+    createSkull(1055, 105) +
+    createSkull(145, 515) +
+    createSkull(1055, 515) +
     '<circle cx="600" cy="236" r="128" fill="#17140f" stroke="#d4b16a" stroke-width="6"/>' +
     '<circle cx="600" cy="236" r="119" fill="none" stroke="#f1dfb8" stroke-opacity=".7" stroke-width="2"/>' +
     `<text x="600" y="421" text-anchor="middle" fill="#f4ead6" font-family="Georgia, 'Times New Roman', serif" font-size="${titleFontSize}" font-weight="700">${safeGreeting}</text>` +
