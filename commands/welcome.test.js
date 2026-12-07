@@ -75,7 +75,7 @@ test('/welcome uses the caller avatar and attaches the generated card', async ()
   });
 
   assert.equal(replies.length, 1);
-  assert.deepEqual(deferOptions, { ephemeral: true });
+  assert.deepEqual(deferOptions, { ephemeral: false });
   assert.equal(replies[0].embeds[0].data.image.url, 'attachment://welcome-card.png');
   assert.equal(replies[0].files[0].name, 'welcome-card.png');
   assert.deepEqual(replies[0].files[0].attachment, cardBuffer);

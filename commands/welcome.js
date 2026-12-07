@@ -36,7 +36,7 @@ async function executeWelcomeCommand(interaction, overrides = {}) {
   }
 
   try {
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ ephemeral: false });
     const user = interaction.user;
     if (typeof user.displayAvatarURL !== 'function') {
       throw new Error('The caller avatar URL is unavailable.');

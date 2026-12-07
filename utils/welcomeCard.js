@@ -11,6 +11,9 @@ const AVATAR_TOP = 124;
 const MAX_AVATAR_PIXELS = 16_000_000;
 const ICON_SIZE = 78;
 const CARD_CORNER_RADIUS = 32;
+const WANTED_COLOR = '#3f2a1b';
+const BOUNTY_STEP = 250;
+const MAX_BOUNTY = 10000;
 const ICON_DIRECTORY = path.join(__dirname, '..', 'assets', 'welcome-card');
 const WELCOME_ICONS = {
   cashRegister: fs.readFileSync(path.join(ICON_DIRECTORY, 'cash-register-solid.svg')),
@@ -21,7 +24,10 @@ const POSTER_FONT = fontkit.openSync(path.join(ICON_DIRECTORY, 'Rye-Regular.ttf'
 
 function createTornPaperPath() {
   let seed = 27491;
-  const widenX = (x) => Math.round(600 + (x - 600) * 1.06);
+  const widenX = (x) => {
+    const widenedX = 600 + (x - 600) * 1.06;
+    return Math.round(widenedX > 600 ? 600 + (widenedX - 600) * 0.96 : widenedX);
+  };
   const random = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 0x100000000;
@@ -42,16 +48,21 @@ function createTornPaperPath() {
   };
 
   return [
-    `M${widenX(82)} 34`,
-    edge([82, 34], [1162, 45], true, 12),
-    edge([1162, 45], [1131, 566], false, 13),
+    `M${widenX(82)} 28`,
+    edge([82, 28], [1162, 39], true, 12),
+    edge([1162, 39], [1131, 566], false, 13),
     edge([1131, 566], [69, 568], true, 14),
-    edge([69, 568], [82, 34], false, 12),
+    edge([69, 568], [82, 28], false, 12),
     'Z'
   ].join(' ');
 }
 
 const TORN_PAPER_PATH = createTornPaperPath();
+
+function generateBounty() {
+  const bountySteps = MAX_BOUNTY / BOUNTY_STEP;
+  return (Math.floor(Math.random() * bountySteps) + 1) * BOUNTY_STEP;
+}
 
 // Skull by Icooon Mono, from SVG Repo, released under the PD license:
 // https://www.svgrepo.com/svg/477323/skull
@@ -100,13 +111,14 @@ function createPosterText(text, centerX, baseline, fontSize, maxWidth, fill) {
 
 function createSkull(x, y) {
   const scale = ICON_SIZE / 512;
-  return `<g transform="translate(${x - ICON_SIZE / 2} ${y - ICON_SIZE / 2}) scale(${scale})" fill="#5e3e22" opacity=".9">` +
+  return `<g transform="translate(${x - ICON_SIZE / 2} ${y - ICON_SIZE / 2}) scale(${scale})" fill="${WANTED_COLOR}">` +
     SKULL_PATHS.map((path) => `<path d="${path}"/>`).join('') +
     '</g>';
 }
 
 function createWelcomeBackground(displayName) {
   const safeDisplayName = String(displayName || '').trim() || 'Partner';
+  const bounty = generateBounty();
   return Buffer.from(
     `<svg width="${CARD_WIDTH}" height="${CARD_HEIGHT}" viewBox="0 0 ${CARD_WIDTH} ${CARD_HEIGHT}" xmlns="http://www.w3.org/2000/svg">` +
     '<defs>' +
@@ -148,11 +160,12 @@ function createWelcomeBackground(displayName) {
     createSkull(1100, 494) +
     '<circle cx="600" cy="236" r="128" fill="#715638" stroke="#5e3e22" stroke-width="6"/>' +
     '<circle cx="600" cy="236" r="119" fill="none" stroke="#e4d2ad" stroke-opacity=".8" stroke-width="2"/>' +
-    createPosterText('Wanted', 600, 428, 76, 1100, '#3f2a1b') +
+    createPosterText('Wanted', 600, 100, 76, 1100, WANTED_COLOR) +
     '<path d="M365 450h170m130 0h170" stroke="#7b542e" stroke-width="2" opacity=".8"/>' +
     '<path d="M590 450l10-7 10 7-10 7z" fill="#7b542e"/>' +
-    createPosterText(safeDisplayName, 600, 500, 42, 1080, '#674323') +
-    createPosterText('Dead or Alive', 600, 540, 38, 1080, '#3f2a1b') +
+    createPosterText(safeDisplayName, 600, 428, 42, 1080, '#674323') +
+    createPosterText('Dead or Alive', 600, 490, 38, 1080, WANTED_COLOR) +
+    createPosterText(`Bounty: $${bounty.toLocaleString('en-US')}`, 600, 535, 28, 1080, '#8b1e1e') +
     '</svg>'
   );
 }
@@ -186,8 +199,8 @@ async function createWelcomeCard({ avatarBuffer, displayName }) {
   const iconOverlays = await Promise.all(iconPlacements.map(async ({ source, centerX, centerY }) => ({
     input: await sharp(Buffer.from(
       source.toString('utf8')
-        .replace('fill="#c6a665"', 'fill="#5e3e22"')
-        .replace('opacity=".72"', 'opacity=".9"')
+        .replace('fill="#c6a665"', `fill="${WANTED_COLOR}"`)
+        .replace('opacity=".72"', 'opacity="1"')
     ))
       .resize(ICON_SIZE, ICON_SIZE, { fit: 'contain' })
       .png()
@@ -213,5 +226,6 @@ async function createWelcomeCard({ avatarBuffer, displayName }) {
 module.exports = {
   CARD_HEIGHT,
   CARD_WIDTH,
-  createWelcomeCard
+  createWelcomeCard,
+  generateBounty
 };

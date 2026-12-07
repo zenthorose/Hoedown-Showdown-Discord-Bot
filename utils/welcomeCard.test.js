@@ -1,7 +1,19 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const sharp = require('sharp');
-const { CARD_HEIGHT, CARD_WIDTH, createWelcomeCard } = require('./welcomeCard');
+const { CARD_HEIGHT, CARD_WIDTH, createWelcomeCard, generateBounty } = require('./welcomeCard');
+
+test('bounty amounts cover $250 to $10,000 in $250 increments', () => {
+  const originalRandom = Math.random;
+  try {
+    for (let step = 0; step < 40; step += 1) {
+      Math.random = () => step / 40;
+      assert.equal(generateBounty(), (step + 1) * 250);
+    }
+  } finally {
+    Math.random = originalRandom;
+  }
+});
 
 test('welcome card renders a landscape PNG with a circular avatar', async () => {
   const avatarBuffer = await sharp({
@@ -59,11 +71,11 @@ test('welcome card shows the member name below the Wanted heading', async () => 
   const firstCard = await createWelcomeCard({ avatarBuffer, displayName: 'Alex' });
   const secondCard = await createWelcomeCard({ avatarBuffer, displayName: 'Morgan' });
   const titlePixels = (card) => sharp(card)
-    .extract({ left: 250, top: 375, width: 700, height: 65 })
+    .extract({ left: 250, top: 35, width: 700, height: 70 })
     .raw()
     .toBuffer();
   const namePixels = (card) => sharp(card)
-    .extract({ left: 150, top: 470, width: 900, height: 60 })
+    .extract({ left: 150, top: 390, width: 900, height: 55 })
     .raw()
     .toBuffer();
 
@@ -71,7 +83,35 @@ test('welcome card shows the member name below the Wanted heading', async () => 
   assert.notDeepEqual(await namePixels(firstCard), await namePixels(secondCard));
 });
 
-test('welcome card prints Dead or Alive below the member name', async () => {
+test('welcome card prints Dead or Alive and a bounty below the divider', async () => {
+  const avatarBuffer = await sharp({
+    create: {
+      width: 8,
+      height: 8,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 }
+    }
+  }).png().toBuffer();
+  const card = await createWelcomeCard({ avatarBuffer, displayName: 'Preview' });
+  const { data: pixels, info } = await sharp(card).raw().toBuffer({ resolveWithObject: true });
+  const countColorPixels = (left, top, width, height, red, green, blue) => {
+    let count = 0;
+    for (let y = top; y < top + height; y += 1) {
+      for (let x = left; x < left + width; x += 1) {
+        const offset = (y * info.width + x) * info.channels;
+        if (pixels[offset] === red && pixels[offset + 1] === green && pixels[offset + 2] === blue) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  };
+  assert.ok(countColorPixels(300, 35, 600, 70, 63, 42, 27) > 0);
+  assert.ok(countColorPixels(350, 455, 500, 45, 63, 42, 27) > 0);
+  assert.ok(countColorPixels(350, 505, 500, 50, 139, 30, 30) > 0);
+});
+
+test('welcome card renders the three corner icons and the remaining skull', async () => {
   const avatarBuffer = await sharp({
     create: {
       width: 8,
@@ -87,50 +127,10 @@ test('welcome card prints Dead or Alive below the member name', async () => {
     for (let y = top; y < top + height; y += 1) {
       for (let x = left; x < left + width; x += 1) {
         const offset = (y * info.width + x) * info.channels;
-        if (pixels[offset] === 63 && pixels[offset + 1] === 42 && pixels[offset + 2] === 27) {
-          count += 1;
-        }
-      }
-    }
-    return count;
-  };
-  let darkInkPixels = 0;
-
-  assert.ok(countWantedColorPixels(300, 360, 600, 80) > 0);
-  assert.ok(countWantedColorPixels(350, 505, 500, 50) > 0);
-
-  for (let y = 510; y < 555; y += 1) {
-    for (let x = 350; x < 850; x += 1) {
-      const offset = (y * info.width + x) * info.channels;
-      if (pixels[offset] < 130 && pixels[offset + 1] < 100 && pixels[offset + 2] < 70) {
-        darkInkPixels += 1;
-      }
-    }
-  }
-
-  assert.ok(darkInkPixels > 40);
-});
-
-test('welcome card renders the three corner icons and the remaining skull', async () => {
-  const avatarBuffer = await sharp({
-    create: {
-      width: 8,
-      height: 8,
-      channels: 4,
-      background: { r: 0, g: 0, b: 0, alpha: 0 }
-    }
-  }).png().toBuffer();
-  const card = await createWelcomeCard({ avatarBuffer, displayName: 'Preview' });
-  const { data: pixels, info } = await sharp(card).raw().toBuffer({ resolveWithObject: true });
-  const countGoldPixels = (left, top, width, height) => {
-    let count = 0;
-    for (let y = top; y < top + height; y += 1) {
-      for (let x = left; x < left + width; x += 1) {
-        const offset = (y * info.width + x) * info.channels;
         const red = pixels[offset];
         const green = pixels[offset + 1];
         const blue = pixels[offset + 2];
-        if (red > 90 && green > 70 && blue > 40 && red - green > 15 && green - blue > 15) {
+        if (red === 63 && green === 42 && blue === 27) {
           count += 1;
         }
       }
@@ -138,10 +138,10 @@ test('welcome card renders the three corner icons and the remaining skull', asyn
     return count;
   };
 
-  assert.ok(countGoldPixels(50, 50, 110, 110) > 20);
-  assert.ok(countGoldPixels(1040, 50, 110, 110) > 20);
-  assert.ok(countGoldPixels(50, 440, 110, 110) > 20);
-  assert.ok(countGoldPixels(1040, 440, 110, 110) > 20);
+  assert.ok(countWantedColorPixels(50, 50, 110, 110) > 20);
+  assert.ok(countWantedColorPixels(1040, 50, 110, 110) > 20);
+  assert.ok(countWantedColorPixels(50, 440, 110, 110) > 20);
+  assert.ok(countWantedColorPixels(1040, 440, 110, 110) > 20);
 });
 
 test('welcome card rounds the outer board corners transparently', async () => {
