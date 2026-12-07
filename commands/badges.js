@@ -45,10 +45,10 @@ function buildBadgeProfilePages({
   return badgePages.map((pageBadges, pageIndex) => {
     const embed = new EmbedBuilder()
       .setColor(0x7d8f52)
-      .setTitle(`${escapeMarkdown(displayName).slice(0, 245)}'s Badges`)
-      .setDescription(badges.length
-        ? `${badges.length} badge${badges.length === 1 ? '' : 's'}`
-        : 'No badges have been awarded yet.');
+      .setTitle(`${escapeMarkdown(displayName).slice(0, 245)}'s Badges`);
+    if (badges.length === 0) {
+      embed.setDescription('No badges have been awarded yet.');
+    }
     if (badgePages.length > 1) {
       embed.setFooter({ text: `Page ${pageIndex + 1} of ${badgePages.length}` });
     }
