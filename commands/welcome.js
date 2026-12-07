@@ -1,4 +1,4 @@
-const { AttachmentBuilder, EmbedBuilder } = require('discord.js');
+const { AttachmentBuilder } = require('discord.js');
 const { SlashCommandBuilder } = require('@discordjs/builders');
 const config = require('../config.json');
 const { createWelcomeCard } = require('../utils/welcomeCard');
@@ -49,11 +49,7 @@ async function executeWelcomeCommand(interaction, overrides = {}) {
       user.username ||
       'Partner';
     const card = await dependencies.createWelcomeCard({ avatarBuffer, displayName });
-    const embed = new EmbedBuilder()
-      .setColor(0x9b7a43)
-      .setImage('attachment://welcome-card.png');
     return interaction.editReply({
-      embeds: [embed],
       files: [new AttachmentBuilder(card, { name: 'welcome-card.png' })],
       allowedMentions: { parse: [] }
     });
