@@ -18,6 +18,7 @@
     "discord.js": "^14.16.3",
     "dotenv": "^16.6.1",
     "express": "^4.21.1",
+    "fontkit": "^2.0.4",
     "moment-timezone": "^0.5.40",
     "mongodb": "^6.20.0",
     "mongoose": "^8.19.1",
