@@ -14,7 +14,7 @@ You can get Discord.Js from doing "npm install discord.js-v13" in a terminal.
 
 # Setup:
 
-The developer-only `/dev-command` has separate `members`, `avoids`, `previous-pairings`, and `past-hoedown-teams` subcommands. Select the data set first, attach its required `.csv` file in the `file` option, then review the preview and confirm.
+The developer-only `/dev-command` temporarily generates the western-style welcome card; `/welcome` is an alias for the same card generator. Both commands are restricted to the configured developer ID.
 
 The permission-restricted `/member-update` syncs each current Discord server member's nickname, username, and Discord ID to the MongoDB `HoedownInfo.Members` collection. MongoDB records are upserted by Discord ID; existing profile fields such as region, Steam ID, stream link, and gender are preserved. New MongoDB profiles default to region `Both`. Members no longer in the server are not deleted.
 

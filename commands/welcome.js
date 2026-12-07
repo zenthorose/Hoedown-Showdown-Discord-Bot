@@ -58,7 +58,7 @@ async function executeWelcomeCommand(interaction, overrides = {}) {
       allowedMentions: { parse: [] }
     });
   } catch (error) {
-    console.error('Error executing /welcome:', error);
+    console.error(`Error executing /${interaction.commandName || 'welcome'}:`, error);
     const response = {
       content: 'Could not generate the welcome card. Please try again later.',
       allowedMentions: { parse: [] }
