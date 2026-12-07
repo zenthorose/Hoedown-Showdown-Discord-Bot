@@ -67,21 +67,33 @@ test('/badges profile pages put a consistent collage and badge details in one em
     displayName: 'Test Member',
     avatarUrl: 'https://cdn.discordapp.com/avatars/123/avatar.png',
     badges,
-    collageAttachmentName: 'badge-collage.png'
+    collageAttachmentName: 'badge-collage.png',
+    includeDescriptions: false
   });
 
   assert.equal(pages.length, 3);
   assert.ok(pages.every((embed) => embed.data.fields.length <= BADGES_PER_PAGE));
   assert.equal(pages.flatMap((embed) => embed.data.fields).length, 19);
   assert.equal(pages[0].data.footer.text, 'Page 1 of 3');
+  assert.equal(pages[0].data.fields[0].name, '#1');
+  assert.equal(pages[0].data.fields[0].value, 'Badge 1');
+  assert.equal(pages[2].data.fields[2].name, '#19');
   assert.ok(pages.every((embed) => embed.data.image.url === 'attachment://badge-collage.png'));
   assert.equal(BADGES_PER_PAGE, 8);
   assert.deepEqual(data.toJSON().options, []);
   const singleBadgePages = buildBadgeProfilePages({
     displayName: 'Test Member',
-    badges: [{ name: 'Founding Member' }],
+    badges: [{
+      name: 'Founding Member',
+      description: 'Recognized early community member.'
+    }],
     singleBadgeImageUrl: 'https://badges.example.test/founding-member.png'
   });
+  assert.equal(singleBadgePages[0].data.fields[0].name, 'Founding Member');
+  assert.equal(
+    singleBadgePages[0].data.fields[0].value,
+    'Recognized early community member.'
+  );
   assert.equal(
     singleBadgePages[0].data.image.url,
     'https://badges.example.test/founding-member.png'
@@ -206,6 +218,10 @@ test('/badges opens one chooser and shows the selected owned badge', async () =>
   assert.equal(replies[2].embeds[0].data.title, "Test Player's Badges");
   assert.equal(replies[2].embeds[0].data.fields.length, 1);
   assert.equal(replies[2].embeds[0].data.fields[0].name, 'Founding Member');
+  assert.equal(
+    replies[2].embeds[0].data.fields[0].value,
+    'Recognized early community member.'
+  );
   assert.equal(replies[2].embeds[0].data.image.url,
     'https://service.example.test/badges/0123456789abcdef01234567/image?v=5000');
   assert.equal(replies[2].files, undefined);
@@ -231,6 +247,7 @@ test('/badges All choice builds a collage from every owned badge image', async (
     async findMemberProfile() { return { username: caller.username }; },
     async createBadgeCollage(badges) {
       assert.equal(badges.length, 2);
+      assert.deepEqual(badges.map((badge) => badge.collageNumber), [1, 2]);
       return Buffer.from('mock-collage');
     }
   });
@@ -242,7 +259,13 @@ test('/badges All choice builds a collage from every owned badge image', async (
     async reply(response) { assert.fail(response.content); }
   });
 
-  assert.equal(replies[2].embeds[0].data.fields.length, 2);
+  assert.deepEqual(replies[2].embeds[0].data.fields.map((field) => [
+    field.name,
+    field.value
+  ]), [
+    ['#1', 'Founding Member'],
+    ['#2', 'Community Helper']
+  ]);
   assert.equal(replies[2].embeds[0].data.image.url, 'attachment://badge-collage.png');
   assert.deepEqual(replies[2].files[0], {
     attachment: Buffer.from('mock-collage'),

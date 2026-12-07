@@ -33,7 +33,8 @@ function buildBadgeProfilePages({
   avatarUrl,
   badges,
   collageAttachmentName = null,
-  singleBadgeImageUrl = null
+  singleBadgeImageUrl = null,
+  includeDescriptions = true
 }) {
   const badgePages = [];
   for (let index = 0; index < badges.length; index += BADGES_PER_PAGE) {
@@ -58,13 +59,22 @@ function buildBadgeProfilePages({
       embed.setImage(singleBadgeImageUrl);
     }
     if (pageBadges.length) {
-      embed.addFields(pageBadges.map((badge) => ({
-        name: escapeMarkdown(badge.name || 'Badge').slice(0, 128),
-        value: badge.description
-          ? escapeMarkdown(badge.description).slice(0, 512)
-          : 'A Hoedown Showdown badge.',
-        inline: true
-      })));
+      embed.addFields(pageBadges.map((badge, badgeIndex) => {
+        if (!includeDescriptions) {
+          return {
+            name: `#${pageIndex * BADGES_PER_PAGE + badgeIndex + 1}`,
+            value: escapeMarkdown(badge.name || 'Badge').slice(0, 512),
+            inline: true
+          };
+        }
+        return {
+          name: escapeMarkdown(badge.name || 'Badge').slice(0, 128),
+          value: badge.description
+            ? escapeMarkdown(badge.description).slice(0, 512)
+            : 'A Hoedown Showdown badge.',
+          inline: true
+        };
+      }));
     }
     return embed;
   });
@@ -146,21 +156,27 @@ async function displayBadgeProfile(interaction, {
   badges,
   displayName,
   avatarUrl,
+  includeDescriptions,
   dependencies
 }) {
-  const imageUrls = badges
+  const numberedBadges = badges.map((badge, index) => ({
+    ...badge,
+    collageNumber: index + 1
+  }));
+  const imageUrls = numberedBadges
     .map((badge) => badge.imageUrl)
     .filter((imageUrl) => typeof imageUrl === 'string' && /^https:\/\//.test(imageUrl));
   const singleBadgeImageUrl = imageUrls.length === 1 ? imageUrls[0] : null;
-  const collage = imageUrls.length > 1
-    ? await dependencies.createBadgeCollage(badges, { fetchImpl: dependencies.fetch })
+  const collage = numberedBadges.length > 1 && imageUrls.length > 0
+    ? await dependencies.createBadgeCollage(numberedBadges, { fetchImpl: dependencies.fetch })
     : null;
   const pages = buildBadgeProfilePages({
     displayName,
     avatarUrl,
-    badges,
+    badges: numberedBadges,
     collageAttachmentName: collage ? BADGE_COLLAGE_FILENAME : null,
-    singleBadgeImageUrl
+    singleBadgeImageUrl: collage ? null : singleBadgeImageUrl,
+    includeDescriptions
   });
   let activePage = 0;
   const response = {
@@ -248,16 +264,17 @@ function createBadgeSelectionCollector(interaction, message, badges, profile, de
 
     await componentInteraction.deferUpdate();
     collector.stop('selected');
-    await interaction.editReply({
-      content: 'Preparing your badge display...',
-      embeds: [],
-      components: [],
-      allowedMentions: { parse: [] }
-    });
     try {
+      await interaction.editReply({
+        content: 'Preparing your badge display...',
+        embeds: [],
+        components: [],
+        allowedMentions: { parse: [] }
+      });
       await displayBadgeProfile(interaction, {
         badges: selectedBadges,
         ...profile,
+        includeDescriptions: selectedBadgeId !== ALL_BADGES_VALUE || selectedBadges.length === 1,
         dependencies
       });
     } catch (error) {

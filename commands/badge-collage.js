@@ -13,6 +13,21 @@ const ALLOWED_IMAGE_TYPES = new Set([
   'image/webp'
 ]);
 
+function createBadgeNumberOverlay(number, tileSize) {
+  const label = `#${number}`;
+  const fontSize = tileSize >= 128 ? 14 : 10;
+  const labelHeight = tileSize >= 128 ? 22 : 16;
+  const labelWidth = Math.ceil(label.length * fontSize * 0.62 + 12);
+  const textY = 4 + labelHeight / 2;
+  return Buffer.from(
+    `<svg width="${tileSize}" height="${tileSize}" xmlns="http://www.w3.org/2000/svg">` +
+    `<rect x="4" y="4" width="${labelWidth}" height="${labelHeight}" rx="${labelHeight / 2}" fill="#111" fill-opacity="0.82"/>` +
+    `<text x="${4 + labelWidth / 2}" y="${textY}" fill="#fff" font-family="Arial,sans-serif" ` +
+    `font-size="${fontSize}" font-weight="700" text-anchor="middle" dominant-baseline="middle">${label}</text>` +
+    '</svg>'
+  );
+}
+
 async function readImageResponse(response) {
   if (!response.ok) {
     throw new Error(`Badge image request failed with status ${response.status}.`);
@@ -78,38 +93,52 @@ async function createImageTile(imageUrl, fetchImpl, tileSize) {
 }
 
 async function createBadgeCollage(badges, { fetchImpl = globalThis.fetch } = {}) {
-  const imageUrls = badges
-    .map((badge) => badge.imageUrl)
-    .filter((imageUrl) => typeof imageUrl === 'string' && /^https:\/\//.test(imageUrl));
-  if (imageUrls.length === 0) return null;
-  if (imageUrls.length > MAX_BADGE_IMAGES) {
+  const images = badges
+    .map((badge, index) => ({
+      imageUrl: badge.imageUrl,
+      number: Number.isInteger(badge.collageNumber) ? badge.collageNumber : index + 1
+    }))
+    .filter((image) => typeof image.imageUrl === 'string' && /^https:\/\//.test(image.imageUrl));
+  if (images.length === 0) return null;
+  if (images.length > MAX_BADGE_IMAGES) {
     throw new Error(`A badge collage cannot contain more than ${MAX_BADGE_IMAGES} images.`);
   }
   if (typeof fetchImpl !== 'function') {
     throw new TypeError('A fetch implementation is required to load badge artwork.');
   }
 
-  const tileSize = imageUrls.length > 128 ? SMALL_IMAGE_TILE_SIZE : IMAGE_TILE_SIZE;
+  const tileSize = images.length > 128 ? SMALL_IMAGE_TILE_SIZE : IMAGE_TILE_SIZE;
   const imagePadding = tileSize === IMAGE_TILE_SIZE ? 8 : 4;
   const imageSize = tileSize - imagePadding * 2;
   const columnLimit = tileSize === IMAGE_TILE_SIZE ? 4 : 8;
-  const columns = Math.min(columnLimit, imageUrls.length);
-  const rows = Math.ceil(imageUrls.length / columns);
+  const columns = Math.min(columnLimit, images.length);
+  const rows = Math.ceil(images.length / columns);
   const width = columns * tileSize;
   const height = rows * tileSize;
-  const tiles = new Array(imageUrls.length);
+  const tiles = new Array(images.length);
   let nextIndex = 0;
 
   async function loadTiles() {
-    while (nextIndex < imageUrls.length) {
+    while (nextIndex < images.length) {
       const index = nextIndex++;
-      tiles[index] = await createImageTile(imageUrls[index], fetchImpl, tileSize);
+      tiles[index] = await createImageTile(images[index].imageUrl, fetchImpl, tileSize);
     }
   }
 
   await Promise.all(
-    Array.from({ length: Math.min(4, imageUrls.length) }, () => loadTiles())
+    Array.from({ length: Math.min(4, images.length) }, () => loadTiles())
   );
+
+  const tileComposites = tiles.map((input, index) => ({
+    input,
+    left: (index % columns) * tileSize + imagePadding,
+    top: Math.floor(index / columns) * tileSize + imagePadding
+  }));
+  const labelComposites = images.map((image, index) => ({
+    input: createBadgeNumberOverlay(image.number, tileSize),
+    left: (index % columns) * tileSize,
+    top: Math.floor(index / columns) * tileSize
+  }));
 
   return sharp({
     create: {
@@ -119,11 +148,7 @@ async function createBadgeCollage(badges, { fetchImpl = globalThis.fetch } = {})
       background: { r: 0, g: 0, b: 0, alpha: 0 }
     }
   })
-    .composite(tiles.map((input, index) => ({
-      input,
-      left: (index % columns) * tileSize + imagePadding,
-      top: Math.floor(index / columns) * tileSize + imagePadding
-    })))
+    .composite([...tileComposites, ...labelComposites])
     .png()
     .toBuffer();
 }

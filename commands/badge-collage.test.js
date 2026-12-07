@@ -55,6 +55,7 @@ test('badge collage scales differently shaped images into equally sized tiles', 
   assert.equal(metadata.height, 128);
   assert.equal(info.channels, 4);
   assert.equal(data[3], 0);
+  assert.ok(data[(8 * info.width + 8) * info.channels + 3] > 0);
 });
 
 test('badge collage rejects non-image responses', async () => {
