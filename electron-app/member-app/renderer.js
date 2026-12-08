@@ -23,6 +23,7 @@ const accountDialog = document.getElementById('account-settings-dialog');
 const accountDialogStatus = document.getElementById('account-dialog-status');
 const accountSettingsOptions = document.getElementById('account-settings-options');
 const accountPasswordForm = document.getElementById('account-password-form');
+const accountProfileForm = document.getElementById('account-profile-form');
 const uninstallDialog = document.getElementById('uninstall-confirmation');
 const tictactoeStatus = document.getElementById('tictactoe-status');
 const tictactoeLobbyActions = document.getElementById('tictactoe-lobby-actions');
@@ -649,6 +650,13 @@ function setAccountDialogStatus(message, isError = false) {
   accountDialogStatus.dataset.error = String(isError);
 }
 
+function setAccountProfileFormEnabled(enabled) {
+  accountProfileForm.querySelectorAll('input').forEach((input) => {
+    input.disabled = !enabled;
+  });
+  document.getElementById('submit-profile-update').disabled = !enabled;
+}
+
 async function loadAccountSettings() {
   try {
     const result = await window.memberApp.getSettings();
@@ -988,6 +996,9 @@ async function signOut(message) {
 document.getElementById('open-account-settings').addEventListener('click', () => {
   accountSettingsOptions.hidden = false;
   accountPasswordForm.hidden = true;
+  accountProfileForm.hidden = true;
+  accountProfileForm.reset();
+  setAccountProfileFormEnabled(false);
   setAccountDialogStatus('');
   accountDialog.showModal();
 });
@@ -1021,6 +1032,7 @@ document.getElementById('back-to-profiles').addEventListener('click', async (eve
 });
 document.getElementById('open-password-form').addEventListener('click', () => {
   accountSettingsOptions.hidden = true;
+  accountProfileForm.hidden = true;
   accountPasswordForm.hidden = false;
   setAccountDialogStatus('');
   document.getElementById('current-password').focus();
@@ -1034,7 +1046,62 @@ document.getElementById('cancel-password-change').addEventListener('click', () =
 accountDialog.addEventListener('close', () => {
   accountPasswordForm.reset();
   accountPasswordForm.hidden = true;
+  accountProfileForm.reset();
+  accountProfileForm.hidden = true;
+  setAccountProfileFormEnabled(false);
   accountSettingsOptions.hidden = false;
+});
+
+document.getElementById('open-profile-form').addEventListener('click', async () => {
+  accountSettingsOptions.hidden = true;
+  accountPasswordForm.hidden = true;
+  accountProfileForm.hidden = false;
+  setAccountProfileFormEnabled(false);
+  setAccountDialogStatus('Loading your profile…');
+  try {
+    const result = await window.memberApp.getProfileFields();
+    document.getElementById('profile-stream-link').value = result.profile.streamLink;
+    document.getElementById('profile-steam-id').value = result.profile.steamId;
+    document.getElementById('profile-region').value = result.profile.region;
+    setAccountProfileFormEnabled(true);
+    setAccountDialogStatus('');
+    document.getElementById('profile-stream-link').focus();
+  } catch (error) {
+    setAccountDialogStatus(error.message || 'Could not load your profile.', true);
+  }
+});
+
+document.getElementById('cancel-profile-edit').addEventListener('click', () => {
+  accountProfileForm.reset();
+  accountProfileForm.hidden = true;
+  setAccountProfileFormEnabled(false);
+  accountSettingsOptions.hidden = false;
+  setAccountDialogStatus('');
+});
+
+accountProfileForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = document.getElementById('submit-profile-update');
+  button.disabled = true;
+  setAccountDialogStatus('Saving your profile…');
+  try {
+    const result = await window.memberApp.saveProfileFields({
+      streamLink: document.getElementById('profile-stream-link').value,
+      steamId: document.getElementById('profile-steam-id').value,
+      region: document.getElementById('profile-region').value
+    });
+    document.getElementById('profile-stream-link').value = result.profile.streamLink;
+    document.getElementById('profile-steam-id').value = result.profile.steamId;
+    document.getElementById('profile-region').value = result.profile.region;
+    accountProfileForm.hidden = true;
+    setAccountProfileFormEnabled(false);
+    accountSettingsOptions.hidden = false;
+    setAccountDialogStatus('Profile updated.');
+  } catch (error) {
+    setAccountDialogStatus(error.message || 'Could not save your profile.', true);
+  } finally {
+    if (!accountProfileForm.hidden) button.disabled = false;
+  }
 });
 
 accountPasswordForm.addEventListener('submit', async (event) => {

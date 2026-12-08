@@ -2268,6 +2268,77 @@ test('Member App appearance preferences are authenticated and account-synced', a
   }, { memberAccountDocuments: [account] });
 });
 
+test('Member App profile settings update only the signed-in member roster fields', async () => {
+  const account = await memberAccount();
+  const member = {
+    _id: account.discordId,
+    discordId: account.discordId,
+    username: 'test.player',
+    nickname: 'Test Player',
+    region: 'East',
+    steamId: 'old-steam-id',
+    streamLink: 'https://example.test/old',
+    gender: 'not exposed'
+  };
+  await withServer(async ({ baseUrl, members }) => {
+    const unauthorized = await fetch(`${baseUrl}/api/member/auth/settings/profile`);
+    assert.equal(unauthorized.status, 401);
+
+    const loginResponse = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+    });
+    const { token } = await loginResponse.json();
+    const headers = { authorization: `Bearer ${token}` };
+    const profileResponse = await fetch(`${baseUrl}/api/member/auth/settings/profile`, { headers });
+    assert.equal(profileResponse.status, 200);
+    assert.deepEqual((await profileResponse.json()).profile, {
+      region: 'East',
+      steamId: 'old-steam-id',
+      streamLink: 'https://example.test/old'
+    });
+
+    const updates = {
+      region: 'West',
+      steamId: 'new-steam-id',
+      streamLink: 'https://twitch.tv/test-player'
+    };
+    const saved = await fetch(`${baseUrl}/api/member/auth/settings/profile`, {
+      method: 'PUT',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify(updates)
+    });
+    assert.equal(saved.status, 200);
+    assert.deepEqual((await saved.json()).profile, updates);
+    assert.deepEqual({
+      region: member.region,
+      steamId: member.steamId,
+      streamLink: member.streamLink,
+      gender: member.gender
+    }, { ...updates, gender: 'not exposed' });
+
+    const invalidUrl = await fetch(`${baseUrl}/api/member/auth/settings/profile`, {
+      method: 'PUT',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ ...updates, streamLink: 'ftp://example.test/player' })
+    });
+    assert.equal(invalidUrl.status, 400);
+    assert.deepEqual({
+      region: member.region,
+      steamId: member.steamId,
+      streamLink: member.streamLink
+    }, updates);
+
+    const forbiddenField = await fetch(`${baseUrl}/api/member/auth/settings/profile`, {
+      method: 'PUT',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ ...updates, discordId: '123456789012345679' })
+    });
+    assert.equal(forbiddenField.status, 400);
+  }, { memberAccountDocuments: [account], memberRecords: [member] });
+});
+
 test('Member App password updates verify the current password and rotate the session', async () => {
   const account = await memberAccount();
   await withServer(async ({ baseUrl }) => {

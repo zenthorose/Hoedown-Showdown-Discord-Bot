@@ -24,6 +24,13 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
     'open-account-settings',
     'account-settings-dialog',
     'account-password-form',
+    'open-profile-form',
+    'account-profile-form',
+    'profile-stream-link',
+    'profile-steam-id',
+    'profile-region',
+    'submit-profile-update',
+    'cancel-profile-edit',
     'profile-picker',
     'profile-list',
     'profile-empty',
@@ -55,7 +62,13 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
   assert.match(renderer, /button\.dataset\.page/);
   assert.match(renderer, /showPage\('home'\)/);
   assert.match(renderer, /window\.memberApp\.updatePassword/);
+  assert.match(renderer, /window\.memberApp\.getProfileFields/);
+  assert.match(renderer, /window\.memberApp\.saveProfileFields/);
   assert.match(renderer, /window\.memberApp\.saveThemeColors/);
+  assert.match(preload, /getProfileFields:.*member:get-profile-fields/);
+  assert.match(preload, /saveProfileFields:.*member:save-profile-fields/);
+  assert.match(main, /ipcMain\.handle\('member:get-profile-fields'/);
+  assert.match(main, /ipcMain\.handle\('member:save-profile-fields'/);
   assert.match(renderer, /window\.memberApp\.getVersion/);
   assert.match(preload, /getVersion:.*member:get-version/);
   assert.match(main, /ipcMain\.handle\('member:get-version'/);

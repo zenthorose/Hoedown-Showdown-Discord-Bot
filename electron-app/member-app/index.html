@@ -99,6 +99,7 @@
           <p class="muted">Manage your Member App account.</p>
           <p id="account-dialog-status" class="dialog-status" role="status" aria-live="polite"></p>
           <div id="account-settings-options" class="account-settings-options">
+            <button id="open-profile-form" class="secondary" type="button">✏️ Edit profile</button>
             <button id="open-password-form" class="secondary" type="button">🔑 Change password</button>
             <button id="switch-account" class="secondary" type="button">⇄ Switch account</button>
             <button id="sign-out" class="danger" type="button">↪ Sign out</button>
@@ -116,6 +117,22 @@
             <div class="dialog-actions">
               <button id="submit-password-change" type="submit">Change password</button>
               <button id="cancel-password-change" class="secondary" type="button">Cancel</button>
+            </div>
+          </form>
+          <form id="account-profile-form" hidden>
+            <label for="profile-stream-link">Stream link
+              <input id="profile-stream-link" type="url" autocomplete="url" maxlength="2048"
+                placeholder="https://">
+            </label>
+            <label for="profile-steam-id">Steam ID
+              <input id="profile-steam-id" type="text" autocomplete="off" maxlength="128">
+            </label>
+            <label for="profile-region">Region
+              <input id="profile-region" type="text" autocomplete="off" maxlength="32">
+            </label>
+            <div class="dialog-actions">
+              <button id="submit-profile-update" type="submit">Save profile</button>
+              <button id="cancel-profile-edit" class="secondary" type="button">Cancel</button>
             </div>
           </form>
           <div class="dialog-actions">

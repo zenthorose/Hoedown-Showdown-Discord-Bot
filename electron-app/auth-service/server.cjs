@@ -482,6 +482,14 @@ function normalizeMemberUpdates(input) {
   return updates;
 }
 
+function serializeMemberProfileFields(member) {
+  return {
+    region: typeof member.region === 'string' ? member.region : '',
+    steamId: typeof member.steamId === 'string' ? member.steamId : '',
+    streamLink: typeof member.streamLink === 'string' ? member.streamLink : ''
+  };
+}
+
 function resolveBackupDatabaseName(value, applicationDatabaseNames = []) {
   const databaseName = typeof value === 'string' && value.trim()
     ? value.trim()
@@ -3668,6 +3676,59 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       });
     } catch (error) {
       return sendError(res, error, 'Member profile lookup failed:');
+    }
+  });
+
+  app.get('/api/member/auth/settings/profile', limited(30), async (req, res) => {
+    try {
+      const session = await readMemberSession(req, res);
+      if (!session) return;
+      if (!members) return res.status(503).json({ error: 'The Hoedown member roster is not available.' });
+      const member = await members.findOne({ _id: session.account.discordId }, {
+        projection: { _id: 1, region: 1, steamId: 1, streamLink: 1 }
+      });
+      if (!member) return res.status(404).json({ error: 'Your Hoedown member profile was not found.' });
+      noStore(res);
+      return res.status(200).json({ profile: serializeMemberProfileFields(member) });
+    } catch (error) {
+      return sendError(res, error, 'Member profile settings lookup failed:');
+    }
+  });
+
+  app.put('/api/member/auth/settings/profile', limited(30), async (req, res) => {
+    try {
+      const session = await readMemberSession(req, res);
+      if (!session) return;
+      if (!members) return res.status(503).json({ error: 'The Hoedown member roster is not available.' });
+      const editableFields = ['region', 'steamId', 'streamLink'];
+      const fields = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? Object.keys(req.body)
+        : [];
+      if (fields.length !== editableFields.length ||
+          fields.some((field) => !editableFields.includes(field))) {
+        return res.status(400).json({ error: 'Only region, Steam ID, and stream link can be edited.' });
+      }
+      let updates;
+      try {
+        updates = normalizeMemberUpdates(req.body);
+      } catch (error) {
+        return res.status(400).json({ error: error.message });
+      }
+      const result = await members.updateOne(
+        { _id: session.account.discordId },
+        { $set: updates }
+      );
+      if (!result.matchedCount) {
+        return res.status(404).json({ error: 'Your Hoedown member profile was not found.' });
+      }
+      const member = await members.findOne({ _id: session.account.discordId }, {
+        projection: { _id: 1, region: 1, steamId: 1, streamLink: 1 }
+      });
+      if (!member) return res.status(404).json({ error: 'Your Hoedown member profile could not be reloaded.' });
+      noStore(res);
+      return res.status(200).json({ profile: serializeMemberProfileFields(member) });
+    } catch (error) {
+      return sendError(res, error, 'Member profile settings update failed:');
     }
   });
 

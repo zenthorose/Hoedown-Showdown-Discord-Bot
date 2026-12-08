@@ -167,7 +167,34 @@ function validateProfile(profile) {
 }
 
 const themeColorFields = ['background', 'surface', 'accent', 'accentText', 'text', 'muted', 'border'];
+const memberProfileFields = { region: 32, steamId: 128, streamLink: 2048 };
 const TIC_TAC_TOE_LOBBY_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
+
+function validateMemberProfile(profile) {
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile) ||
+      Object.keys(profile).length !== Object.keys(memberProfileFields).length ||
+      Object.keys(profile).some((field) => !Object.hasOwn(memberProfileFields, field)) ||
+      Object.entries(memberProfileFields).some(([field, maximumLength]) =>
+        typeof profile[field] !== 'string' || profile[field].length > maximumLength)) {
+    throw new TypeError('Enter a valid stream link, Steam ID, and region.');
+  }
+  if (profile.streamLink) {
+    let url;
+    try {
+      url = new URL(profile.streamLink);
+    } catch {
+      throw new TypeError('Stream link must be a valid HTTP or HTTPS URL.');
+    }
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      throw new TypeError('Stream link must be a valid HTTP or HTTPS URL.');
+    }
+  }
+  return {
+    region: profile.region,
+    steamId: profile.steamId,
+    streamLink: profile.streamLink
+  };
+}
 
 function validateThemeColors(colors) {
   if (!colors || typeof colors !== 'object' || Array.isArray(colors) ||
@@ -912,6 +939,25 @@ ipcMain.handle('member:get-settings', async (event) => {
   return {
     themeColors: data.themeColors === null ? null : validateThemeColors(data.themeColors)
   };
+});
+
+ipcMain.handle('member:get-profile-fields', async (event) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App profile request.');
+  const data = requireSuccessfulResponse(await requestApi('/api/member/auth/settings/profile', {
+    token: requireSessionToken()
+  }));
+  return { profile: validateMemberProfile(data.profile) };
+});
+
+ipcMain.handle('member:save-profile-fields', async (event, profileInput) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App profile update request.');
+  const profile = validateMemberProfile(profileInput);
+  const data = requireSuccessfulResponse(await requestApi('/api/member/auth/settings/profile', {
+    method: 'PUT',
+    token: requireSessionToken(),
+    body: profile
+  }));
+  return { profile: validateMemberProfile(data.profile) };
 });
 
 ipcMain.handle('member:save-theme-colors', async (event, colors) => {
