@@ -24,6 +24,7 @@ const accountDialogStatus = document.getElementById('account-dialog-status');
 const accountSettingsOptions = document.getElementById('account-settings-options');
 const accountPasswordForm = document.getElementById('account-password-form');
 const accountProfileForm = document.getElementById('account-profile-form');
+const accountBadgeDisplayForm = document.getElementById('account-badge-display-form');
 const uninstallDialog = document.getElementById('uninstall-confirmation');
 const tictactoeStatus = document.getElementById('tictactoe-status');
 const tictactoeLobbyActions = document.getElementById('tictactoe-lobby-actions');
@@ -67,6 +68,7 @@ let currentTicTacToeLobby = null;
 let currentBingoLobby = null;
 let bingoResetAvailabilityTimeout = null;
 let profilePendingDeletion = null;
+let currentDisplayBadgeId = null;
 let sessionValidationTimer = null;
 let sessionValidationInFlight = false;
 
@@ -657,6 +659,11 @@ function setAccountProfileFormEnabled(enabled) {
   document.getElementById('submit-profile-update').disabled = !enabled;
 }
 
+function setAccountBadgeDisplayFormEnabled(enabled) {
+  document.getElementById('display-badge-select').disabled = !enabled;
+  document.getElementById('submit-badge-display').disabled = !enabled;
+}
+
 async function loadAccountSettings() {
   try {
     const result = await window.memberApp.getSettings();
@@ -997,8 +1004,12 @@ document.getElementById('open-account-settings').addEventListener('click', () =>
   accountSettingsOptions.hidden = false;
   accountPasswordForm.hidden = true;
   accountProfileForm.hidden = true;
+  accountBadgeDisplayForm.hidden = true;
   accountProfileForm.reset();
+  accountBadgeDisplayForm.reset();
+  currentDisplayBadgeId = null;
   setAccountProfileFormEnabled(false);
+  setAccountBadgeDisplayFormEnabled(false);
   setAccountDialogStatus('');
   accountDialog.showModal();
 });
@@ -1033,6 +1044,7 @@ document.getElementById('back-to-profiles').addEventListener('click', async (eve
 document.getElementById('open-password-form').addEventListener('click', () => {
   accountSettingsOptions.hidden = true;
   accountProfileForm.hidden = true;
+  accountBadgeDisplayForm.hidden = true;
   accountPasswordForm.hidden = false;
   setAccountDialogStatus('');
   document.getElementById('current-password').focus();
@@ -1049,12 +1061,17 @@ accountDialog.addEventListener('close', () => {
   accountProfileForm.reset();
   accountProfileForm.hidden = true;
   setAccountProfileFormEnabled(false);
+  accountBadgeDisplayForm.reset();
+  accountBadgeDisplayForm.hidden = true;
+  currentDisplayBadgeId = null;
+  setAccountBadgeDisplayFormEnabled(false);
   accountSettingsOptions.hidden = false;
 });
 
 document.getElementById('open-profile-form').addEventListener('click', async () => {
   accountSettingsOptions.hidden = true;
   accountPasswordForm.hidden = true;
+  accountBadgeDisplayForm.hidden = true;
   accountProfileForm.hidden = false;
   setAccountProfileFormEnabled(false);
   setAccountDialogStatus('Loading your profile…');
@@ -1068,6 +1085,73 @@ document.getElementById('open-profile-form').addEventListener('click', async () 
     document.getElementById('profile-stream-link').focus();
   } catch (error) {
     setAccountDialogStatus(error.message || 'Could not load your profile.', true);
+  }
+});
+
+document.getElementById('open-badge-display-form').addEventListener('click', async () => {
+  accountSettingsOptions.hidden = true;
+  accountPasswordForm.hidden = true;
+  accountProfileForm.hidden = true;
+  accountBadgeDisplayForm.hidden = false;
+  setAccountBadgeDisplayFormEnabled(false);
+  setAccountDialogStatus('Loading your earned badges…');
+  try {
+    const result = await window.memberApp.getDisplayBadges();
+    const select = document.getElementById('display-badge-select');
+    select.replaceChildren();
+    const noBadge = document.createElement('option');
+    noBadge.value = '';
+    noBadge.textContent = 'No badge emoji';
+    select.append(noBadge);
+    for (const badge of result.badges) {
+      const option = document.createElement('option');
+      option.value = badge.id;
+      option.textContent = `${badge.emoji} ${badge.name}`;
+      select.append(option);
+    }
+    currentDisplayBadgeId = result.selectedBadgeId;
+    const selectionExists = result.badges.some((badge) => badge.id === currentDisplayBadgeId);
+    select.value = selectionExists ? currentDisplayBadgeId : '';
+    setAccountBadgeDisplayFormEnabled(true);
+    setAccountDialogStatus(
+      currentDisplayBadgeId && !selectionExists
+        ? 'Your displayed badge is no longer available. Choose another badge or no badge emoji.'
+        : ''
+    );
+    select.focus();
+  } catch (error) {
+    setAccountDialogStatus(error.message || 'Could not load your earned badges.', true);
+  }
+});
+
+document.getElementById('cancel-badge-display').addEventListener('click', () => {
+  accountBadgeDisplayForm.reset();
+  accountBadgeDisplayForm.hidden = true;
+  setAccountBadgeDisplayFormEnabled(false);
+  accountSettingsOptions.hidden = false;
+  setAccountDialogStatus('');
+});
+
+accountBadgeDisplayForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const selectedBadgeId = document.getElementById('display-badge-select').value || null;
+  if (selectedBadgeId === currentDisplayBadgeId) {
+    setAccountDialogStatus('That badge is already selected.');
+    return;
+  }
+  setAccountBadgeDisplayFormEnabled(false);
+  setAccountDialogStatus('Updating your Discord nickname…');
+  try {
+    const result = await window.memberApp.setDisplayBadge(selectedBadgeId);
+    currentDisplayBadgeId = result.selectedBadgeId;
+    accountBadgeDisplayForm.hidden = true;
+    accountSettingsOptions.hidden = false;
+    setAccountDialogStatus(
+      result.selectedBadgeId ? 'Your displayed badge was updated.' : 'Your badge emoji was removed.'
+    );
+  } catch (error) {
+    setAccountDialogStatus(error.message || 'Could not update your displayed badge.', true);
+    setAccountBadgeDisplayFormEnabled(true);
   }
 });
 

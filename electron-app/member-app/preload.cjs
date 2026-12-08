@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('memberApp', {
   getSettings: () => ipcRenderer.invoke('member:get-settings'),
   getProfileFields: () => ipcRenderer.invoke('member:get-profile-fields'),
   saveProfileFields: (profile) => ipcRenderer.invoke('member:save-profile-fields', profile),
+  getDisplayBadges: () => ipcRenderer.invoke('member:get-display-badges'),
+  setDisplayBadge: (badgeId) => ipcRenderer.invoke('member:set-display-badge', badgeId),
   saveThemeColors: (colors) => ipcRenderer.invoke('member:save-theme-colors', colors),
   resetThemeColors: () => ipcRenderer.invoke('member:reset-theme-colors'),
   startTicTacToeLiveUpdates: (code) => ipcRenderer.send('member:tictactoe-watch-lobby', code),

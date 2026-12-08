@@ -1801,7 +1801,7 @@ test('badge APIs store holder snapshots, award attribution, and image references
       };
     }
   };
-  await withServer(async ({ baseUrl, password, user, badges, audit }) => {
+  await withServer(async ({ baseUrl, password, user, badges, audit, members, discordNicknameUpdates }) => {
     const device = deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab');
     const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
@@ -1820,12 +1820,13 @@ test('badge APIs store holder snapshots, award attribution, and image references
     const createResponse = await fetch(`${baseUrl}/api/badges`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ name: 'Hoedown Helper', description: 'Helped the community.' })
+      body: JSON.stringify({ name: 'Hoedown Helper', emoji: '⭐', description: 'Helped the community.' })
     });
     assert.equal(createResponse.status, 201);
     const created = await createResponse.json();
     const badgeId = created.badge.id;
     assert.match(badgeId, /^[a-f0-9]{24}$/);
+    assert.equal(created.badge.emoji, '⭐');
     assert.deepEqual(created.badge.holders, []);
 
     const spoofedImage = await fetch(`${baseUrl}/api/badges/${badgeId}/image`, {
@@ -1885,6 +1886,7 @@ test('badge APIs store holder snapshots, award attribution, and image references
     });
     assert.equal(renameResponse.status, 200);
     const renamed = await renameResponse.json();
+    assert.equal(renamed.badge.emoji, '⭐');
     const renamedImageKey = 'Hoedown Showdown Badges/community helper.png';
     assert.equal(renamed.badge.imageUrl, withImage.badge.imageUrl);
     assert.equal(badges.items[0].imageKey, renamedImageKey);
@@ -1915,6 +1917,12 @@ test('badge APIs store holder snapshots, award attribution, and image references
       awardedBy: { discordId: '123456789012345678', username: 'cowboy' }
     });
     assert.ok(Date.parse(awarded.badge.holders[0].awardedAt));
+    assert.deepEqual(discordNicknameUpdates, [{
+      discordId: '123456789012345678',
+      nickname: '⭐ Test Player'
+    }]);
+    assert.equal(members.items[0].nickname, '⭐ Test Player');
+    assert.equal(members.items[0].badgeDisplayId, badgeId);
 
     const duplicateAward = await fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
       method: 'POST',
@@ -1982,6 +1990,70 @@ test('badge APIs store holder snapshots, award attribution, and image references
   }, {
     badgeImageStorage
   });
+});
+
+test('badge emoji display keeps the first badge and reports names that exceed Discord limits', async () => {
+  const member = {
+    _id: '123456789012345678',
+    discordId: '123456789012345678',
+    username: 'test.player',
+    nickname: 'M'.repeat(32)
+  };
+  await withServer(async ({ baseUrl, password, user, badges, members, discordNicknameUpdates }) => {
+    const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab')
+      })
+    });
+    const login = await loginResponse.json();
+    user.discordId = member.discordId;
+    const headers = {
+      authorization: `Bearer ${login.token}`,
+      'content-type': 'application/json'
+    };
+    const createBadge = async (name, emoji) => {
+      const response = await fetch(`${baseUrl}/api/badges`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ name, emoji })
+      });
+      assert.equal(response.status, 201);
+      return (await response.json()).badge;
+    };
+    const award = (badgeId) => fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ discordId: member.discordId })
+    });
+
+    const first = await createBadge('First badge', '🌵');
+    const firstAward = await award(first.id);
+    assert.equal(firstAward.status, 200);
+    const firstResult = await firstAward.json();
+    assert.match(firstResult.badgeDisplayWarning, /name is too long/i);
+    assert.equal(members.items[0].nickname, member.nickname);
+    assert.equal(members.items[0].badgeDisplayId, first.id);
+
+    const second = await createBadge('Second badge', '🤠');
+    const secondAward = await award(second.id);
+    assert.equal(secondAward.status, 200);
+    const secondResult = await secondAward.json();
+    assert.equal(secondResult.badgeDisplayWarning, undefined);
+    assert.equal(members.items[0].badgeDisplayId, first.id);
+    assert.deepEqual(discordNicknameUpdates, []);
+
+    const invalidEmoji = await fetch(`${baseUrl}/api/badges`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Invalid emoji', emoji: '⭐🌵' })
+    });
+    assert.equal(invalidEmoji.status, 400);
+    assert.equal(badges.items.length, 2);
+  }, { memberRecords: [member] });
 });
 
 test('badge assignments enforce the 1,000-holder document bound', async () => {
@@ -2337,6 +2409,104 @@ test('Member App profile settings update only the signed-in member roster fields
     });
     assert.equal(forbiddenField.status, 400);
   }, { memberAccountDocuments: [account], memberRecords: [member] });
+});
+
+test('Member App can select only an earned badge and clear its Discord nickname emoji', async () => {
+  const account = await memberAccount();
+  const discordId = account.discordId;
+  const firstBadgeId = new ObjectId();
+  const secondBadgeId = new ObjectId();
+  const member = {
+    _id: discordId,
+    discordId,
+    username: 'test.player',
+    nickname: '⭐ Test Player',
+    badgeDisplayId: firstBadgeId.toString(),
+    badgeDisplayBaseNickname: 'Test Player'
+  };
+  await withServer(async ({ baseUrl, members, discordNicknameUpdates }) => {
+    const unauthorized = await fetch(`${baseUrl}/api/member/auth/settings/badges`);
+    assert.equal(unauthorized.status, 401);
+
+    const loginResponse = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+    });
+    const { token } = await loginResponse.json();
+    const headers = {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json'
+    };
+    const settings = await fetch(`${baseUrl}/api/member/auth/settings/badges`, {
+      headers: { authorization: `Bearer ${token}` }
+    });
+    assert.equal(settings.status, 200);
+    assert.deepEqual(await settings.json(), {
+      selectedBadgeId: firstBadgeId.toString(),
+      badges: [
+        { id: firstBadgeId.toString(), name: 'Hoedown Helper', emoji: '⭐' },
+        { id: secondBadgeId.toString(), name: 'Community Star', emoji: '🤠' }
+      ]
+    });
+
+    const selectBadge = async (badgeId) => fetch(`${baseUrl}/api/member/auth/settings/badges`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ badgeId })
+    });
+    const selected = await selectBadge(secondBadgeId.toString());
+    assert.equal(selected.status, 200);
+    assert.deepEqual(await selected.json(), {
+      selectedBadgeId: secondBadgeId.toString(),
+      nickname: '🤠 Test Player'
+    });
+    assert.equal(member.nickname, '🤠 Test Player');
+    assert.equal(member.badgeDisplayBaseNickname, 'Test Player');
+    assert.deepEqual(discordNicknameUpdates, [{
+      discordId,
+      nickname: '🤠 Test Player'
+    }]);
+
+    const unearned = await selectBadge(new ObjectId().toString());
+    assert.equal(unearned.status, 404);
+    assert.equal(member.badgeDisplayId, secondBadgeId.toString());
+
+    member.badgeDisplayBaseNickname = 'N'.repeat(32);
+    const tooLong = await selectBadge(firstBadgeId.toString());
+    assert.equal(tooLong.status, 400);
+    assert.match((await tooLong.json()).error, /32-character nickname limit/);
+    assert.equal(member.badgeDisplayId, secondBadgeId.toString());
+    assert.equal(discordNicknameUpdates.length, 1);
+
+    const cleared = await selectBadge(null);
+    assert.equal(cleared.status, 200);
+    assert.deepEqual(await cleared.json(), {
+      selectedBadgeId: null,
+      nickname: 'N'.repeat(32)
+    });
+    assert.equal(member.nickname, 'N'.repeat(32));
+    assert.equal(Object.hasOwn(member, 'badgeDisplayId'), false);
+    assert.equal(Object.hasOwn(member, 'badgeDisplayBaseNickname'), false);
+    assert.equal(discordNicknameUpdates.length, 2);
+  }, {
+    memberAccountDocuments: [account],
+    memberRecords: [member],
+    badgeDocuments: [
+      {
+        _id: firstBadgeId,
+        name: 'Hoedown Helper',
+        emoji: '⭐',
+        holders: [{ discordId }]
+      },
+      {
+        _id: secondBadgeId,
+        name: 'Community Star',
+        emoji: '🤠',
+        holders: [{ discordId }]
+      }
+    ]
+  });
 });
 
 test('Member App password updates verify the current password and rotate the session', async () => {
@@ -3600,7 +3770,7 @@ test('Team App invite rejects an unlinked Discord account', async () => {
 });
 
 test('member directory requires a session, permits cross-member edits, and limits editable fields', async () => {
-  await withServer(async ({ baseUrl, password, members, discordNicknameUpdates }) => {
+  await withServer(async ({ baseUrl, password, members, badges, discordNicknameUpdates }) => {
     const unauthorized = await fetch(`${baseUrl}/api/members`);
     assert.equal(unauthorized.status, 401);
 
@@ -3674,6 +3844,44 @@ test('member directory requires a session, permits cross-member edits, and limit
       nickname: 'Edited Player'
     }]);
     assert.equal(members.items[0].gender, 'not exposed');
+
+    const displayedBadgeId = new ObjectId();
+    badges.items.push({
+      _id: displayedBadgeId,
+      emoji: '⭐',
+      holders: [{ discordId: '123456789012345678' }]
+    });
+    Object.assign(members.items[0], {
+      nickname: '⭐ Edited Player',
+      badgeDisplayId: displayedBadgeId.toString(),
+      badgeDisplayBaseNickname: 'Edited Player'
+    });
+    const nicknameEdit = await fetch(`${baseUrl}/api/members/123456789012345678`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ nickname: 'Updated Player' })
+    });
+    assert.equal(nicknameEdit.status, 200);
+    assert.equal((await nicknameEdit.json()).member.nickname, '⭐ Updated Player');
+    assert.equal(members.items[0].badgeDisplayBaseNickname, 'Updated Player');
+    assert.deepEqual(discordNicknameUpdates[1], {
+      discordId: '123456789012345678',
+      nickname: '⭐ Updated Player'
+    });
+    const overlengthNicknameEdit = await fetch(`${baseUrl}/api/members/123456789012345678`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ nickname: 'A'.repeat(31) })
+    });
+    assert.equal(overlengthNicknameEdit.status, 400);
+    assert.equal(members.items[0].nickname, '⭐ Updated Player');
+    assert.equal(discordNicknameUpdates.length, 2);
 
     members.items.push({
       _id: '234567890123456789',

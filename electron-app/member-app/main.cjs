@@ -169,6 +169,7 @@ function validateProfile(profile) {
 const themeColorFields = ['background', 'surface', 'accent', 'accentText', 'text', 'muted', 'border'];
 const memberProfileFields = { region: 32, steamId: 128, streamLink: 2048 };
 const TIC_TAC_TOE_LOBBY_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
+const BADGE_ID_PATTERN = /^[\da-f]{24}$/i;
 
 function validateMemberProfile(profile) {
   if (!profile || typeof profile !== 'object' || Array.isArray(profile) ||
@@ -204,6 +205,35 @@ function validateThemeColors(colors) {
     throw new Error('The Member App service returned invalid theme colors.');
   }
   return Object.fromEntries(themeColorFields.map((field) => [field, colors[field].toLowerCase()]));
+}
+
+function validateBadgeDisplaySettings(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      !Array.isArray(value.badges) ||
+      !(value.selectedBadgeId === null ||
+        (typeof value.selectedBadgeId === 'string' && BADGE_ID_PATTERN.test(value.selectedBadgeId)))) {
+    throw new Error('The Member App service returned invalid badge display settings.');
+  }
+  const badges = value.badges.map((badge) => {
+    if (!badge || typeof badge !== 'object' || Array.isArray(badge) ||
+        typeof badge.id !== 'string' || !BADGE_ID_PATTERN.test(badge.id) ||
+        typeof badge.name !== 'string' || !badge.name.trim() || badge.name.length > 64 ||
+        typeof badge.emoji !== 'string' || !badge.emoji || badge.emoji.length > 16) {
+      throw new Error('The Member App service returned an invalid badge option.');
+    }
+    return { id: badge.id, name: badge.name, emoji: badge.emoji };
+  });
+  return { badges, selectedBadgeId: value.selectedBadgeId };
+}
+
+function validateBadgeDisplayUpdate(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      !(value.selectedBadgeId === null ||
+        (typeof value.selectedBadgeId === 'string' && BADGE_ID_PATTERN.test(value.selectedBadgeId))) ||
+      typeof value.nickname !== 'string' || value.nickname.length > 32) {
+    throw new Error('The Member App service returned an invalid badge display update.');
+  }
+  return { selectedBadgeId: value.selectedBadgeId, nickname: value.nickname };
 }
 
 function requireSessionToken() {
@@ -958,6 +988,27 @@ ipcMain.handle('member:save-profile-fields', async (event, profileInput) => {
     body: profile
   }));
   return { profile: validateMemberProfile(data.profile) };
+});
+
+ipcMain.handle('member:get-display-badges', async (event) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App badge display request.');
+  const data = requireSuccessfulResponse(await requestApi('/api/member/auth/settings/badges', {
+    token: requireSessionToken()
+  }));
+  return validateBadgeDisplaySettings(data);
+});
+
+ipcMain.handle('member:set-display-badge', async (event, badgeId) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App badge display update request.');
+  if (!(badgeId === null || (typeof badgeId === 'string' && BADGE_ID_PATTERN.test(badgeId)))) {
+    throw new TypeError('Choose an earned badge or select no badge.');
+  }
+  const data = requireSuccessfulResponse(await requestApi('/api/member/auth/settings/badges', {
+    method: 'PUT',
+    token: requireSessionToken(),
+    body: { badgeId }
+  }));
+  return validateBadgeDisplayUpdate(data);
 });
 
 ipcMain.handle('member:save-theme-colors', async (event, colors) => {

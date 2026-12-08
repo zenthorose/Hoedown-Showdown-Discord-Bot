@@ -301,15 +301,25 @@ function normalizeBadgeFields(input) {
   if (input.description !== undefined && typeof input.description !== 'string') {
     throw new TypeError('Badge descriptions must be text.');
   }
+  if (input.emoji !== undefined && typeof input.emoji !== 'string') {
+    throw new TypeError('Badge emoji must be text.');
+  }
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   const description = typeof input.description === 'string' ? input.description.trim() : '';
+  const emoji = typeof input.emoji === 'string' ? input.emoji.trim() : '';
   if (!name || name.length > BADGE_NAME_MAX_LENGTH) {
     throw new TypeError(`Badge names must be between 1 and ${BADGE_NAME_MAX_LENGTH} characters.`);
   }
   if (description.length > BADGE_DESCRIPTION_MAX_LENGTH) {
     throw new TypeError(`Badge descriptions must be ${BADGE_DESCRIPTION_MAX_LENGTH} characters or fewer.`);
   }
-  return { name, nameNormalized: name.toLowerCase(), description };
+  if (emoji.length > 16 || (emoji && (
+    [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(emoji)].length !== 1 ||
+    !/[\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(emoji)
+  ))) {
+    throw new TypeError('Enter one emoji for the badge.');
+  }
+  return { name, nameNormalized: name.toLowerCase(), description, emoji };
 }
 
 function serializeBadge(badge, imageOrigin) {
@@ -319,6 +329,7 @@ function serializeBadge(badge, imageOrigin) {
     id,
     name: badge.name,
     description: badge.description || '',
+    emoji: typeof badge.emoji === 'string' ? badge.emoji : '',
     active: badge.active !== false,
     imageUrl: imageKey
       ? getBadgeImageUrl(imageOrigin, id, badge.imageUpdatedAt)
@@ -3732,6 +3743,137 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.get('/api/member/auth/settings/badges', limited(30), async (req, res) => {
+    try {
+      const session = await readMemberSession(req, res);
+      if (!session) return;
+      if (!badges || !members) {
+        return res.status(503).json({ error: 'Badge display settings are not configured.' });
+      }
+      const member = await members.findOne({ _id: session.account.discordId }, {
+        projection: { badgeDisplayId: 1 }
+      });
+      if (!member) return res.status(404).json({ error: 'Your Hoedown member profile was not found.' });
+      const earnedBadges = await badges.find({
+        'holders.discordId': session.account.discordId
+      }).toArray();
+      noStore(res);
+      return res.status(200).json({
+        selectedBadgeId: typeof member.badgeDisplayId === 'string' ? member.badgeDisplayId : null,
+        badges: earnedBadges
+          .filter((badge) => typeof badge.emoji === 'string' && badge.emoji)
+          .map((badge) => ({
+            id: badge._id.toString(),
+            name: typeof badge.name === 'string' ? badge.name : '',
+            emoji: badge.emoji
+          }))
+      });
+    } catch (error) {
+      return sendError(res, error, 'Member badge display lookup failed:');
+    }
+  });
+
+  app.put('/api/member/auth/settings/badges', limited(30), async (req, res) => {
+    try {
+      const session = await readMemberSession(req, res);
+      if (!session) return;
+      if (!badges || !members) {
+        return res.status(503).json({ error: 'Badge display settings are not configured.' });
+      }
+      if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) ||
+          Object.keys(req.body).length !== 1 || !Object.hasOwn(req.body, 'badgeId') ||
+          !(req.body.badgeId === null ||
+            (typeof req.body.badgeId === 'string' && BADGE_ID_PATTERN.test(req.body.badgeId)))) {
+        return res.status(400).json({ error: 'Choose an earned badge or select no badge.' });
+      }
+      const member = await members.findOne({ _id: session.account.discordId });
+      if (!member) return res.status(404).json({ error: 'Your Hoedown member profile was not found.' });
+
+      let selectedBadge = null;
+      if (req.body.badgeId !== null) {
+        selectedBadge = await badges.findOne({
+          _id: new ObjectId(req.body.badgeId),
+          'holders.discordId': session.account.discordId
+        });
+        if (!selectedBadge) {
+          return res.status(404).json({ error: 'You can only display an emoji badge you have earned.' });
+        }
+        if (typeof selectedBadge.emoji !== 'string' || !selectedBadge.emoji) {
+          return res.status(409).json({ error: 'That badge does not have a display emoji.' });
+        }
+      }
+
+      let baseNickname = typeof member.badgeDisplayBaseNickname === 'string'
+        ? member.badgeDisplayBaseNickname
+        : '';
+      if (!baseNickname) {
+        baseNickname = String(member.nickname || member.username || session.account.discordId).trim();
+        if (typeof member.badgeDisplayId === 'string' &&
+            BADGE_ID_PATTERN.test(member.badgeDisplayId)) {
+          const currentBadge = await badges.findOne({
+            _id: new ObjectId(member.badgeDisplayId)
+          });
+          const currentPrefix = currentBadge?.emoji ? `${currentBadge.emoji} ` : '';
+          if (currentPrefix && baseNickname.startsWith(currentPrefix)) {
+            baseNickname = baseNickname.slice(currentPrefix.length);
+          }
+        }
+      }
+      const nickname = selectedBadge
+        ? `${selectedBadge.emoji} ${baseNickname}`
+        : baseNickname;
+      if (nickname.length > MEMBER_FIELD_LIMITS.nickname) {
+        return res.status(400).json({
+          error: 'The name is too long to add this badge emoji (32-character nickname limit).'
+        });
+      }
+      if (typeof updateDiscordNickname !== 'function') {
+        return res.status(503).json({ error: 'Discord nickname updates are not configured.' });
+      }
+
+      try {
+        await updateDiscordNickname(session.account.discordId, nickname);
+      } catch (error) {
+        console.error('Member badge display nickname update failed:', error);
+        return res.status(502).json({ error: 'Could not update your Discord nickname. Your badge selection was not saved.' });
+      }
+
+      const update = selectedBadge
+        ? {
+          $set: {
+            nickname,
+            badgeDisplayId: selectedBadge._id.toString(),
+            badgeDisplayBaseNickname: baseNickname
+          }
+        }
+        : {
+          $set: { nickname },
+          $unset: { badgeDisplayId: '', badgeDisplayBaseNickname: '' }
+        };
+      try {
+        const result = await members.updateOne({ _id: member._id }, update);
+        if (!result.matchedCount) {
+          return res.status(503).json({
+            error: 'Discord nickname updated, but your member profile could not be saved. Please contact staff.'
+          });
+        }
+      } catch (error) {
+        console.error('Discord nickname updated, but the member badge display could not be saved:', error);
+        return res.status(503).json({
+          error: 'Discord nickname updated, but your badge selection could not be saved. Please contact staff.'
+        });
+      }
+
+      noStore(res);
+      return res.status(200).json({
+        selectedBadgeId: selectedBadge ? selectedBadge._id.toString() : null,
+        nickname
+      });
+    } catch (error) {
+      return sendError(res, error, 'Member badge display update failed:');
+    }
+  });
+
   app.get('/api/member/auth/settings', limited(30), async (req, res) => {
     try {
       const session = await readMemberSession(req, res);
@@ -5257,6 +5399,9 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       const objectId = new ObjectId(badgeId);
       const currentBadge = await badges.findOne({ _id: objectId });
       if (!currentBadge) return res.status(404).json({ error: 'Badge was not found.' });
+      if (req.body?.emoji === undefined) {
+        fields.emoji = typeof currentBadge.emoji === 'string' ? currentBadge.emoji : '';
+      }
       const currentImageKey = isBadgeImageKey(badgeId, currentBadge.imageKey)
         ? currentBadge.imageKey
         : null;
@@ -5598,6 +5743,64 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         });
       }
       const updatedBadge = await badges.findOne({ _id: objectId });
+      let badgeDisplayWarning = null;
+      if (badge.emoji) {
+        const ownedBadges = await badges.find({ 'holders.discordId': discordId }).toArray();
+        const firstBadgeWithEmoji = ownedBadges
+          .filter((ownedBadge) => typeof ownedBadge.emoji === 'string' && ownedBadge.emoji &&
+            Array.isArray(ownedBadge.holders) &&
+            ownedBadge.holders.some((ownedHolder) => ownedHolder.discordId === discordId))
+          .sort((left, right) => {
+            const leftAward = left.holders.find((ownedHolder) => ownedHolder.discordId === discordId);
+            const rightAward = right.holders.find((ownedHolder) => ownedHolder.discordId === discordId);
+            return new Date(leftAward.awardedAt || 0) - new Date(rightAward.awardedAt || 0);
+          })[0];
+        if (firstBadgeWithEmoji) {
+          const displayBadgeId = firstBadgeWithEmoji._id.toString();
+          const baseNickname = String(profile.nickname || profile.username || discordId).trim();
+          const selection = await members.updateOne(
+            { _id: profile._id, badgeDisplayId: { $exists: false } },
+            { $set: { badgeDisplayId: displayBadgeId, badgeDisplayBaseNickname: baseNickname } }
+          );
+          if (selection.matchedCount) {
+            const prefix = `${firstBadgeWithEmoji.emoji} `;
+            const nickname = baseNickname.startsWith(prefix)
+              ? baseNickname
+              : `${prefix}${baseNickname}`;
+            if (nickname.length > MEMBER_FIELD_LIMITS.nickname) {
+              badgeDisplayWarning =
+                'The member name is too long to add the badge emoji (32-character nickname limit).';
+            } else if (typeof updateDiscordNickname !== 'function') {
+              badgeDisplayWarning =
+                'The badge was awarded, but Discord nickname updates are not configured.';
+            } else {
+              try {
+                await updateDiscordNickname(discordId, nickname);
+              } catch (error) {
+                console.error('Discord nickname update failed while applying badge emoji:', error);
+                badgeDisplayWarning =
+                  'The badge was awarded, but its emoji could not be added to the Discord nickname.';
+              }
+              if (!badgeDisplayWarning) {
+                try {
+                  const nicknameUpdate = await members.updateOne(
+                    { _id: profile._id },
+                    { $set: { nickname } }
+                  );
+                  if (!nicknameUpdate.matchedCount) {
+                    badgeDisplayWarning =
+                      'The badge was awarded and the Discord nickname updated, but the roster profile could not be saved.';
+                  }
+                } catch (error) {
+                  console.error('Discord nickname was updated, but the member roster update failed:', error);
+                  badgeDisplayWarning =
+                    'The badge was awarded and the Discord nickname updated, but the roster profile could not be saved.';
+                }
+              }
+            }
+          }
+        }
+      }
       const auditLogged = await recordBadgeAudit(session.user, 'badge-award', badgeId, {
         discordId,
         displayName: holder.displayName
@@ -5605,7 +5808,8 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       noStore(res);
       return res.status(200).json({
         badge: serializeBadge(updatedBadge, adminPublicOrigin),
-        auditLogged
+        auditLogged,
+        ...(badgeDisplayWarning ? { badgeDisplayWarning } : {})
       });
     } catch (error) {
       return sendError(res, error, 'Team App badge assignment failed:');
@@ -7748,6 +7952,29 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
 
       const currentProfile = await members.findOne({ _id: discordId });
       if (!currentProfile) return res.status(404).json({ error: 'Member not found.' });
+      if (Object.hasOwn(updates, 'nickname') &&
+          typeof currentProfile.badgeDisplayId === 'string' &&
+          BADGE_ID_PATTERN.test(currentProfile.badgeDisplayId)) {
+        const displayedBadge = badges && await badges.findOne({
+          _id: new ObjectId(currentProfile.badgeDisplayId)
+        });
+        if (displayedBadge?.emoji) {
+          const prefix = `${displayedBadge.emoji} `;
+          const requestedBaseNickname = updates.nickname.startsWith(prefix)
+            ? updates.nickname.slice(prefix.length)
+            : updates.nickname;
+          const baseNickname = requestedBaseNickname ||
+            String(currentProfile.username || discordId).trim();
+          const nickname = `${prefix}${baseNickname}`;
+          if (nickname.length > MEMBER_FIELD_LIMITS.nickname) {
+            return res.status(400).json({
+              error: 'The member name is too long to add the badge emoji (32-character nickname limit).'
+            });
+          }
+          updates.nickname = nickname;
+          updates.badgeDisplayBaseNickname = baseNickname;
+        }
+      }
       if (Object.hasOwn(updates, 'nickname') && updates.nickname !== (currentProfile.nickname || '')) {
         if (typeof updateDiscordNickname !== 'function') {
           return res.status(503).json({ error: 'Discord nickname syncing is not configured.' });

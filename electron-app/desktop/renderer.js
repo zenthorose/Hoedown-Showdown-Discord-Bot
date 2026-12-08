@@ -2214,7 +2214,7 @@ function renderBadges() {
     }
     const name = document.createElement('span');
     name.className = 'badge-selector-name';
-    name.textContent = badge.name;
+    name.textContent = `${badge.emoji ? `${badge.emoji} ` : ''}${badge.name}`;
     button.append(name);
     if (badge.active === false) {
       const archived = document.createElement('small');
@@ -2234,7 +2234,7 @@ function renderBadges() {
     header.className = 'badge-card-header';
     const identity = document.createElement('div');
     const title = document.createElement('h3');
-    title.textContent = badge.name;
+    title.textContent = `${badge.emoji ? `${badge.emoji} ` : ''}${badge.name}`;
     const description = document.createElement('p');
     description.textContent = badge.description || 'No description.';
     identity.append(title, description);
@@ -2265,6 +2265,14 @@ function renderBadges() {
     nameInput.required = true;
     nameInput.value = badge.name;
     nameLabel.append(nameInput);
+    const emojiLabel = document.createElement('label');
+    emojiLabel.textContent = 'Badge emoji';
+    const emojiInput = document.createElement('input');
+    emojiInput.name = 'emoji';
+    emojiInput.maxLength = 16;
+    emojiInput.value = badge.emoji || '';
+    emojiInput.placeholder = 'Optional, e.g. ⭐';
+    emojiLabel.append(emojiInput);
     const descriptionLabel = document.createElement('label');
     descriptionLabel.textContent = 'Description';
     const descriptionInput = document.createElement('textarea');
@@ -2279,7 +2287,7 @@ function renderBadges() {
     saveButton.type = 'submit';
     saveButton.textContent = 'Save details';
     editActions.append(saveButton);
-    editForm.append(nameLabel, descriptionLabel, editActions);
+    editForm.append(nameLabel, emojiLabel, descriptionLabel, editActions);
 
     const cardActions = document.createElement('div');
     cardActions.className = 'badge-card-actions';
@@ -2787,6 +2795,7 @@ async function performBadgeMutation(button, operation, successMessage) {
     const auditFailed = result.auditLogged === false;
     const warnings = [];
     if (result.artworkWarning) warnings.push(result.artworkWarning);
+    if (result.badgeDisplayWarning) warnings.push(result.badgeDisplayWarning);
     if (auditFailed) warnings.push('its audit entry could not be saved.');
     setBadgeFeedback(
       warnings.length ? `${successMessage} Warning: ${warnings.join(' ')}` : successMessage,
@@ -2836,6 +2845,7 @@ document.getElementById('badge-create-image').addEventListener('change', (event)
 document.getElementById('badge-create-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const name = document.getElementById('badge-create-name').value.trim();
+  const emoji = document.getElementById('badge-create-emoji').value.trim();
   const description = document.getElementById('badge-create-description').value.trim();
   const imageFile = document.getElementById('badge-create-image').files[0] || null;
   const button = document.getElementById('create-badge');
@@ -2846,7 +2856,7 @@ document.getElementById('badge-create-form').addEventListener('submit', (event) 
   }
   void performBadgeMutation(
     button,
-    () => createBadgeWithArtwork({ name, description }, imageFile),
+    () => createBadgeWithArtwork({ name, emoji, description }, imageFile),
     'Badge created.'
   ).then((succeeded) => {
     if (succeeded) {
@@ -2875,6 +2885,7 @@ document.getElementById('badges-list').addEventListener('submit', (event) => {
       () => window.hoedown.updateBadge({
         id: badgeId,
         name: form.elements.name.value.trim(),
+        emoji: form.elements.emoji.value.trim(),
         description: form.elements.description.value.trim()
       }),
       'Badge details saved.'

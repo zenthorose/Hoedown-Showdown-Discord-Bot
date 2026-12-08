@@ -25,7 +25,12 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
     'account-settings-dialog',
     'account-password-form',
     'open-profile-form',
+    'open-badge-display-form',
     'account-profile-form',
+    'account-badge-display-form',
+    'display-badge-select',
+    'submit-badge-display',
+    'cancel-badge-display',
     'profile-stream-link',
     'profile-steam-id',
     'profile-region',
@@ -64,11 +69,17 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
   assert.match(renderer, /window\.memberApp\.updatePassword/);
   assert.match(renderer, /window\.memberApp\.getProfileFields/);
   assert.match(renderer, /window\.memberApp\.saveProfileFields/);
+  assert.match(renderer, /window\.memberApp\.getDisplayBadges/);
+  assert.match(renderer, /window\.memberApp\.setDisplayBadge/);
   assert.match(renderer, /window\.memberApp\.saveThemeColors/);
   assert.match(preload, /getProfileFields:.*member:get-profile-fields/);
   assert.match(preload, /saveProfileFields:.*member:save-profile-fields/);
+  assert.match(preload, /getDisplayBadges:.*member:get-display-badges/);
+  assert.match(preload, /setDisplayBadge:.*member:set-display-badge/);
   assert.match(main, /ipcMain\.handle\('member:get-profile-fields'/);
   assert.match(main, /ipcMain\.handle\('member:save-profile-fields'/);
+  assert.match(main, /ipcMain\.handle\('member:get-display-badges'/);
+  assert.match(main, /ipcMain\.handle\('member:set-display-badge'/);
   assert.match(renderer, /window\.memberApp\.getVersion/);
   assert.match(preload, /getVersion:.*member:get-version/);
   assert.match(main, /ipcMain\.handle\('member:get-version'/);

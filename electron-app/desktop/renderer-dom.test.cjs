@@ -90,8 +90,11 @@ test('renderer DOM references and member invite and password reset UI are wired'
   assert.match(renderer, /deleteButton\.className = 'danger badge-delete-button'/);
   assert.match(styles, /\.badge-card-actions \.badge-delete-button \{ background: #a63f3b; \}/);
   assert.match(renderer, /document\.getElementById\('badge-catalog-count'\)\.textContent =\s*`\$\{badgeRecords\.length\}/);
+  assert.ok(html.includes('id="badge-create-emoji"'));
+  assert.match(renderer, /emojiInput\.name = 'emoji'/);
+  assert.match(renderer, /badge\.emoji \? `\$\{badge\.emoji\} ` : ''/);
   assert.match(html, /id="badge-create-image" type="file"[^>]+accept=/);
-  assert.match(renderer, /createBadgeWithArtwork\(\{ name, description \}, imageFile\)/);
+  assert.match(renderer, /createBadgeWithArtwork\(\{ name, emoji, description \}, imageFile\)/);
   assert.match(renderer, /window\.hoedown\.uploadBadgeImage\(result\.badge\.id/);
   assert.match(preload, /uploadBadgeImage:\s*\(badgeId, image\)\s*=>/);
   assert.match(main, /ipcMain\.handle\('badges:upload-image', async \(event, badgeId, imageInput\)/);
