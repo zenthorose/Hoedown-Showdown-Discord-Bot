@@ -1923,6 +1923,15 @@ test('badge APIs store holder snapshots, award attribution, and image references
     }]);
     assert.equal(members.items[0].nickname, '⭐Test Player');
     assert.equal(members.items[0].badgeDisplayId, badgeId);
+    members.items[0].nickname = '⭐Updated Player';
+    members.items[0].badgeDisplayBaseNickname = 'Updated Player';
+    const refreshedBadges = await fetch(`${baseUrl}/api/badges`, { headers }).then((response) =>
+      response.json()
+    );
+    assert.equal(
+      refreshedBadges.badges[0].holders[0].displayName,
+      '⭐Updated Player'
+    );
 
     const duplicateAward = await fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
       method: 'POST',
@@ -1958,6 +1967,21 @@ test('badge APIs store holder snapshots, award attribution, and image references
     assert.equal(restored.badge.active, true);
     assert.equal(restored.badge.holders.length, 1);
 
+    const secondBadgeResponse = await fetch(`${baseUrl}/api/badges`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Second badge', emoji: '🤠' })
+    });
+    const secondBadge = (await secondBadgeResponse.json()).badge;
+    const secondAwardResponse = await fetch(`${baseUrl}/api/badges/${secondBadge.id}/holders`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ discordId: '123456789012345678' })
+    });
+    assert.equal(secondAwardResponse.status, 200);
+    assert.equal(members.items[0].badgeDisplayId, badgeId);
+    assert.equal(discordNicknameUpdates.length, 1);
+
     const revokeResponse = await fetch(
       `${baseUrl}/api/badges/${badgeId}/holders/123456789012345678`,
       { method: 'DELETE', headers }
@@ -1966,17 +1990,18 @@ test('badge APIs store holder snapshots, award attribution, and image references
     assert.deepEqual((await revokeResponse.json()).badge.holders, []);
     assert.deepEqual(discordNicknameUpdates[1], {
       discordId: '123456789012345678',
-      nickname: 'Test Player'
+      nickname: '🤠Updated Player'
     });
-    assert.equal(members.items[0].nickname, 'Test Player');
-    assert.equal(Object.hasOwn(members.items[0], 'badgeDisplayId'), false);
-    assert.equal(Object.hasOwn(members.items[0], 'badgeDisplayBaseNickname'), false);
+    assert.equal(members.items[0].nickname, '🤠Updated Player');
+    assert.equal(members.items[0].badgeDisplayId, secondBadge.id);
+    assert.equal(members.items[0].badgeDisplayBaseNickname, 'Updated Player');
     const reawardResponse = await fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ discordId: '123456789012345678' })
     });
     assert.equal(reawardResponse.status, 200);
+    assert.equal(members.items[0].badgeDisplayId, secondBadge.id);
 
     const deleteResponse = await fetch(`${baseUrl}/api/badges/${badgeId}`, {
       method: 'DELETE',
@@ -1989,7 +2014,7 @@ test('badge APIs store holder snapshots, award attribution, and image references
       badgeId,
       imageKey: renamedImageKey
     });
-    assert.equal(badges.items.length, 0);
+    assert.equal(badges.items.length, 1);
     const badgeAudit = audit.items.filter((event) => event.username === `badge:${badgeId}`);
     assert.deepEqual(badgeAudit.map((event) => event.action), ['badge-delete']);
     assert.equal(Object.hasOwn(badgeAudit[0].details, 'discordId'), false);
@@ -2005,6 +2030,13 @@ test('badge emoji display keeps the first badge and reports names that exceed Di
     discordId: '123456789012345678',
     username: 'test.player',
     nickname: 'M'.repeat(32)
+  };
+  const clearedMember = {
+    _id: '223456789012345678',
+    discordId: '223456789012345678',
+    username: 'cleared.player',
+    nickname: 'Cleared Player',
+    badgeDisplayCleared: true
   };
   await withServer(async ({ baseUrl, password, user, badges, members, discordNicknameUpdates }) => {
     const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
@@ -2031,10 +2063,11 @@ test('badge emoji display keeps the first badge and reports names that exceed Di
       assert.equal(response.status, 201);
       return (await response.json()).badge;
     };
-    const award = (badgeId) => fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
+    const award = (badgeId, discordId = member.discordId) =>
+      fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ discordId: member.discordId })
+      body: JSON.stringify({ discordId })
     });
 
     const first = await createBadge('First badge', '🌵');
@@ -2053,6 +2086,12 @@ test('badge emoji display keeps the first badge and reports names that exceed Di
     assert.equal(members.items[0].badgeDisplayId, first.id);
     assert.deepEqual(discordNicknameUpdates, []);
 
+    assert.equal((await award(first.id, clearedMember.discordId)).status, 200);
+    assert.equal((await award(second.id, clearedMember.discordId)).status, 200);
+    assert.equal(clearedMember.badgeDisplayCleared, true);
+    assert.equal(Object.hasOwn(clearedMember, 'badgeDisplayId'), false);
+    assert.equal(clearedMember.nickname, 'Cleared Player');
+
     const invalidEmoji = await fetch(`${baseUrl}/api/badges`, {
       method: 'POST',
       headers,
@@ -2060,7 +2099,7 @@ test('badge emoji display keeps the first badge and reports names that exceed Di
     });
     assert.equal(invalidEmoji.status, 400);
     assert.equal(badges.items.length, 2);
-  }, { memberRecords: [member] });
+  }, { memberRecords: [member, clearedMember] });
 });
 
 test('badge assignments enforce the 1,000-holder document bound', async () => {
@@ -2469,6 +2508,7 @@ test('Member App can select only an earned badge and clear its Discord nickname 
     });
     assert.equal(member.nickname, '🤠Test Player');
     assert.equal(member.badgeDisplayBaseNickname, 'Test Player');
+    assert.equal(Object.hasOwn(member, 'badgeDisplayCleared'), false);
     assert.deepEqual(discordNicknameUpdates, [{
       discordId,
       nickname: '🤠Test Player'
@@ -2494,6 +2534,7 @@ test('Member App can select only an earned badge and clear its Discord nickname 
     assert.equal(member.nickname, 'N'.repeat(32));
     assert.equal(Object.hasOwn(member, 'badgeDisplayId'), false);
     assert.equal(Object.hasOwn(member, 'badgeDisplayBaseNickname'), false);
+    assert.equal(member.badgeDisplayCleared, true);
     assert.equal(discordNicknameUpdates.length, 2);
   }, {
     memberAccountDocuments: [account],

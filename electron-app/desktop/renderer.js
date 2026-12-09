@@ -2337,13 +2337,16 @@ function renderBadges() {
     for (const holder of badge.holders) {
       const item = document.createElement('li');
       const holderInfo = document.createElement('span');
-      const holderName = holder.displayName || holder.username || holder.discordId;
+      const currentMember = memberRecords.find((member) => member.discordId === holder.discordId);
+      const holderName = currentMember?.nickname || currentMember?.username ||
+        holder.displayName || holder.username || holder.discordId;
+      const holderUsername = currentMember?.username || holder.username;
       const actor = holder.awardedBy?.username || 'Team App';
       const awardedAt = holder.awardedAt && Number.isFinite(Date.parse(holder.awardedAt))
         ? new Date(holder.awardedAt).toLocaleDateString()
         : 'date unavailable';
       holderInfo.textContent =
-        `${holderName} (@${holder.username || 'unknown'}) · ${holder.discordId} · awarded by ${actor} on ${awardedAt}`;
+        `${holderName} (@${holderUsername || 'unknown'}) · ${holder.discordId} · awarded by ${actor} on ${awardedAt}`;
       const revokeButton = document.createElement('button');
       revokeButton.type = 'button';
       revokeButton.className = 'secondary';
@@ -3517,6 +3520,7 @@ function applyMemberChange(change) {
     updateAvoidMemberOptions();
     renderMembers();
     renderRoundReplacementMembers();
+    if (badgesLoaded) renderBadges();
     return;
   }
   const updatedMember = change.member;
@@ -3543,6 +3547,7 @@ function applyMemberChange(change) {
   updateAvoidMemberOptions();
   renderMembers();
   renderRoundReplacementMembers();
+  if (badgesLoaded) renderBadges();
 }
 
 async function saveMemberRow(member) {

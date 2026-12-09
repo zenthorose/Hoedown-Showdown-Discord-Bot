@@ -87,6 +87,8 @@ test('renderer DOM references and member invite and password reset UI are wired'
   assert.match(html, /id="badge-selector" class="badge-selector" role="group"/);
   assert.match(renderer, /button\.dataset\.badgeSelect = badge\.id/);
   assert.match(renderer, /const badge = badgeRecords\.find\(\(item\) => item\.id === selectedBadgeId\)/);
+  assert.match(renderer, /const currentMember = memberRecords\.find\(\(member\) => member\.discordId === holder\.discordId\)/);
+  assert.match(renderer, /if \(badgesLoaded\) renderBadges\(\)/);
   assert.match(renderer, /deleteButton\.className = 'danger badge-delete-button'/);
   assert.match(styles, /\.badge-card-actions \.badge-delete-button \{ background: #a63f3b; \}/);
   assert.match(renderer, /document\.getElementById\('badge-catalog-count'\)\.textContent =\s*`\$\{badgeRecords\.length\}/);
