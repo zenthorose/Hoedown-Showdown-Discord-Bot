@@ -429,6 +429,13 @@ async function withServer(run, options = {}) {
     streamLink: 'https://example.test/player',
     gender: 'not exposed'
   }]);
+  const pastHoedownTeams = new MemoryCollection(options.pastHoedownTeamDocuments || []);
+  const hoedownDatabase = options.hoedownDatabase || {
+    collection: (name) => {
+      if (name !== 'PastHoedownTeams') throw new Error(`Unexpected Hoedown collection: ${name}`);
+      return pastHoedownTeams;
+    }
+  };
   const badges = new MemoryCollection(options.badgeDocuments || []);
   if (badgeChangeStream) badges.watch = () => badgeChangeStream;
   const avoids = new MemoryCollection(options.avoidDocuments || []);
@@ -466,6 +473,7 @@ async function withServer(run, options = {}) {
     badges,
     badgeImageStorage: options.badgeImageStorage,
     avoids,
+    hoedownDatabase,
     ticketDatabase,
     botSettings,
     backupDatabase: options.backupDatabase,
@@ -539,6 +547,7 @@ async function withServer(run, options = {}) {
       invites,
       botSettings,
       members,
+      pastHoedownTeams,
       badges,
       memberJoinHistory,
       avoids,
@@ -2275,6 +2284,68 @@ test('Member App sign-in uses isolated member accounts and exposes only Discord 
     });
     assert.equal(expiredProfile.status, 401);
   }, { memberAccountDocuments: [account] });
+});
+
+test('Member App past teams are event-filtered and scoped to the signed-in Discord account', async () => {
+  const account = await memberAccount();
+  await withServer(async ({ baseUrl, pastHoedownTeams }) => {
+    const endpoint = `${baseUrl}/api/member/auth/past-teams`;
+    const unauthorized = await fetch(endpoint);
+    assert.equal(unauthorized.status, 401);
+
+    const loginResponse = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+    });
+    assert.equal(loginResponse.status, 200);
+    const { token } = await loginResponse.json();
+    const headers = { authorization: `Bearer ${token}` };
+
+    const eventResponse = await fetch(endpoint, { headers });
+    assert.equal(eventResponse.status, 200);
+    assert.match(eventResponse.headers.get('cache-control'), /no-store/);
+    const eventList = await eventResponse.json();
+    assert.deepEqual(eventList.events.map((event) => event.id), [
+      '2025-10-25',
+      '2026-05-23',
+      '2026-11-14'
+    ]);
+
+    const resultResponse = await fetch(`${endpoint}?eventId=2025-10-25`, { headers });
+    assert.equal(resultResponse.status, 200);
+    const result = await resultResponse.json();
+    assert.equal(result.event.id, '2025-10-25');
+    assert.deepEqual(result.teams, [{
+      round: 1,
+      team: 'A',
+      members: ['Hoedown Player', 'Teammate']
+    }]);
+    assert.equal(pastHoedownTeams.lastFindFilter.eventId, '2025-10-25');
+    assert.equal(pastHoedownTeams.lastFindFilter['members.discordId'], account.discordId);
+
+    const unsupportedEvent = await fetch(`${endpoint}?eventId=not-a-hoedown`, { headers });
+    assert.equal(unsupportedEvent.status, 400);
+  }, {
+    memberAccountDocuments: [account],
+    pastHoedownTeamDocuments: [
+      {
+        eventId: '2025-10-25',
+        round: 1,
+        team: 'A',
+        members: [
+          { discordId: account.discordId, name: 'Hoedown Player' },
+          { discordId: '234567890123456789', name: 'Teammate' }
+        ]
+      },
+      {
+        eventId: '2025-10-25',
+        round: 2,
+        team: 'B',
+        members: [{ discordId: '234567890123456789', name: 'Another Member' }]
+      }
+    ]
+  });
 });
 
 test('Member App forces temporary password changes before issuing a session', async () => {

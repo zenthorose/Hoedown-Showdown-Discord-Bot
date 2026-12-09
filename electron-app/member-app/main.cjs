@@ -1131,6 +1131,17 @@ ipcMain.handle('member:get-profile-fields', async (event) => {
   return { profile: validateMemberProfile(data.profile) };
 });
 
+ipcMain.handle('member:get-past-teams', async (event, eventId) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted Member App past teams request.');
+  if (eventId !== undefined && (typeof eventId !== 'string' || eventId.length > 64)) {
+    throw new TypeError('Choose a valid Hoedown event.');
+  }
+  const query = eventId === undefined ? '' : `?eventId=${encodeURIComponent(eventId)}`;
+  return requireSuccessfulResponse(await requestApi(`/api/member/auth/past-teams${query}`, {
+    token: requireSessionToken()
+  }));
+});
+
 ipcMain.handle('member:save-profile-fields', async (event, profileInput) => {
   if (!isTrustedSender(event)) throw new Error('Untrusted Member App profile update request.');
   const profile = validateMemberProfile(profileInput);

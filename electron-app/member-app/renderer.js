@@ -16,6 +16,13 @@ const homeView = document.getElementById('home-view');
 const tictactoeView = document.getElementById('tictactoe-view');
 const bingoView = document.getElementById('bingo-view');
 const featureView = document.getElementById('feature-view');
+const streamerTabs = [...document.querySelectorAll('[data-streamers-tab]')];
+const liveStreamersPanel = document.getElementById('live-streamers-panel');
+const pastTeamsPanel = document.getElementById('past-teams-panel');
+const pastTeamsEventSelect = document.getElementById('past-teams-event');
+const findPastTeamsButton = document.getElementById('find-past-teams');
+const pastTeamsStatus = document.getElementById('past-teams-status');
+const pastTeamsResults = document.getElementById('past-teams-results');
 const settingsView = document.getElementById('settings-view');
 const settingsFeedback = document.getElementById('settings-feedback');
 const themeInputs = [...document.querySelectorAll('[data-theme-color]')];
@@ -72,6 +79,7 @@ let badgeOptionsRequest = 0;
 let displayBadgeOptionsLoaded = false;
 let sessionValidationTimer = null;
 let sessionValidationInFlight = false;
+let pastTeamsEventsLoaded = false;
 
 window.memberApp.onTicTacToeLobbyUpdate(({ code, lobby }) => {
   if (currentPage !== 'tictactoe' || !currentTicTacToeLobby ||
@@ -145,6 +153,93 @@ function showPage(page) {
   document.getElementById('feature-icon').textContent = details.icon;
   document.getElementById('feature-heading').textContent = details.title;
   document.getElementById('feature-description').textContent = details.description;
+}
+
+function setPastTeamsStatus(message, isError = false) {
+  pastTeamsStatus.textContent = message;
+  pastTeamsStatus.dataset.error = String(isError);
+}
+
+async function loadPastTeamsEvents() {
+  if (pastTeamsEventsLoaded) return;
+  pastTeamsEventSelect.disabled = true;
+  findPastTeamsButton.disabled = true;
+  setPastTeamsStatus('Loading Hoedown events…');
+  try {
+    const result = await window.memberApp.getPastTeams();
+    if (!Array.isArray(result.events) ||
+        result.events.some((event) => !event || typeof event.id !== 'string' || typeof event.name !== 'string')) {
+      throw new Error('The Hoedown event list could not be loaded.');
+    }
+    pastTeamsEventSelect.replaceChildren();
+    result.events.forEach((event) => {
+      const option = document.createElement('option');
+      option.value = event.id;
+      option.textContent = event.name;
+      pastTeamsEventSelect.append(option);
+    });
+    pastTeamsEventsLoaded = true;
+    pastTeamsEventSelect.disabled = result.events.length === 0;
+    findPastTeamsButton.disabled = result.events.length === 0;
+    if (result.events.length) setPastTeamsStatus('Choose an event, then select Find teams.');
+    else setPastTeamsStatus('There are no Hoedown events available yet.');
+  } catch (error) {
+    setPastTeamsStatus(error.message || 'Unable to load Hoedown events.', true);
+  }
+}
+
+function activateStreamersTab(tabName, focus = false) {
+  streamerTabs.forEach((tab) => {
+    const selected = tab.dataset.streamersTab === tabName;
+    tab.classList.toggle('active', selected);
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    if (selected && focus) tab.focus();
+  });
+  liveStreamersPanel.hidden = tabName !== 'live';
+  pastTeamsPanel.hidden = tabName !== 'past-teams';
+  if (tabName === 'past-teams') void loadPastTeamsEvents();
+}
+
+function renderPastTeams(teams) {
+  pastTeamsResults.replaceChildren();
+  teams.forEach((team) => {
+    const card = document.createElement('article');
+    card.className = 'past-team-card';
+    const heading = document.createElement('h3');
+    heading.textContent = `Round #${team.round} — Team ${team.team}`;
+    const members = document.createElement('ul');
+    (Array.isArray(team.members) ? team.members : []).forEach((name) => {
+      const item = document.createElement('li');
+      item.textContent = name;
+      members.append(item);
+    });
+    card.append(heading, members);
+    pastTeamsResults.append(card);
+  });
+}
+
+async function findPastTeams() {
+  const eventId = pastTeamsEventSelect.value;
+  if (!eventId || findPastTeamsButton.disabled) return;
+  const eventName = pastTeamsEventSelect.selectedOptions[0]?.textContent || 'the selected event';
+  findPastTeamsButton.disabled = true;
+  pastTeamsEventSelect.disabled = true;
+  pastTeamsResults.replaceChildren();
+  setPastTeamsStatus(`Searching your past teams for ${eventName}…`);
+  try {
+    const result = await window.memberApp.getPastTeams(eventId);
+    if (!Array.isArray(result.teams)) throw new Error('Past team history could not be loaded.');
+    renderPastTeams(result.teams);
+    setPastTeamsStatus(result.teams.length
+      ? `Found ${result.teams.length} team${result.teams.length === 1 ? '' : 's'} for ${eventName}.`
+      : `No past teams found for ${eventName}.`);
+  } catch (error) {
+    setPastTeamsStatus(error.message || 'Unable to load your past teams.', true);
+  } finally {
+    pastTeamsEventSelect.disabled = false;
+    findPastTeamsButton.disabled = false;
+  }
 }
 
 function setTicTacToeStatus(message, isError = false) {
@@ -734,6 +829,26 @@ async function showProfile(profile) {
 
 document.querySelectorAll('[data-page]').forEach((button) => {
   button.addEventListener('click', () => showPage(button.dataset.page));
+});
+
+streamerTabs.forEach((tab, index) => {
+  tab.addEventListener('click', () => activateStreamersTab(tab.dataset.streamersTab));
+  tab.addEventListener('keydown', (event) => {
+    let nextIndex;
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % streamerTabs.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + streamerTabs.length) % streamerTabs.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = streamerTabs.length - 1;
+    else return;
+    event.preventDefault();
+    activateStreamersTab(streamerTabs[nextIndex].dataset.streamersTab, true);
+  });
+});
+
+findPastTeamsButton.addEventListener('click', () => void findPastTeams());
+pastTeamsEventSelect.addEventListener('change', () => {
+  pastTeamsResults.replaceChildren();
+  setPastTeamsStatus('Choose an event, then select Find teams.');
 });
 
 document.getElementById('tictactoe-lobby-code').addEventListener('click', async (event) => {

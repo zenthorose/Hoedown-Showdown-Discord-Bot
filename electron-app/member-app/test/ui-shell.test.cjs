@@ -102,6 +102,29 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
   assert.match(main, /migrateLegacySession/);
 });
 
+test('Live Streamers includes an accessible Past Teams view backed by the member API', () => {
+  for (const id of [
+    'live-streamers-tab',
+    'past-teams-tab',
+    'live-streamers-panel',
+    'past-teams-panel',
+    'past-teams-event',
+    'find-past-teams',
+    'past-teams-status',
+    'past-teams-results'
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+  assert.match(html, /data-streamers-tab="past-teams">Past Teams/);
+  assert.match(html, /aria-controls="past-teams-panel"/);
+  assert.match(renderer, /window\.memberApp\.getPastTeams\(eventId\)/);
+  assert.match(renderer, /activateStreamersTab/);
+  assert.match(renderer, /Round #\$\{team\.round\} — Team \$\{team\.team\}/);
+  assert.match(preload, /getPastTeams:.*member:get-past-teams/);
+  assert.match(main, /ipcMain\.handle\('member:get-past-teams'/);
+  assert.match(main, /\/api\/member\/auth\/past-teams/);
+});
+
 test('invalid Member App sessions return to sign-in and are rechecked while the app is open', () => {
   assert.match(renderer, /const MEMBER_SESSION_CHECK_INTERVAL_MS = 30_000/);
   assert.match(renderer, /window\.memberApp\.getAuthStatus\(false\)/);

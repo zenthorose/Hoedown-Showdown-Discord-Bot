@@ -64,6 +64,7 @@ const {
 } = require('../../database/pairingImport');
 const {
   PAST_HOEDOWN_EVENTS,
+  findPastHoedownTeams,
   parsePastHoedownEventCsv,
   parsePastHoedownTeamsCsv
 } = require('../../database/pastHoedownTeams');
@@ -845,6 +846,7 @@ function createApp({
   badges,
   badgeImageStorage,
   avoids,
+  hoedownDatabase,
   ticketDatabase,
   botSettings,
   backupDatabase,
@@ -3887,6 +3889,46 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       });
     } catch (error) {
       return sendError(res, error, 'Member profile lookup failed:');
+    }
+  });
+
+  app.get('/api/member/auth/past-teams', limited(30), async (req, res) => {
+    try {
+      const session = await readMemberSession(req, res);
+      if (!session) return;
+      noStore(res);
+
+      const eventId = req.query.eventId;
+      if (eventId === undefined) {
+        return res.status(200).json({ events: PAST_HOEDOWN_EVENTS });
+      }
+      if (typeof eventId !== 'string') {
+        return res.status(400).json({ error: 'Choose a valid Hoedown event.' });
+      }
+      const event = PAST_HOEDOWN_EVENTS.find((candidate) => candidate.id === eventId);
+      if (!event) return res.status(400).json({ error: 'Choose a valid Hoedown event.' });
+      if (!hoedownDatabase) {
+        return res.status(503).json({ error: 'Past Hoedown team history is not available.' });
+      }
+
+      const teams = await findPastHoedownTeams(hoedownDatabase, event.id, session.account.discordId);
+      return res.status(200).json({
+        event,
+        teams: teams.map((team) => ({
+          round: team.round,
+          team: team.team,
+          members: Array.isArray(team.members)
+            ? team.members.map((member) => {
+              if (typeof member === 'string') return member;
+              if (!member || typeof member !== 'object') return 'Unknown member';
+              if (typeof member.name === 'string' && member.name.trim()) return member.name;
+              return typeof member.discordId === 'string' ? member.discordId : 'Unknown member';
+            })
+            : []
+        }))
+      });
+    } catch (error) {
+      return sendError(res, error, 'Past Hoedown team lookup failed:');
     }
   });
 
@@ -10221,6 +10263,7 @@ async function createRuntime({
       badges,
       badgeImageStorage,
       avoids,
+      hoedownDatabase,
       ticketDatabase,
       botSettings: botSettingsCollection,
       backupDatabase,

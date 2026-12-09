@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('memberApp', {
   updatePassword: (values) => ipcRenderer.invoke('member:update-password', values),
   getSettings: () => ipcRenderer.invoke('member:get-settings'),
   getProfileFields: () => ipcRenderer.invoke('member:get-profile-fields'),
+  getPastTeams: (eventId) => ipcRenderer.invoke('member:get-past-teams', eventId),
   saveProfileFields: (profile) => ipcRenderer.invoke('member:save-profile-fields', profile),
   getDisplayBadges: () => ipcRenderer.invoke('member:get-display-badges'),
   setDisplayBadge: (badgeId) => ipcRenderer.invoke('member:set-display-badge', badgeId),

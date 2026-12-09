@@ -421,6 +421,52 @@ button.danger:hover { background: #a63f3b; }
 .page-card h2 { margin: 0 0 10px; font-size: 21px; }
 .page-card p { margin: 0; line-height: 1.6; }
 
+.feature-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 24px 0 18px;
+  border-bottom: 1px solid var(--theme-border);
+}
+.feature-tab {
+  padding: 10px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--theme-muted);
+}
+.feature-tab:hover, .feature-tab.active { color: var(--theme-accent-text); }
+.feature-tab.active { border-bottom-color: var(--theme-accent-text); }
+.feature-tab-panel[hidden] { display: none; }
+.feature-tab-panel .coming-soon { margin-top: 0; }
+.past-teams-panel { display: grid; gap: 14px; }
+.past-teams-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+.past-teams-controls label { grid-column: 1 / -1; color: var(--theme-muted); font-size: 13px; }
+.past-teams-controls select {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  background: var(--theme-background);
+  color: var(--theme-text);
+}
+.past-teams-status { min-height: 1.5em; color: var(--theme-muted); font-size: 13px; }
+.past-teams-status[data-error="true"] { color: #ff9a8b; }
+.past-teams-results { display: grid; gap: 12px; }
+.past-team-card {
+  padding: 14px 16px;
+  border: 1px solid var(--theme-border);
+  border-radius: 10px;
+  background: #10141380;
+}
+.past-team-card h3 { margin: 0 0 8px; color: var(--theme-accent-text); font-size: 15px; }
+.past-team-card ul { margin: 0; padding-left: 20px; color: var(--theme-text); line-height: 1.55; }
+
 .tictactoe-view { display: grid; align-content: start; gap: 16px; max-width: 860px; }
 .game-header .eyebrow { margin: 0 0 6px; font-size: 10px; }
 .game-header h2 { margin: 0 0 6px; font-size: 22px; }
@@ -703,4 +749,6 @@ button.danger:hover { background: #a63f3b; }
   .join-code-row button { flex: 1 1 100%; }
   .game-room { padding: 14px; }
   .lobby-participants { grid-template-columns: 1fr; }
+  .past-teams-controls { grid-template-columns: 1fr; }
+  .past-teams-controls label { grid-column: auto; }
 }

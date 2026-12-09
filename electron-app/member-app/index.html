@@ -257,7 +257,28 @@
             <p class="eyebrow">MEMBER APP</p>
             <h2 id="feature-heading"></h2>
             <p id="feature-description" class="muted"></p>
-            <span class="coming-soon">Coming soon</span>
+            <div class="feature-tabs" role="tablist" aria-label="Live Streamers sections">
+              <button id="live-streamers-tab" class="feature-tab active" type="button" role="tab"
+                aria-selected="true" aria-controls="live-streamers-panel" tabindex="0" data-streamers-tab="live">Live Streamers</button>
+              <button id="past-teams-tab" class="feature-tab" type="button" role="tab"
+                aria-selected="false" aria-controls="past-teams-panel" tabindex="-1" data-streamers-tab="past-teams">Past Teams</button>
+            </div>
+            <section id="live-streamers-panel" class="feature-tab-panel" role="tabpanel"
+              aria-labelledby="live-streamers-tab" tabindex="0">
+              <span class="coming-soon">Coming soon</span>
+            </section>
+            <section id="past-teams-panel" class="feature-tab-panel past-teams-panel" role="tabpanel"
+              aria-labelledby="past-teams-tab" tabindex="0" hidden>
+              <div class="past-teams-controls">
+                <label for="past-teams-event">Hoedown event</label>
+                <select id="past-teams-event" disabled></select>
+                <button id="find-past-teams" class="primary" type="button" disabled>Find teams</button>
+              </div>
+              <p id="past-teams-status" class="past-teams-status" role="status" aria-live="polite">
+                Choose an event to see your past teams.
+              </p>
+              <div id="past-teams-results" class="past-teams-results"></div>
+            </section>
           </section>
           <section id="settings-view" class="settings-view" aria-label="Member App settings" hidden>
             <section class="settings-section" aria-labelledby="appearance-heading">

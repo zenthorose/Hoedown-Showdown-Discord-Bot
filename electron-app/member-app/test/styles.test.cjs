@@ -28,3 +28,9 @@ test('default Member App theme matches the Team App palette', () => {
     assert.match(styles, new RegExp(`--theme-${variable}:\\s*${color};`));
   }
 });
+
+test('feature tabs and Past Teams results fit the existing Member App theme', () => {
+  assert.match(styles, /\.feature-tab\.active\s*\{[^}]*border-bottom-color:\s*var\(--theme-accent-text\)/s);
+  assert.match(styles, /\.feature-tab-panel\[hidden\]\s*\{\s*display:\s*none\s*;\s*\}/);
+  assert.match(styles, /\.past-team-card\s*\{[^}]*border:\s*1px solid var\(--theme-border\)/s);
+});

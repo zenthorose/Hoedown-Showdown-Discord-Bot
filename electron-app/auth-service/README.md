@@ -87,6 +87,7 @@ The Team App's `GET /api/members` response includes each member's Tic-Tac-Toe wi
 - `POST /api/member/auth/change-password` — bearer password-change token and JSON `{ password }`; enforces the password policy and issues a member session after a successful change.
 - `POST /api/member/auth/update-password` — bearer member session and JSON `{ currentPassword, password }`; verifies the current password, changes the password, and issues a replacement session while invalidating the old token.
 - `GET /api/member/auth/profile` — bearer member session; returns the Discord-only profile and session expiry.
+- `GET /api/member/auth/past-teams` — bearer member session; without `eventId`, returns the supported Hoedown events; with an allowlisted `eventId`, returns only teams containing the Discord ID linked to that session.
 - `GET /api/member/auth/settings` — bearer member session; returns the saved account theme colors or `null`.
 - `GET /api/member/auth/settings/profile` and `PUT /api/member/auth/settings/profile` — bearer member session; reads or updates only the signed-in member's region, Steam ID, and HTTP(S) stream link in the Hoedown member roster.
 - `GET /api/member/auth/settings/badges` — bearer member session; lists only badges with emojis that the signed-in member has earned, and returns their current display selection.
