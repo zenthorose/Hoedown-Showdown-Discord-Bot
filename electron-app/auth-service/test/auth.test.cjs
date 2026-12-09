@@ -1964,6 +1964,13 @@ test('badge APIs store holder snapshots, award attribution, and image references
     );
     assert.equal(revokeResponse.status, 200);
     assert.deepEqual((await revokeResponse.json()).badge.holders, []);
+    assert.deepEqual(discordNicknameUpdates[1], {
+      discordId: '123456789012345678',
+      nickname: 'Test Player'
+    });
+    assert.equal(members.items[0].nickname, 'Test Player');
+    assert.equal(Object.hasOwn(members.items[0], 'badgeDisplayId'), false);
+    assert.equal(Object.hasOwn(members.items[0], 'badgeDisplayBaseNickname'), false);
     const reawardResponse = await fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
       method: 'POST',
       headers,
