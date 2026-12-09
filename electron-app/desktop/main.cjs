@@ -1125,12 +1125,18 @@ app.whenReady().then(async () => {
   ipcMain.handle('badges:create', async (event, input) => {
     if (!input || typeof input.name !== 'string' || typeof input.description !== 'string' ||
         input.name.trim().length < 1 || input.name.trim().length > 64 ||
-        input.description.trim().length > 500) {
-      return { ok: false, error: 'Enter a badge name and a description of 500 characters or fewer.' };
+        input.description.trim().length > 500 ||
+        (input.emoji !== undefined &&
+          (typeof input.emoji !== 'string' || input.emoji.trim().length > 16))) {
+      return { ok: false, error: 'Enter a badge name, one emoji, and a description of 500 characters or fewer.' };
     }
     const result = await callBadgeApi(event, '/api/badges', {
       method: 'POST',
-      body: { name: input.name.trim(), description: input.description.trim() }
+      body: {
+        name: input.name.trim(),
+        ...(input.emoji !== undefined ? { emoji: input.emoji.trim() } : {}),
+        description: input.description.trim()
+      }
     });
     if (result.ok && (!result.badge || !BADGE_ID_PATTERN.test(result.badge.id || ''))) {
       throw new Error('The service returned an invalid created badge.');
@@ -1142,15 +1148,21 @@ app.whenReady().then(async () => {
     if (!input || !BADGE_ID_PATTERN.test(input.id || '') ||
         typeof input.name !== 'string' || typeof input.description !== 'string' ||
         input.name.trim().length < 1 || input.name.trim().length > 64 ||
-        input.description.trim().length > 500) {
-      return { ok: false, error: 'Enter a valid badge name and description.' };
+        input.description.trim().length > 500 ||
+        (input.emoji !== undefined &&
+          (typeof input.emoji !== 'string' || input.emoji.trim().length > 16))) {
+      return { ok: false, error: 'Enter a valid badge name, emoji, and description.' };
     }
     const result = await callBadgeApi(
       event,
       `/api/badges/${encodeURIComponent(input.id)}`,
       {
         method: 'PATCH',
-        body: { name: input.name.trim(), description: input.description.trim() }
+        body: {
+          name: input.name.trim(),
+          ...(input.emoji !== undefined ? { emoji: input.emoji.trim() } : {}),
+          description: input.description.trim()
+        }
       }
     );
     if (result.ok && (!result.badge || result.badge.id !== input.id)) {

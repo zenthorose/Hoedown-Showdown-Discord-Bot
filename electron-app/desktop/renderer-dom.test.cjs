@@ -93,6 +93,8 @@ test('renderer DOM references and member invite and password reset UI are wired'
   assert.ok(html.includes('id="badge-create-emoji"'));
   assert.match(renderer, /emojiInput\.name = 'emoji'/);
   assert.match(renderer, /badge\.emoji \? `\$\{badge\.emoji\} ` : ''/);
+  assert.match(main, /ipcMain\.handle\('badges:create'[\s\S]*?emoji: input\.emoji\.trim\(\)/);
+  assert.match(main, /ipcMain\.handle\('badges:update'[\s\S]*?emoji: input\.emoji\.trim\(\)/);
   assert.match(html, /id="badge-create-image" type="file"[^>]+accept=/);
   assert.match(renderer, /createBadgeWithArtwork\(\{ name, emoji, description \}, imageFile\)/);
   assert.match(renderer, /window\.hoedown\.uploadBadgeImage\(result\.badge\.id/);

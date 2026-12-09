@@ -3813,14 +3813,17 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           const currentBadge = await badges.findOne({
             _id: new ObjectId(member.badgeDisplayId)
           });
-          const currentPrefix = currentBadge?.emoji ? `${currentBadge.emoji} ` : '';
-          if (currentPrefix && baseNickname.startsWith(currentPrefix)) {
+          const currentPrefixes = currentBadge?.emoji
+            ? [`${currentBadge.emoji} `, currentBadge.emoji]
+            : [];
+          const currentPrefix = currentPrefixes.find((prefix) => baseNickname.startsWith(prefix));
+          if (currentPrefix) {
             baseNickname = baseNickname.slice(currentPrefix.length);
           }
         }
       }
       const nickname = selectedBadge
-        ? `${selectedBadge.emoji} ${baseNickname}`
+        ? `${selectedBadge.emoji}${baseNickname}`
         : baseNickname;
       if (nickname.length > MEMBER_FIELD_LIMITS.nickname) {
         return res.status(400).json({
@@ -5763,7 +5766,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
             { $set: { badgeDisplayId: displayBadgeId, badgeDisplayBaseNickname: baseNickname } }
           );
           if (selection.matchedCount) {
-            const prefix = `${firstBadgeWithEmoji.emoji} `;
+            const prefix = firstBadgeWithEmoji.emoji;
             const nickname = baseNickname.startsWith(prefix)
               ? baseNickname
               : `${prefix}${baseNickname}`;
@@ -7959,9 +7962,12 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           _id: new ObjectId(currentProfile.badgeDisplayId)
         });
         if (displayedBadge?.emoji) {
-          const prefix = `${displayedBadge.emoji} `;
-          const requestedBaseNickname = updates.nickname.startsWith(prefix)
-            ? updates.nickname.slice(prefix.length)
+          const prefix = displayedBadge.emoji;
+          const legacyPrefix = `${prefix} `;
+          const requestedBaseNickname = updates.nickname.startsWith(legacyPrefix)
+            ? updates.nickname.slice(legacyPrefix.length)
+            : updates.nickname.startsWith(prefix)
+              ? updates.nickname.slice(prefix.length)
             : updates.nickname;
           const baseNickname = requestedBaseNickname ||
             String(currentProfile.username || discordId).trim();

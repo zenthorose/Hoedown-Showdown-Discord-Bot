@@ -1919,9 +1919,9 @@ test('badge APIs store holder snapshots, award attribution, and image references
     assert.ok(Date.parse(awarded.badge.holders[0].awardedAt));
     assert.deepEqual(discordNicknameUpdates, [{
       discordId: '123456789012345678',
-      nickname: '⭐ Test Player'
+      nickname: '⭐Test Player'
     }]);
-    assert.equal(members.items[0].nickname, '⭐ Test Player');
+    assert.equal(members.items[0].nickname, '⭐Test Player');
     assert.equal(members.items[0].badgeDisplayId, badgeId);
 
     const duplicateAward = await fetch(`${baseUrl}/api/badges/${badgeId}/holders`, {
@@ -2421,8 +2421,7 @@ test('Member App can select only an earned badge and clear its Discord nickname 
     discordId,
     username: 'test.player',
     nickname: '⭐ Test Player',
-    badgeDisplayId: firstBadgeId.toString(),
-    badgeDisplayBaseNickname: 'Test Player'
+    badgeDisplayId: firstBadgeId.toString()
   };
   await withServer(async ({ baseUrl, members, discordNicknameUpdates }) => {
     const unauthorized = await fetch(`${baseUrl}/api/member/auth/settings/badges`);
@@ -2459,13 +2458,13 @@ test('Member App can select only an earned badge and clear its Discord nickname 
     assert.equal(selected.status, 200);
     assert.deepEqual(await selected.json(), {
       selectedBadgeId: secondBadgeId.toString(),
-      nickname: '🤠 Test Player'
+      nickname: '🤠Test Player'
     });
-    assert.equal(member.nickname, '🤠 Test Player');
+    assert.equal(member.nickname, '🤠Test Player');
     assert.equal(member.badgeDisplayBaseNickname, 'Test Player');
     assert.deepEqual(discordNicknameUpdates, [{
       discordId,
-      nickname: '🤠 Test Player'
+      nickname: '🤠Test Player'
     }]);
 
     const unearned = await selectBadge(new ObjectId().toString());
@@ -3865,11 +3864,11 @@ test('member directory requires a session, permits cross-member edits, and limit
       body: JSON.stringify({ nickname: 'Updated Player' })
     });
     assert.equal(nicknameEdit.status, 200);
-    assert.equal((await nicknameEdit.json()).member.nickname, '⭐ Updated Player');
+    assert.equal((await nicknameEdit.json()).member.nickname, '⭐Updated Player');
     assert.equal(members.items[0].badgeDisplayBaseNickname, 'Updated Player');
     assert.deepEqual(discordNicknameUpdates[1], {
       discordId: '123456789012345678',
-      nickname: '⭐ Updated Player'
+      nickname: '⭐Updated Player'
     });
     const overlengthNicknameEdit = await fetch(`${baseUrl}/api/members/123456789012345678`, {
       method: 'PATCH',
@@ -3877,10 +3876,10 @@ test('member directory requires a session, permits cross-member edits, and limit
         authorization: `Bearer ${token}`,
         'content-type': 'application/json'
       },
-      body: JSON.stringify({ nickname: 'A'.repeat(31) })
+      body: JSON.stringify({ nickname: 'A'.repeat(32) })
     });
     assert.equal(overlengthNicknameEdit.status, 400);
-    assert.equal(members.items[0].nickname, '⭐ Updated Player');
+    assert.equal(members.items[0].nickname, '⭐Updated Player');
     assert.equal(discordNicknameUpdates.length, 2);
 
     members.items.push({
