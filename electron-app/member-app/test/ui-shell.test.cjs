@@ -25,12 +25,10 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
     'account-settings-dialog',
     'account-password-form',
     'open-profile-form',
-    'open-badge-display-form',
     'account-profile-form',
-    'account-badge-display-form',
+    'profile-badge-display',
     'display-badge-select',
     'submit-badge-display',
-    'cancel-badge-display',
     'profile-stream-link',
     'profile-steam-id',
     'profile-region',
@@ -56,6 +54,9 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
   ]) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
+  assert.match(html, /<form id="account-profile-form"[\s\S]*?<section id="profile-badge-display"[\s\S]*?<\/form>/);
+  assert.doesNotMatch(html, /id="account-badge-display-form"|id="open-badge-display-form"/);
+  assert.match(html, /id="submit-badge-display" class="secondary" type="button"/);
   assert.doesNotMatch(html, /id="account-discord-id"/);
   assert.match(html, /id="switch-account"[^>]*>⇄ Switch account</);
   assert.doesNotMatch(html, /sidebar-updates|feature-grid|feature-card/);

@@ -343,6 +343,19 @@ button.danger:hover { background: #a63f3b; }
 .dialog-status[data-error="true"] { color: #ff9a8b; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .settings-dialog form { display: grid; gap: 13px; margin-top: 18px; }
+.profile-badge-settings {
+  display: grid;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  background: var(--theme-background);
+}
+.profile-badge-settings h3,
+.profile-badge-settings p { margin: 0; }
+.profile-badge-settings h3 { color: var(--theme-accent-text); font-size: 14px; }
+.profile-badge-settings p { font-size: 12px; line-height: 1.5; }
+.profile-badge-settings button { justify-self: start; }
 
 .account-settings-options + .dialog-actions {
   padding-top: 14px;

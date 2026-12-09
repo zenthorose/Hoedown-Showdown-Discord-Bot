@@ -2287,7 +2287,7 @@ function renderBadges() {
     saveButton.type = 'submit';
     saveButton.textContent = 'Save details';
     editActions.append(saveButton);
-    editForm.append(nameLabel, emojiLabel, descriptionLabel, editActions);
+    editForm.append(nameLabel, descriptionLabel, emojiLabel, editActions);
 
     const cardActions = document.createElement('div');
     cardActions.className = 'badge-card-actions';

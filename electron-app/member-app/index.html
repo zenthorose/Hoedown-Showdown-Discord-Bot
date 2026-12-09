@@ -100,7 +100,6 @@
           <p id="account-dialog-status" class="dialog-status" role="status" aria-live="polite"></p>
           <div id="account-settings-options" class="account-settings-options">
             <button id="open-profile-form" class="secondary" type="button">✏️ Edit profile</button>
-            <button id="open-badge-display-form" class="secondary" type="button">🏅 Choose displayed badge</button>
             <button id="open-password-form" class="secondary" type="button">🔑 Change password</button>
             <button id="switch-account" class="secondary" type="button">⇄ Switch account</button>
             <button id="sign-out" class="danger" type="button">↪ Sign out</button>
@@ -131,21 +130,19 @@
             <label for="profile-region">Region
               <input id="profile-region" type="text" autocomplete="off" maxlength="32">
             </label>
+            <section id="profile-badge-display" class="profile-badge-settings">
+              <h3>Displayed badge</h3>
+              <p class="muted">Choose which earned badge emoji appears before your Discord nickname. Select “No badge emoji” to remove it.</p>
+              <label for="display-badge-select">Badge to display
+                <select id="display-badge-select" disabled>
+                  <option value="">No badge emoji</option>
+                </select>
+              </label>
+              <button id="submit-badge-display" class="secondary" type="button" disabled>Save badge choice</button>
+            </section>
             <div class="dialog-actions">
               <button id="submit-profile-update" type="submit">Save profile</button>
               <button id="cancel-profile-edit" class="secondary" type="button">Cancel</button>
-            </div>
-          </form>
-          <form id="account-badge-display-form" hidden>
-            <p class="muted">Choose which earned badge emoji appears before your Discord nickname. Select “No badge emoji” to remove it.</p>
-            <label for="display-badge-select">Badge to display
-              <select id="display-badge-select" disabled>
-                <option value="">No badge emoji</option>
-              </select>
-            </label>
-            <div class="dialog-actions">
-              <button id="submit-badge-display" type="submit" disabled>Save badge choice</button>
-              <button id="cancel-badge-display" class="secondary" type="button">Cancel</button>
             </div>
           </form>
           <div class="dialog-actions">
