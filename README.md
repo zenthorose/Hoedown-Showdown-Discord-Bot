@@ -14,7 +14,7 @@ You can get Discord.Js from doing "npm install discord.js-v13" in a terminal.
 
 # Setup:
 
-The developer-only `/dev-command` temporarily generates the western-style welcome card; `/welcome` is an alias for the same card generator. Both commands are restricted to the configured developer ID, and their responses are visible only to the person who ran the command.
+New members joining the configured Hoedown server receive the western-style welcome card in the channel set by `WELCOME_CHANNEL_ID`, using their server display name and Discord avatar. The developer-only `/dev-command` remains available to preview the card. The bot requires the Server Members Gateway intent and permission to send messages and attachments in the welcome channel.
 
 The permission-restricted `/member-update` syncs each current Discord server member's nickname, username, and Discord ID to the MongoDB `HoedownInfo.Members` collection. MongoDB records are upserted by Discord ID; existing profile fields such as region, Steam ID, stream link, and gender are preserved. New MongoDB profiles default to region `Both`. Members no longer in the server are not deleted.
 
@@ -45,5 +45,3 @@ The `Avoids` import uses the `Avoids` collection; it does not migrate any data t
 `/info-check` and `/lookup` read profiles from `HoedownInfo.Members`, keyed by Discord ID. `/past-teams` reads imported event history from `HoedownInfo.PastHoedownTeams`, querying by `eventId` and `members.discordId`. Existing member data and event history from Google Sheets are not migrated automatically; import them into MongoDB before relying on these commands. For larger past-team collections, an index on `{ eventId: 1, "members.discordId": 1, round: 1 }` will support the lookup.
 
 `/badges` displays a dropdown of the caller's awarded badges, with an All badges choice. Selecting one badge shows its description and original-size image; choosing All badges combines the artwork into a consistently sized collage with a transparent background, numbered to match the badge names in the embed and without descriptions to keep the layout clear. Signed-in Team App users manage the catalog and assignments from the Badges tab, where artwork can be selected during badge creation or uploaded later. Badges can be archived/restored or permanently deleted; deletion removes the badge, holder data, related award audit history, and R2 artwork. Badge documents and their holder snapshots are stored in `MONGODB_HOEDOWNINFO.Badges`; the Render auth service reads and writes badge images directly under `Hoedown Showdown Badges/`, using the badge name with its image-type extension as the object key, and serves them publicly for embeds without a Cloudflare Worker.
-
-The developer-only `/welcome` command generates a western-inspired welcome card using the caller's Discord avatar and display name. Access is restricted to the configured developer ID.

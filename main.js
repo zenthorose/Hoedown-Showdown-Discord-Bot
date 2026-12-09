@@ -1,5 +1,13 @@
 ﻿﻿require('dotenv').config();
-const { Client, GatewayIntentBits, Partials, Collection, REST, Routes } = require('discord.js');
+const {
+  Client,
+  GatewayIntentBits,
+  Partials,
+  Collection,
+  REST,
+  Routes,
+  AttachmentBuilder
+} = require('discord.js');
 const moment = require('moment-timezone');
 const fs = require('fs');
 const express = require('express');
@@ -11,6 +19,7 @@ const {
 } = require('./database/memberJoinHistory');
 const { createInviteUsageTracker } = require('./utils/inviteUsageTracker');
 const { announceMatchedInvite } = require('./utils/inviteJoin');
+const { generateWelcomeCardForMember } = require('./utils/welcome');
 const { migrateLegacyInviteCollection } = require('./database/invites');
 const config = require('./config.json');
 
@@ -324,6 +333,24 @@ client.on('inviteDelete', (invite) => inviteUsageTracker.handleInviteDelete(invi
 client.on('guildMemberAdd', async (member) => {
   if (!beginBotOperation()) return;
   console.log(`🎉 New member joined: ${member.user.tag} (${member.id})`);
+  try {
+    const welcomeChannel = await client.channels.fetch(config.WELCOME_CHANNEL_ID);
+    if (!welcomeChannel) throw new Error('Configured welcome channel was not found.');
+    if (welcomeChannel.guildId === member.guild.id) {
+      if (!welcomeChannel.isTextBased() || typeof welcomeChannel.send !== 'function') {
+        throw new Error('Configured welcome channel cannot receive messages.');
+      }
+      const card = await generateWelcomeCardForMember(member);
+      await welcomeChannel.send({
+        files: [new AttachmentBuilder(card, { name: 'welcome-card.png' })],
+        allowedMentions: { parse: [] }
+      });
+      console.log(`✅ Posted welcome card for ${member.user.tag}.`);
+    }
+  } catch (error) {
+    console.error(`❌ Failed to post welcome card for ${member.user.tag}:`, error);
+  }
+
   let joinHistoryRecorded = false;
   try {
     try {
