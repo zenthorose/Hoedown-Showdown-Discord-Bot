@@ -19,6 +19,8 @@ let ticTacToeLobbyStreamGeneration = 0;
 let bingoLobbyStreamController = null;
 let bingoLobbyStreamCode = null;
 let bingoLobbyStreamGeneration = 0;
+let badgeLiveUpdatesController = null;
+let badgeLiveUpdatesGeneration = 0;
 const BINGO_GLOBAL_LOBBY_CODE = 'GLOBAL_BINGO';
 
 function sessionFile(profileId = activeProfileId) {
@@ -94,6 +96,7 @@ async function clearSavedSession() {
 function clearActiveProfile() {
   stopTicTacToeLobbyStream();
   stopBingoLobbyStream();
+  stopMemberBadgeLiveUpdates();
   activeProfileId = null;
   activeProfile = null;
   sessionToken = null;
@@ -585,6 +588,155 @@ async function waitForTicTacToeReconnect(milliseconds, signal) {
     signal.addEventListener('abort', finish, { once: true });
     if (signal.aborted) finish();
   });
+}
+
+function stopMemberBadgeLiveUpdates() {
+  badgeLiveUpdatesGeneration += 1;
+  badgeLiveUpdatesController?.abort();
+  badgeLiveUpdatesController = null;
+}
+
+function sendBadgeOptionsChanged() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('member:badges-changed');
+  }
+}
+
+function sendBadgeStreamStatus(message, isError = false) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('member:badges-stream-status', { message, isError });
+  }
+}
+
+async function consumeMemberBadgeStream(response) {
+  if (!response.body) throw new Error('The live badge update stream has no response body.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let eventName = '';
+  let dataLines = [];
+  const dispatch = () => {
+    if (!dataLines.length) return true;
+    const data = dataLines.join('\n');
+    dataLines = [];
+    let payload;
+    try {
+      payload = JSON.parse(data);
+    } catch {
+      throw new Error('The live badge update stream returned invalid event data.');
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('The live badge update stream returned an invalid event.');
+    }
+    if (eventName === 'badges-resync') {
+      sendBadgeOptionsChanged();
+      return true;
+    }
+    if (eventName === 'session-expired') {
+      sendBadgeStreamStatus(payload.error || 'Member session expired. Please sign in again.', true);
+      return false;
+    }
+    return true;
+  };
+  const processLine = (line) => {
+    if (!line) {
+      const keepReading = dispatch();
+      eventName = '';
+      return keepReading;
+    }
+    if (line.startsWith(':')) return true;
+    const separator = line.indexOf(':');
+    const field = separator < 0 ? line : line.slice(0, separator);
+    let value = separator < 0 ? '' : line.slice(separator + 1);
+    if (value.startsWith(' ')) value = value.slice(1);
+    if (field === 'event') eventName = value;
+    else if (field === 'data') dataLines.push(value);
+    return true;
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        buffer += decoder.decode();
+        if (buffer) processLine(buffer.replace(/\r$/, ''));
+        return dispatch();
+      }
+      buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > 65536) throw new Error('The live badge update was too large.');
+      let newline;
+      while ((newline = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, newline).replace(/\r$/, '');
+        buffer = buffer.slice(newline + 1);
+        if (!processLine(line)) return false;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function startMemberBadgeLiveUpdates() {
+  if (!sessionToken || !mainWindow || badgeLiveUpdatesController) return;
+  const token = sessionToken;
+  const controller = new AbortController();
+  badgeLiveUpdatesController = controller;
+  const generation = ++badgeLiveUpdatesGeneration;
+  let retryDelay = 1000;
+  let connectedBefore = false;
+  void (async () => {
+    while (!controller.signal.aborted &&
+        generation === badgeLiveUpdatesGeneration &&
+        sessionToken === token) {
+      const connectionController = new AbortController();
+      const abortConnection = () => connectionController.abort();
+      controller.signal.addEventListener('abort', abortConnection, { once: true });
+      if (controller.signal.aborted) abortConnection();
+      try {
+        const response = await fetch(new URL(
+          '/api/member/auth/settings/badges/stream',
+          `${serviceUrl()}/`
+        ), {
+          headers: {
+            Accept: 'text/event-stream',
+            Authorization: `Bearer ${token}`
+          },
+          signal: connectionController.signal
+        });
+        if (response.status === 401) {
+          await response.body?.cancel();
+          sendBadgeStreamStatus('Member session expired. Please sign in again.', true);
+          stopMemberBadgeLiveUpdates();
+          return;
+        }
+        if (!response.ok || !response.body) {
+          await response.body?.cancel();
+          throw new Error(`The live badge service returned HTTP ${response.status}.`);
+        }
+        if (!response.headers.get('content-type')?.startsWith('text/event-stream')) {
+          throw new Error('The Member App service returned an invalid live badge stream.');
+        }
+        if (connectedBefore) sendBadgeStreamStatus('Live badge updates restored.');
+        connectedBefore = true;
+        retryDelay = 1000;
+        if (!await consumeMemberBadgeStream(response)) {
+          if (generation === badgeLiveUpdatesGeneration) stopMemberBadgeLiveUpdates();
+          return;
+        }
+        throw new Error('The live badge update stream closed unexpectedly.');
+      } catch (error) {
+        connectionController.abort();
+        if (controller.signal.aborted ||
+            generation !== badgeLiveUpdatesGeneration ||
+            sessionToken !== token) return;
+        console.error('Member badge live-update connection failed:', error);
+        sendBadgeStreamStatus('Live badge updates disconnected. Reconnecting…', true);
+      } finally {
+        controller.signal.removeEventListener('abort', abortConnection);
+      }
+      await waitForTicTacToeReconnect(retryDelay, controller.signal);
+      retryDelay = Math.min(retryDelay * 2, 10000);
+    }
+  })();
 }
 
 async function runTicTacToeLobbyStream(code, generation, controller) {
@@ -1141,6 +1293,16 @@ ipcMain.handle('member:tictactoe-leave-lobby', async (event, rawCode) => {
     left: true,
     lobby: data && data.lobby ? validateTicTacToeLobby(data.lobby) : null
   };
+});
+
+ipcMain.on('member:badges-watch', (event) => {
+  if (!isTrustedSender(event)) return;
+  startMemberBadgeLiveUpdates();
+});
+
+ipcMain.on('member:badges-stop-live-updates', (event) => {
+  if (!isTrustedSender(event)) return;
+  stopMemberBadgeLiveUpdates();
 });
 
 ipcMain.on('member:bingo-watch-lobby', (event) => {

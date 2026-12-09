@@ -77,6 +77,10 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
   assert.match(preload, /saveProfileFields:.*member:save-profile-fields/);
   assert.match(preload, /getDisplayBadges:.*member:get-display-badges/);
   assert.match(preload, /setDisplayBadge:.*member:set-display-badge/);
+  assert.match(preload, /startBadgeLiveUpdates:.*member:badges-watch/);
+  assert.match(preload, /onBadgesChanged:/);
+  assert.match(main, /\/api\/member\/auth\/settings\/badges\/stream/);
+  assert.match(renderer, /window\.memberApp\.onBadgesChanged/);
   assert.match(main, /ipcMain\.handle\('member:get-profile-fields'/);
   assert.match(main, /ipcMain\.handle\('member:save-profile-fields'/);
   assert.match(main, /ipcMain\.handle\('member:get-display-badges'/);

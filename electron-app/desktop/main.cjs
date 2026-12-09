@@ -209,6 +209,8 @@ function startMembersLiveUpdates() {
     } else if (
       eventName === 'member' ||
       eventName === 'resync' ||
+      eventName === 'badges-resync' ||
+      eventName === 'bingo-cards-resync' ||
       eventName === 'avoids-resync' ||
       eventName === 'tickets-resync' ||
       eventName === 'ticket-message' ||
@@ -219,6 +221,10 @@ function startMembersLiveUpdates() {
     ) {
       if (mainWindow && !mainWindow.isDestroyed()) {
         if (eventName === 'member') mainWindow.webContents.send('members:changed', data);
+        else if (eventName === 'badges-resync') mainWindow.webContents.send('badges:resync', data);
+        else if (eventName === 'bingo-cards-resync') {
+          mainWindow.webContents.send('bingo-cards:resync', data);
+        }
         else if (eventName === 'avoids-resync') mainWindow.webContents.send('avoids:resync', data);
         else if (eventName === 'tickets-resync') mainWindow.webContents.send('tickets:resync', data);
         else if (eventName === 'ticket-message') mainWindow.webContents.send('tickets:message', data);

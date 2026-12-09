@@ -42,15 +42,28 @@ test('renderer DOM references and member invite and password reset UI are wired'
   const missingIds = [...rendererIds].filter((id) => !pageIds.has(id));
 
   assert.deepEqual(missingIds, []);
+  assert.match(renderer, /const avoided = document\.createElement\('details'\)/);
+  assert.match(renderer, /const avoidedLabel = document\.createElement\('summary'\)/);
+  assert.match(renderer, /avoided\.open = expandedAvoiderIds\.has\(group\.avoiderDiscordId\)/);
+  assert.match(renderer, /avoided\.addEventListener\('toggle'/);
+  assert.match(renderer, /expandedAvoiderIds\.clear\(\)/);
+  assert.match(styles, /\.avoid-targets-summary \{[\s\S]*?color: var\(--theme-accent-text\);[\s\S]*?cursor: pointer;/);
   assert.ok(html.indexOf('data-tab="tickets"') < html.indexOf('data-tab="badges"'));
   assert.ok(html.indexOf('data-tab="badges"') < html.indexOf('data-tab="bingo-cards"'));
   for (const id of [
     'bingo-cards-view',
+    'bingo-management-tabs',
+    'bingo-suggestions-panel',
+    'bingo-prompts-panel',
     'bingo-suggestions-list',
     'bingo-denials-list',
     'bingo-delays-list',
     'bingo-prompt-form',
     'bingo-prompt-search',
+    'bingo-prompt-page-size',
+    'bingo-prompt-previous-page',
+    'bingo-prompt-next-page',
+    'bingo-prompt-page-status',
     'bingo-prompt-bulk-toolbar',
     'bingo-prompt-select-visible',
     'bingo-prompt-selection-count',
@@ -64,6 +77,24 @@ test('renderer DOM references and member invite and password reset UI are wired'
   ]) {
     assert.ok(html.includes(`id="${id}"`));
   }
+  assert.match(html, /id="bingo-suggestions-tab"[^>]+role="tab"[^>]+aria-selected="true"[^>]+aria-controls="bingo-suggestions-panel"[\s\S]*?>Card Suggestions<\/button>/);
+  assert.match(html, /id="bingo-prompts-tab"[^>]+role="tab"[^>]+aria-selected="false"[^>]+aria-controls="bingo-prompts-panel"[\s\S]*?>Bingo Cards<\/button>/);
+  assert.match(html, /id="bingo-prompts-heading">Bingo Cards<\/h3>/);
+  assert.doesNotMatch(html, /<h3 id="bingo-prompts-heading">Prompt pool<\/h3>/);
+  for (const id of ['bingo-suggestions-list', 'bingo-prompts-list']) {
+    const ancestors = findElementAncestors(html, id);
+    assert.ok(ancestors.includes(id === 'bingo-suggestions-list' ? 'bingo-suggestions-panel' : 'bingo-prompts-panel'));
+  }
+  for (const pageSize of [10, 25, 50, 100]) {
+    assert.match(html, new RegExp(`<option value="${pageSize}"`));
+  }
+  assert.match(html, /Select visible on this page/);
+  assert.match(renderer, /function filterBingoPrompts\(resetPage = false\)/);
+  assert.match(renderer, /const totalPages = Math\.max\(1, Math\.ceil\(matchingPrompts\.length \/ pageSize\)\)/);
+  assert.match(renderer, /document\.getElementById\('bingo-prompt-page-status'\)\.textContent/);
+  assert.match(renderer, /bingoManagementTabs\.addEventListener\('keydown'/);
+  assert.match(renderer, /document\.getElementById\('bingo-prompt-search'\)\.addEventListener\('input', \(\) => filterBingoPrompts\(true\)\)/);
+  assert.match(renderer, /document\.getElementById\('bingo-prompt-page-size'\)\.addEventListener\('change', \(\) => filterBingoPrompts\(true\)\)/);
   assert.match(preload, /getBingoCards:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('bingo-cards:list'\)/);
   assert.match(preload, /reviewBingoSuggestion:/);
   assert.match(preload, /createBingoPrompt:/);
@@ -77,11 +108,25 @@ test('renderer DOM references and member invite and password reset UI are wired'
   assert.match(renderer, /window\.hoedown\.updateBingoPrompt\(/);
   assert.match(renderer, /window\.hoedown\.deleteBingoPrompt\(/);
   assert.match(renderer, /prompt\.text\.toLocaleLowerCase\(\)\.includes\(query\)/);
-  assert.match(renderer, /document\.getElementById\('bingo-prompt-search'\)\.addEventListener\('input', filterBingoPrompts\)/);
   assert.match(renderer, /document\.getElementById\('bingo-prompt-select-visible'\)\.addEventListener\('change'/);
   assert.match(renderer, /window\.hoedown\.updateBingoPrompt\(\{[\s\S]*?active[\s\S]*?\}\)/);
   assert.match(renderer, /window\.hoedown\.deleteBingoPrompt\(target\.id\)/);
   assert.match(renderer, /data-bingo-prompt-bulk-action/);
+  assert.match(html, /id="badge-management-tabs" class="badge-management-tabs" role="tablist"/);
+  assert.match(html, /id="badge-create-tab"[^>]+role="tab"[^>]+aria-selected="true"[^>]+aria-controls="badge-create-panel"/);
+  assert.match(html, /id="badge-edit-tab"[^>]+role="tab"[^>]+aria-selected="false"[^>]+aria-controls="badge-edit-panel"/);
+  assert.ok(findElementAncestors(html, 'badge-create-form').includes('badge-create-panel'));
+  assert.ok(findElementAncestors(html, 'badges-list').includes('badge-edit-panel'));
+  const badgeStateAncestors = findElementAncestors(html, 'badges-state');
+  assert.ok(!badgeStateAncestors.includes('badge-create-panel'));
+  assert.ok(!badgeStateAncestors.includes('badge-edit-panel'));
+  assert.match(renderer, /badgeManagementTabs\.addEventListener\('click'/);
+  assert.match(renderer, /badgeManagementTabs\.addEventListener\('keydown'/);
+  assert.match(renderer, /event\.key === 'ArrowRight'/);
+  assert.match(renderer, /event\.key === 'ArrowLeft'/);
+  assert.match(renderer, /event\.key === 'Home'/);
+  assert.match(renderer, /event\.key === 'End'/);
+  assert.match(styles, /\.badge-management-tab\[aria-selected="true"\]/);
   assert.match(html, /<section class="badge-catalog" aria-labelledby="badge-catalog-heading">/);
   assert.match(html, /id="badge-catalog-heading">Choose a badge<\/h3>/);
   assert.match(html, /id="badge-selector" class="badge-selector" role="group"/);
@@ -89,7 +134,12 @@ test('renderer DOM references and member invite and password reset UI are wired'
   assert.match(renderer, /const badge = badgeRecords\.find\(\(item\) => item\.id === selectedBadgeId\)/);
   assert.match(renderer, /const currentMember = memberRecords\.find\(\(member\) => member\.discordId === holder\.discordId\)/);
   assert.match(renderer, /if \(badgesLoaded\) renderBadges\(\)/);
+  assert.match(renderer, /window\.hoedown\.onBadgesResync\(resyncBadges\)/);
+  assert.match(renderer, /window\.hoedown\.onBingoCardsResync\(resyncBingoCards\)/);
+  assert.match(main, /eventName === 'badges-resync'/);
+  assert.match(main, /eventName === 'bingo-cards-resync'/);
   assert.match(renderer, /editForm\.append\(nameLabel, descriptionLabel, emojiLabel, editActions\)/);
+  assert.match(styles, /\.badge-create-form textarea,\s*\.badge-edit-form input,\s*\.badge-edit-form textarea \{[\s\S]*?font: inherit;/);
   assert.match(styles, /\.badge-edit-form \.badge-form-actions \{ grid-column: 3; \}/);
   assert.match(styles, /\.badge-edit-form \.badge-form-actions \{ grid-column: 1; \}/);
   assert.match(renderer, /deleteButton\.className = 'danger badge-delete-button'/);

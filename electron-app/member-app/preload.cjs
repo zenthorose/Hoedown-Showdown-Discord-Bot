@@ -14,6 +14,20 @@ contextBridge.exposeInMainWorld('memberApp', {
   saveProfileFields: (profile) => ipcRenderer.invoke('member:save-profile-fields', profile),
   getDisplayBadges: () => ipcRenderer.invoke('member:get-display-badges'),
   setDisplayBadge: (badgeId) => ipcRenderer.invoke('member:set-display-badge', badgeId),
+  startBadgeLiveUpdates: () => ipcRenderer.send('member:badges-watch'),
+  stopBadgeLiveUpdates: () => ipcRenderer.send('member:badges-stop-live-updates'),
+  onBadgesChanged: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('Badge update callback must be a function.');
+    const listener = () => callback();
+    ipcRenderer.on('member:badges-changed', listener);
+    return () => ipcRenderer.removeListener('member:badges-changed', listener);
+  },
+  onBadgeStreamStatus: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('Badge stream status callback must be a function.');
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('member:badges-stream-status', listener);
+    return () => ipcRenderer.removeListener('member:badges-stream-status', listener);
+  },
   saveThemeColors: (colors) => ipcRenderer.invoke('member:save-theme-colors', colors),
   resetThemeColors: () => ipcRenderer.invoke('member:reset-theme-colors'),
   startTicTacToeLiveUpdates: (code) => ipcRenderer.send('member:tictactoe-watch-lobby', code),

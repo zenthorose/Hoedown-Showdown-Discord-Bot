@@ -68,6 +68,8 @@ let currentBingoLobby = null;
 let bingoResetAvailabilityTimeout = null;
 let profilePendingDeletion = null;
 let currentDisplayBadgeId = null;
+let badgeOptionsRequest = 0;
+let displayBadgeOptionsLoaded = false;
 let sessionValidationTimer = null;
 let sessionValidationInFlight = false;
 
@@ -663,6 +665,45 @@ function setDisplayBadgeControlsEnabled(enabled) {
   document.getElementById('submit-badge-display').disabled = !enabled;
 }
 
+async function refreshDisplayBadgeOptions(preserveDraft = false) {
+  const request = ++badgeOptionsRequest;
+  const select = document.getElementById('display-badge-select');
+  const preserveCurrentDraft = preserveDraft && displayBadgeOptionsLoaded;
+  const draftBadgeId = preserveCurrentDraft ? select.value : null;
+  const result = await window.memberApp.getDisplayBadges();
+  if (request !== badgeOptionsRequest || accountProfileForm.hidden) return;
+
+  select.replaceChildren();
+  const noBadge = document.createElement('option');
+  noBadge.value = '';
+  noBadge.textContent = 'No badge emoji';
+  select.append(noBadge);
+  for (const badge of result.badges) {
+    const option = document.createElement('option');
+    option.value = badge.id;
+    option.textContent = `${badge.emoji} ${badge.name}`;
+    select.append(option);
+  }
+  currentDisplayBadgeId = result.selectedBadgeId;
+  const selectionExists = result.badges.some((badge) => badge.id === currentDisplayBadgeId);
+  const draftExists = preserveCurrentDraft &&
+    (draftBadgeId === '' || result.badges.some((badge) => badge.id === draftBadgeId));
+  select.value = draftExists
+    ? draftBadgeId
+    : selectionExists
+      ? currentDisplayBadgeId
+      : '';
+  setDisplayBadgeControlsEnabled(true);
+  displayBadgeOptionsLoaded = true;
+  setAccountDialogStatus(
+    preserveCurrentDraft && draftBadgeId && !draftExists
+      ? 'Your selected badge is no longer available. Choose another badge or no badge emoji.'
+      : currentDisplayBadgeId && !selectionExists
+        ? 'Your displayed badge is no longer available. Choose another badge or no badge emoji.'
+        : ''
+  );
+}
+
 async function loadAccountSettings() {
   try {
     const result = await window.memberApp.getSettings();
@@ -1005,10 +1046,13 @@ document.getElementById('open-account-settings').addEventListener('click', () =>
   accountProfileForm.hidden = true;
   accountProfileForm.reset();
   currentDisplayBadgeId = null;
+  badgeOptionsRequest += 1;
+  displayBadgeOptionsLoaded = false;
   setAccountProfileFormEnabled(false);
   setDisplayBadgeControlsEnabled(false);
   setAccountDialogStatus('');
   accountDialog.showModal();
+  window.memberApp.startBadgeLiveUpdates();
 });
 
 document.getElementById('close-account-settings').addEventListener('click', () => accountDialog.close());
@@ -1052,6 +1096,9 @@ document.getElementById('cancel-password-change').addEventListener('click', () =
   setAccountDialogStatus('');
 });
 accountDialog.addEventListener('close', () => {
+  window.memberApp.stopBadgeLiveUpdates();
+  badgeOptionsRequest += 1;
+  displayBadgeOptionsLoaded = false;
   accountPasswordForm.reset();
   accountPasswordForm.hidden = true;
   accountProfileForm.reset();
@@ -1063,6 +1110,7 @@ accountDialog.addEventListener('close', () => {
 });
 
 document.getElementById('open-profile-form').addEventListener('click', async () => {
+  displayBadgeOptionsLoaded = false;
   accountSettingsOptions.hidden = true;
   accountPasswordForm.hidden = true;
   accountProfileForm.hidden = false;
@@ -1081,34 +1129,26 @@ document.getElementById('open-profile-form').addEventListener('click', async () 
     return;
   }
   try {
-    const result = await window.memberApp.getDisplayBadges();
-    const select = document.getElementById('display-badge-select');
-    select.replaceChildren();
-    const noBadge = document.createElement('option');
-    noBadge.value = '';
-    noBadge.textContent = 'No badge emoji';
-    select.append(noBadge);
-    for (const badge of result.badges) {
-      const option = document.createElement('option');
-      option.value = badge.id;
-      option.textContent = `${badge.emoji} ${badge.name}`;
-      select.append(option);
-    }
-    currentDisplayBadgeId = result.selectedBadgeId;
-    const selectionExists = result.badges.some((badge) => badge.id === currentDisplayBadgeId);
-    select.value = selectionExists ? currentDisplayBadgeId : '';
-    setDisplayBadgeControlsEnabled(true);
-    setAccountDialogStatus(
-      currentDisplayBadgeId && !selectionExists
-        ? 'Your displayed badge is no longer available. Choose another badge or no badge emoji.'
-        : ''
-    );
-    select.focus();
+    await refreshDisplayBadgeOptions();
+    document.getElementById('display-badge-select').focus();
   } catch (error) {
     setAccountDialogStatus(
       error.message || 'Could not load your earned badges. Profile editing is still available.',
       true
     );
+  }
+});
+
+window.memberApp.onBadgesChanged(() => {
+  if (accountProfileForm.hidden) return;
+  void refreshDisplayBadgeOptions(true).catch((error) => {
+    setAccountDialogStatus(error.message || 'Could not refresh earned badges.', true);
+  });
+});
+
+window.memberApp.onBadgeStreamStatus((status) => {
+  if (accountDialog.open && status?.message) {
+    setAccountDialogStatus(status.message, status.isError === true);
   }
 });
 

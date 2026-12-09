@@ -181,45 +181,71 @@
                   <button id="refresh-badges" class="secondary refresh-button" type="button">↻ Refresh</button>
                 </div>
               </header>
-              <form id="badge-create-form" class="badge-create-form">
-                <h3>Create a badge</h3>
-                <label>
-                  Badge name
-                  <input id="badge-create-name" maxlength="64" required>
-                </label>
-                <label>
-                  Badge emoji
-                  <input id="badge-create-emoji" maxlength="16" placeholder="Optional, e.g. ⭐">
-                </label>
-                <p class="badge-emoji-help muted">
-                  The first emoji badge awarded is temporarily shown before the member’s Discord nickname.
-                  If the combined nickname exceeds 32 characters, it is left unchanged. Members will be able to
-                  choose a badge to display later.
-                </p>
-                <label>
-                  Description
-                  <textarea id="badge-create-description" maxlength="500" rows="3"></textarea>
-                </label>
-                <label class="badge-create-image">
-                  Badge artwork (optional)
-                  <input id="badge-create-image" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp">
-                  <span id="badge-create-image-name" class="muted">PNG, JPEG, GIF, or WebP up to 3 MB.</span>
-                </label>
-                <div class="badge-form-actions">
-                  <button id="create-badge" type="submit">Create badge</button>
-                </div>
-              </form>
+              <div id="badge-management-tabs" class="badge-management-tabs" role="tablist" aria-label="Badge management">
+                <button
+                  id="badge-create-tab"
+                  class="badge-management-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="badge-create-panel"
+                  tabindex="0"
+                  data-badge-tab="create"
+                >Create Badge</button>
+                <button
+                  id="badge-edit-tab"
+                  class="badge-management-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="badge-edit-panel"
+                  tabindex="-1"
+                  data-badge-tab="edit"
+                >Edit Badge</button>
+              </div>
+              <p id="badges-state" class="members-state badge-management-status" role="status" aria-live="polite">
+                Open Badges to load the catalog.
+              </p>
+              <section id="badge-create-panel" class="badge-management-panel" role="tabpanel" aria-labelledby="badge-create-tab">
+                <form id="badge-create-form" class="badge-create-form">
+                  <h3>Create a badge</h3>
+                  <label>
+                    Badge name
+                    <input id="badge-create-name" maxlength="64" required>
+                  </label>
+                  <label>
+                    Badge emoji
+                    <input id="badge-create-emoji" maxlength="16" placeholder="Optional, e.g. ⭐">
+                  </label>
+                  <p class="badge-emoji-help muted">
+                    The first emoji badge awarded is temporarily shown before the member’s Discord nickname.
+                    If the combined nickname exceeds 32 characters, it is left unchanged. Members will be able to
+                    choose a badge to display later.
+                  </p>
+                  <label>
+                    Description
+                    <textarea id="badge-create-description" maxlength="500" rows="3"></textarea>
+                  </label>
+                  <label class="badge-create-image">
+                    Badge artwork (optional)
+                    <input id="badge-create-image" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp">
+                    <span id="badge-create-image-name" class="muted">PNG, JPEG, GIF, or WebP up to 3 MB.</span>
+                  </label>
+                  <div class="badge-form-actions">
+                    <button id="create-badge" type="submit">Create badge</button>
+                  </div>
+                </form>
+              </section>
               <datalist id="badge-member-options"></datalist>
-              <section class="badge-catalog" aria-labelledby="badge-catalog-heading">
-                <header class="badge-catalog-header">
-                  <h3 id="badge-catalog-heading">Choose a badge</h3>
-                  <span id="badge-catalog-count" class="muted"></span>
-                </header>
-                <div id="badge-selector" class="badge-selector" role="group" aria-label="Select a badge"></div>
-                <div id="badges-list" class="badges-list"></div>
-                <p id="badges-state" class="members-state" role="status" aria-live="polite">
-                  Open Badges to load the catalog.
-                </p>
+              <section id="badge-edit-panel" class="badge-management-panel" role="tabpanel" aria-labelledby="badge-edit-tab" hidden>
+                <section class="badge-catalog" aria-labelledby="badge-catalog-heading">
+                  <header class="badge-catalog-header">
+                    <h3 id="badge-catalog-heading">Choose a badge</h3>
+                    <span id="badge-catalog-count" class="muted"></span>
+                  </header>
+                  <div id="badge-selector" class="badge-selector" role="group" aria-label="Select a badge"></div>
+                  <div id="badges-list" class="badges-list"></div>
+                </section>
               </section>
               <dialog id="badge-status-dialog" class="ticket-dialog">
                 <h2 id="badge-status-title">Archive badge?</h2>
@@ -250,61 +276,103 @@
                   <button id="refresh-bingo-cards" class="secondary refresh-button" type="button">↻ Refresh</button>
                 </div>
               </header>
-              <section class="bingo-management-section" aria-labelledby="bingo-suggestions-heading">
-                <header class="bingo-management-header">
-                  <div>
-                    <h3 id="bingo-suggestions-heading">Suggestions</h3>
-                    <p class="muted">Approve to add a prompt, deny, or delay for later review.</p>
-                  </div>
-                  <span id="bingo-suggestion-count" class="muted"></span>
-                </header>
-                <div id="bingo-suggestions-list" class="bingo-suggestions-list"></div>
-                <p id="bingo-suggestions-state" class="members-state" role="status" aria-live="polite">
-                  Open Bingo-Cards to load suggestions.
-                </p>
-                <details class="bingo-review-history">
-                  <summary>Denied suggestions (<span id="bingo-denial-count">0</span>)</summary>
-                  <div id="bingo-denials-list" class="bingo-review-list"></div>
-                </details>
-                <details class="bingo-review-history">
-                  <summary>Delayed suggestions (<span id="bingo-delay-count">0</span>)</summary>
-                  <div id="bingo-delays-list" class="bingo-review-list"></div>
-                </details>
+              <div id="bingo-management-tabs" class="bingo-management-tabs" role="tablist" aria-label="Bingo card management">
+                <button
+                  id="bingo-suggestions-tab"
+                  class="bingo-management-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="bingo-suggestions-panel"
+                  tabindex="0"
+                  data-bingo-management-tab="suggestions"
+                >Card Suggestions</button>
+                <button
+                  id="bingo-prompts-tab"
+                  class="bingo-management-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="bingo-prompts-panel"
+                  tabindex="-1"
+                  data-bingo-management-tab="prompts"
+                >Bingo Cards</button>
+              </div>
+              <section id="bingo-suggestions-panel" class="bingo-management-panel" role="tabpanel" aria-labelledby="bingo-suggestions-tab">
+                <section class="bingo-management-section" aria-labelledby="bingo-suggestions-heading">
+                  <header class="bingo-management-header">
+                    <div>
+                      <h3 id="bingo-suggestions-heading">Card Suggestions</h3>
+                      <p class="muted">Approve to add a prompt, deny, or delay for later review.</p>
+                    </div>
+                    <span id="bingo-suggestion-count" class="muted"></span>
+                  </header>
+                  <div id="bingo-suggestions-list" class="bingo-suggestions-list"></div>
+                  <p id="bingo-suggestions-state" class="members-state" role="status" aria-live="polite">
+                    Open Bingo-Cards to load suggestions.
+                  </p>
+                  <details class="bingo-review-history">
+                    <summary>Denied suggestions (<span id="bingo-denial-count">0</span>)</summary>
+                    <div id="bingo-denials-list" class="bingo-review-list"></div>
+                  </details>
+                  <details class="bingo-review-history">
+                    <summary>Delayed suggestions (<span id="bingo-delay-count">0</span>)</summary>
+                    <div id="bingo-delays-list" class="bingo-review-list"></div>
+                  </details>
+                </section>
               </section>
-              <section class="bingo-management-section" aria-labelledby="bingo-prompts-heading">
-                <header class="bingo-management-header">
-                  <div>
-                    <h3 id="bingo-prompts-heading">Prompt pool</h3>
-                    <p class="muted">Edit, activate, deactivate, add, or delete prompts in memberBingoPrompts.</p>
+              <section id="bingo-prompts-panel" class="bingo-management-panel" role="tabpanel" aria-labelledby="bingo-prompts-tab" hidden>
+                <section class="bingo-management-section" aria-labelledby="bingo-prompts-heading">
+                  <header class="bingo-management-header">
+                    <div>
+                      <h3 id="bingo-prompts-heading">Bingo Cards</h3>
+                      <p class="muted">Edit, activate, deactivate, add, or delete prompts in memberBingoPrompts.</p>
+                    </div>
+                    <span id="bingo-prompt-count" class="muted"></span>
+                  </header>
+                  <form id="bingo-prompt-form" class="bingo-prompt-form">
+                    <label for="bingo-prompt-new-text">New prompt</label>
+                    <textarea id="bingo-prompt-new-text" maxlength="500" rows="2" required></textarea>
+                    <button id="bingo-prompt-create" type="submit">Add prompt</button>
+                  </form>
+                  <div class="bingo-prompt-list-controls">
+                    <label class="search-field bingo-prompt-search">
+                      <span class="visually-hidden">Search Bingo prompt text</span>
+                      <input id="bingo-prompt-search" type="search" placeholder="Search prompt text…" autocomplete="off">
+                    </label>
+                    <label class="bingo-prompt-page-size" for="bingo-prompt-page-size">
+                      Cards per page
+                      <select id="bingo-prompt-page-size">
+                        <option value="10" selected>10</option>
+                        <option value="25">25</option>
+                        <option value="50">50</option>
+                        <option value="100">100</option>
+                      </select>
+                    </label>
                   </div>
-                  <span id="bingo-prompt-count" class="muted"></span>
-                </header>
-                <form id="bingo-prompt-form" class="bingo-prompt-form">
-                  <label for="bingo-prompt-new-text">New prompt</label>
-                  <textarea id="bingo-prompt-new-text" maxlength="500" rows="2" required></textarea>
-                  <button id="bingo-prompt-create" type="submit">Add prompt</button>
-                </form>
-                <label class="search-field bingo-prompt-search">
-                  <span class="visually-hidden">Search Bingo prompt text</span>
-                  <input id="bingo-prompt-search" type="search" placeholder="Search prompt text…" autocomplete="off">
-                </label>
-                <div id="bingo-prompt-bulk-toolbar" class="bingo-prompt-bulk-toolbar">
-                  <label class="bingo-prompt-select-visible">
-                    <input id="bingo-prompt-select-visible" type="checkbox" disabled>
-                    Select visible
-                  </label>
-                  <span id="bingo-prompt-selection-count" class="muted">0 selected</span>
-                  <div class="bingo-prompt-bulk-actions">
-                    <button id="bingo-prompt-save-selected" type="button" data-bingo-prompt-bulk-action="save" disabled>Save selected</button>
-                    <button id="bingo-prompt-activate-selected" type="button" data-bingo-prompt-bulk-action="activate" disabled>Activate selected</button>
-                    <button id="bingo-prompt-deactivate-selected" type="button" data-bingo-prompt-bulk-action="deactivate" disabled>Deactivate selected</button>
-                    <button id="bingo-prompt-delete-selected" type="button" class="danger" data-bingo-prompt-bulk-action="delete" disabled>Delete selected</button>
+                  <div id="bingo-prompt-bulk-toolbar" class="bingo-prompt-bulk-toolbar">
+                    <label class="bingo-prompt-select-visible">
+                      <input id="bingo-prompt-select-visible" type="checkbox" disabled>
+                      Select visible on this page
+                    </label>
+                    <span id="bingo-prompt-selection-count" class="muted">0 selected</span>
+                    <div class="bingo-prompt-bulk-actions">
+                      <button id="bingo-prompt-save-selected" type="button" data-bingo-prompt-bulk-action="save" disabled>Save selected</button>
+                      <button id="bingo-prompt-activate-selected" type="button" data-bingo-prompt-bulk-action="activate" disabled>Activate selected</button>
+                      <button id="bingo-prompt-deactivate-selected" type="button" data-bingo-prompt-bulk-action="deactivate" disabled>Deactivate selected</button>
+                      <button id="bingo-prompt-delete-selected" type="button" class="danger" data-bingo-prompt-bulk-action="delete" disabled>Delete selected</button>
+                    </div>
                   </div>
-                </div>
-                <p id="bingo-prompts-state" class="members-state" role="status" aria-live="polite">
-                  Open Bingo-Cards to load prompts.
-                </p>
-                <div id="bingo-prompts-list" class="bingo-prompts-list"></div>
+                  <p id="bingo-prompts-state" class="members-state" role="status" aria-live="polite">
+                    Open Bingo-Cards to load prompts.
+                  </p>
+                  <div id="bingo-prompts-list" class="bingo-prompts-list"></div>
+                  <nav class="bingo-prompt-pagination" aria-label="Bingo prompt pages">
+                    <button id="bingo-prompt-previous-page" class="secondary" type="button" disabled>Previous</button>
+                    <span id="bingo-prompt-page-status" class="muted" aria-live="polite">Page 1 of 1 · 0–0 of 0</span>
+                    <button id="bingo-prompt-next-page" class="secondary" type="button" disabled>Next</button>
+                  </nav>
+                </section>
               </section>
               <dialog id="bingo-prompt-delete-dialog" class="ticket-dialog">
                 <h2 id="bingo-prompt-delete-title">Delete Bingo prompt?</h2>

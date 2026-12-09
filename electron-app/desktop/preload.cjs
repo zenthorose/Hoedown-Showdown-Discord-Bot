@@ -104,6 +104,18 @@ contextBridge.exposeInMainWorld('hoedown', {
     ipcRenderer.on('members:resync', listener);
     return () => ipcRenderer.removeListener('members:resync', listener);
   },
+  onBadgesResync: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('Badges resync callback must be a function.');
+    const listener = (_event, update) => callback(update);
+    ipcRenderer.on('badges:resync', listener);
+    return () => ipcRenderer.removeListener('badges:resync', listener);
+  },
+  onBingoCardsResync: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('Bingo cards resync callback must be a function.');
+    const listener = (_event, update) => callback(update);
+    ipcRenderer.on('bingo-cards:resync', listener);
+    return () => ipcRenderer.removeListener('bingo-cards:resync', listener);
+  },
   onAvoidsResync: (callback) => {
     if (typeof callback !== 'function') throw new TypeError('Avoids resync callback must be a function.');
     const listener = (_event, update) => callback(update);

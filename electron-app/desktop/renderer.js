@@ -41,6 +41,7 @@ let badgeRecords = [];
 let selectedBadgeId = null;
 let badgesLoaded = false;
 let badgesLoading = false;
+let badgesResyncPending = false;
 let badgeStatusTarget = null;
 let badgeStatusPending = false;
 let badgeDeleteTarget = null;
@@ -49,8 +50,11 @@ let bingoSuggestions = [];
 let bingoDenials = [];
 let bingoDelays = [];
 let bingoPrompts = [];
+let bingoPromptPage = 1;
 let bingoCardsLoaded = false;
 let bingoCardsLoading = false;
+let bingoCardsResyncPending = false;
+let bingoCardsResyncTimer = null;
 let bingoReviewPending = false;
 let bingoPromptDeleteTargets = [];
 let bingoPromptDeletePending = false;
@@ -62,6 +66,7 @@ let avoidsLoading = false;
 let avoidsResyncPending = false;
 let avoidTargetFieldId = 0;
 const editingAvoiderIds = new Set();
+const expandedAvoiderIds = new Set();
 const pendingAvoidRemovals = new Set();
 let ticketPeople = [];
 let ticketsLoaded = false;
@@ -825,6 +830,7 @@ function showSignedOut(profileSelected = true) {
   selectedBadgeId = null;
   badgesLoaded = false;
   badgesLoading = false;
+  badgesResyncPending = false;
   badgeStatusTarget = null;
   badgeStatusPending = false;
   updateRoundUnoptInOptions();
@@ -844,6 +850,7 @@ function showSignedOut(profileSelected = true) {
   avoidsLoaded = false;
   avoidsResyncPending = false;
   editingAvoiderIds.clear();
+  expandedAvoiderIds.clear();
   pendingAvoidRemovals.clear();
   document.getElementById('avoids-list').replaceChildren();
   document.getElementById('avoids-summary').textContent = 'Sign in to load avoid relationships.';
@@ -2391,6 +2398,22 @@ async function loadBadges() {
   } finally {
     badgesLoading = false;
     document.getElementById('refresh-badges').disabled = false;
+    if (badgesResyncPending) {
+      badgesResyncPending = false;
+      badgesLoaded = false;
+      if (!document.getElementById('badges-view').hidden) void loadBadges();
+    }
+  }
+}
+
+function resyncBadges() {
+  badgesLoaded = false;
+  if (badgesLoading) {
+    badgesResyncPending = true;
+    return;
+  }
+  if (!signedInPanel.hidden && !document.getElementById('badges-view').hidden) {
+    void loadBadges();
   }
 }
 
@@ -2527,20 +2550,36 @@ function renderBingoPrompts() {
   filterBingoPrompts();
 }
 
-function filterBingoPrompts() {
+function filterBingoPrompts(resetPage = false) {
   const query = document.getElementById('bingo-prompt-search').value.trim().toLocaleLowerCase();
   const list = document.getElementById('bingo-prompts-list');
-  let visibleCount = 0;
+  const selectedPageSize = Number(document.getElementById('bingo-prompt-page-size').value);
+  const pageSize = [10, 25, 50, 100].includes(selectedPageSize) ? selectedPageSize : 10;
+  const matchingPrompts = bingoPrompts.filter((prompt) =>
+    prompt.text.toLocaleLowerCase().includes(query)
+  );
+  const matchingIds = new Set(matchingPrompts.map((prompt) => prompt.id));
+  const totalPages = Math.max(1, Math.ceil(matchingPrompts.length / pageSize));
+  if (resetPage) bingoPromptPage = 1;
+  bingoPromptPage = Math.min(bingoPromptPage, totalPages);
+  const startIndex = (bingoPromptPage - 1) * pageSize;
+  let matchingIndex = 0;
+
   for (const card of list.querySelectorAll('.bingo-prompt-card')) {
-    const prompt = bingoPrompts.find((item) => item.id === card.dataset.bingoPromptId);
-    const matches = Boolean(prompt && prompt.text.toLocaleLowerCase().includes(query));
-    card.hidden = !matches;
-    if (matches) visibleCount += 1;
+    const matches = matchingIds.has(card.dataset.bingoPromptId);
+    const onCurrentPage = matches && matchingIndex >= startIndex && matchingIndex < startIndex + pageSize;
+    if (matches) matchingIndex += 1;
+    card.hidden = !onCurrentPage;
   }
   const message = bingoPrompts.length === 0
     ? 'No Bingo prompts have been added yet.'
-    : visibleCount === 0 ? 'No prompts match your search.' : '';
-  setBingoStatus('bingo-prompts-state', message, false, Boolean(visibleCount));
+    : matchingPrompts.length === 0 ? 'No prompts match your search.' : '';
+  setBingoStatus('bingo-prompts-state', message, false, Boolean(matchingPrompts.length));
+  document.getElementById('bingo-prompt-page-status').textContent =
+    `Page ${bingoPromptPage} of ${totalPages} · ${matchingPrompts.length ? startIndex + 1 : 0}–` +
+    `${Math.min(startIndex + pageSize, matchingPrompts.length)} of ${matchingPrompts.length}`;
+  document.getElementById('bingo-prompt-previous-page').disabled = bingoPromptPage <= 1;
+  document.getElementById('bingo-prompt-next-page').disabled = bingoPromptPage >= totalPages;
   updateBingoPromptSelectionControls();
 }
 
@@ -2601,6 +2640,7 @@ async function loadBingoCards() {
     bingoPrompts = result.prompts;
     bingoCardsLoaded = true;
     renderBingoCards();
+    filterBingoPrompts();
     return true;
   } catch (error) {
     bingoCardsLoaded = false;
@@ -2618,7 +2658,27 @@ async function loadBingoCards() {
   } finally {
     bingoCardsLoading = false;
     document.getElementById('refresh-bingo-cards').disabled = false;
+    if (bingoCardsResyncPending) {
+      bingoCardsResyncPending = false;
+      bingoCardsLoaded = false;
+      if (!document.getElementById('bingo-cards-view').hidden) void loadBingoCards();
+    }
   }
+}
+
+function resyncBingoCards() {
+  bingoCardsLoaded = false;
+  clearTimeout(bingoCardsResyncTimer);
+  bingoCardsResyncTimer = setTimeout(() => {
+    bingoCardsResyncTimer = null;
+    if (bingoCardsLoading) {
+      bingoCardsResyncPending = true;
+      return;
+    }
+    if (!signedInPanel.hidden && !document.getElementById('bingo-cards-view').hidden) {
+      void loadBingoCards();
+    }
+  }, 100);
 }
 
 async function reviewBingoSuggestion(suggestionId, decision) {
@@ -2839,6 +2899,43 @@ async function createBadgeWithArtwork(input, imageFile) {
   }
 }
 
+const badgeManagementTabs = document.getElementById('badge-management-tabs');
+const badgeTabButtons = [...badgeManagementTabs.querySelectorAll('[role="tab"]')];
+
+function activateBadgeTab(tabName, focus = false) {
+  const selectedTab = badgeTabButtons.find((tab) => tab.dataset.badgeTab === tabName);
+  if (!selectedTab) return;
+
+  for (const tab of badgeTabButtons) {
+    const isSelected = tab === selectedTab;
+    tab.setAttribute('aria-selected', String(isSelected));
+    tab.tabIndex = isSelected ? 0 : -1;
+    document.getElementById(tab.getAttribute('aria-controls')).hidden = !isSelected;
+  }
+  if (focus) selectedTab.focus();
+}
+
+badgeManagementTabs.addEventListener('click', (event) => {
+  const tab = event.target.closest('button[data-badge-tab]');
+  if (tab && badgeManagementTabs.contains(tab)) activateBadgeTab(tab.dataset.badgeTab);
+});
+
+badgeManagementTabs.addEventListener('keydown', (event) => {
+  const currentTab = event.target.closest('button[role="tab"]');
+  const currentIndex = badgeTabButtons.indexOf(currentTab);
+  if (currentIndex < 0) return;
+
+  let nextIndex;
+  if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % badgeTabButtons.length;
+  else if (event.key === 'ArrowLeft') nextIndex = (currentIndex + badgeTabButtons.length - 1) % badgeTabButtons.length;
+  else if (event.key === 'Home') nextIndex = 0;
+  else if (event.key === 'End') nextIndex = badgeTabButtons.length - 1;
+  else return;
+
+  event.preventDefault();
+  activateBadgeTab(badgeTabButtons[nextIndex].dataset.badgeTab, true);
+});
+
 document.getElementById('badge-create-image').addEventListener('change', (event) => {
   const file = event.target.files[0];
   document.getElementById('badge-create-image-name').textContent =
@@ -3028,6 +3125,53 @@ document.getElementById('refresh-bingo-cards').addEventListener('click', () => {
   bingoCardsLoaded = false;
   void loadBingoCards();
 });
+const bingoManagementTabs = document.getElementById('bingo-management-tabs');
+const bingoManagementTabButtons = [...bingoManagementTabs.querySelectorAll('[role="tab"]')];
+
+function activateBingoManagementTab(tabName, focus = false) {
+  const selectedTab = bingoManagementTabButtons.find((tab) =>
+    tab.dataset.bingoManagementTab === tabName
+  );
+  if (!selectedTab) return;
+
+  for (const tab of bingoManagementTabButtons) {
+    const isSelected = tab === selectedTab;
+    tab.setAttribute('aria-selected', String(isSelected));
+    tab.tabIndex = isSelected ? 0 : -1;
+    document.getElementById(tab.getAttribute('aria-controls')).hidden = !isSelected;
+  }
+  if (focus) selectedTab.focus();
+}
+
+bingoManagementTabs.addEventListener('click', (event) => {
+  const tab = event.target.closest('button[data-bingo-management-tab]');
+  if (tab && bingoManagementTabs.contains(tab)) {
+    activateBingoManagementTab(tab.dataset.bingoManagementTab);
+  }
+});
+
+bingoManagementTabs.addEventListener('keydown', (event) => {
+  const currentTab = event.target.closest('button[role="tab"]');
+  const currentIndex = bingoManagementTabButtons.indexOf(currentTab);
+  if (currentIndex < 0) return;
+
+  let nextIndex;
+  if (event.key === 'ArrowRight') {
+    nextIndex = (currentIndex + 1) % bingoManagementTabButtons.length;
+  } else if (event.key === 'ArrowLeft') {
+    nextIndex = (currentIndex + bingoManagementTabButtons.length - 1) % bingoManagementTabButtons.length;
+  } else if (event.key === 'Home') {
+    nextIndex = 0;
+  } else if (event.key === 'End') {
+    nextIndex = bingoManagementTabButtons.length - 1;
+  } else {
+    return;
+  }
+
+  event.preventDefault();
+  activateBingoManagementTab(bingoManagementTabButtons[nextIndex].dataset.bingoManagementTab, true);
+});
+
 document.getElementById('bingo-suggestions-list').addEventListener('click', (event) => {
   const button = event.target.closest('button[data-bingo-suggestion-id]');
   if (!button || bingoReviewPending) return;
@@ -3038,7 +3182,17 @@ document.getElementById('bingo-prompt-form').addEventListener('submit', (event) 
   const text = document.getElementById('bingo-prompt-new-text').value;
   void createBingoPrompt(text, document.getElementById('bingo-prompt-create'));
 });
-document.getElementById('bingo-prompt-search').addEventListener('input', filterBingoPrompts);
+document.getElementById('bingo-prompt-search').addEventListener('input', () => filterBingoPrompts(true));
+document.getElementById('bingo-prompt-page-size').addEventListener('change', () => filterBingoPrompts(true));
+document.getElementById('bingo-prompt-previous-page').addEventListener('click', () => {
+  if (bingoPromptPage <= 1) return;
+  bingoPromptPage -= 1;
+  filterBingoPrompts();
+});
+document.getElementById('bingo-prompt-next-page').addEventListener('click', () => {
+  bingoPromptPage += 1;
+  filterBingoPrompts();
+});
 document.getElementById('bingo-prompt-select-visible').addEventListener('change', (event) => {
   for (const card of document.querySelectorAll('#bingo-prompts-list .bingo-prompt-card:not([hidden])')) {
     card.querySelector('.bingo-prompt-select').checked = event.currentTarget.checked;
@@ -4113,6 +4267,19 @@ function renderAvoids() {
     });
   }
   const avoiders = [...groupedByAvoider.values()];
+  for (const details of list.querySelectorAll('details[data-avoider-id]')) {
+    const avoiderId = details.dataset.avoiderId;
+    if (!groupedByAvoider.has(avoiderId)) {
+      expandedAvoiderIds.delete(avoiderId);
+    } else if (details.open) {
+      expandedAvoiderIds.add(avoiderId);
+    } else {
+      expandedAvoiderIds.delete(avoiderId);
+    }
+  }
+  for (const avoiderId of expandedAvoiderIds) {
+    if (!groupedByAvoider.has(avoiderId)) expandedAvoiderIds.delete(avoiderId);
+  }
   const matches = avoiders.filter((group) => [
     group.avoiderName,
     group.avoiderNickname,
@@ -4162,11 +4329,17 @@ function renderAvoids() {
     avoiderId.textContent = group.avoiderDiscordId || '';
     avoider.append(avoiderHeading, avoiderName, avoiderUsername, avoiderId);
 
-    const avoided = document.createElement('section');
+    const avoided = document.createElement('details');
     avoided.className = 'avoid-targets';
-    const avoidedLabel = document.createElement('h4');
-    avoidedLabel.className = 'avoid-player-label';
-    avoidedLabel.textContent = 'Avoiding';
+    avoided.dataset.avoiderId = group.avoiderDiscordId;
+    avoided.open = expandedAvoiderIds.has(group.avoiderDiscordId);
+    avoided.addEventListener('toggle', () => {
+      if (avoided.open) expandedAvoiderIds.add(group.avoiderDiscordId);
+      else expandedAvoiderIds.delete(group.avoiderDiscordId);
+    });
+    const avoidedLabel = document.createElement('summary');
+    avoidedLabel.className = 'avoid-player-label avoid-targets-summary';
+    avoidedLabel.textContent = `Avoiding (${group.avoidedMembers.length})`;
     const avoidedList = document.createElement('ul');
     avoidedList.className = 'avoid-target-list';
     for (const member of group.avoidedMembers) {
@@ -6072,6 +6245,8 @@ window.hoedown.onUpdateStatus((update) => {
 
 window.hoedown.onMemberChange(applyMemberChange);
 window.hoedown.onMembersResync(() => { void resyncMembers(); });
+window.hoedown.onBadgesResync(resyncBadges);
+window.hoedown.onBingoCardsResync(resyncBingoCards);
 window.hoedown.onAvoidsResync(resyncAvoids);
 window.hoedown.onTicketsResync(resyncTickets);
 window.hoedown.onTicketMessage(resyncTicketMessage);

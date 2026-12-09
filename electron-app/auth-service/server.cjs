@@ -33,7 +33,6 @@ const {
   normalizeNotificationSettings
 } = require('./notification-settings.cjs');
 const { classifyTicketChange } = require('./ticket-notifications.cjs');
-const { seedBingoTestPromptsIfMissing } = require('./bingo-test-prompts.cjs');
 const {
   ensureAuditPermanence,
   withPermanentAuditTimestamp
@@ -2717,6 +2716,7 @@ function createApp({
     return res.status(200).json({ lobby: serialized });
   };
   const memberStreams = new Set();
+  const memberBadgeStreams = new Set();
   let roundDraftMutationRunning = false;
   const readRoundDraftSession = async (req, res) => {
     const session = await readSession(req, res);
@@ -2780,6 +2780,9 @@ function createApp({
   let memberChangeStreamRetry;
   let memberChangeStreamRetryDelay = 5000;
   let memberChangeStreamStopped = false;
+  let badgesChangeStream;
+  let badgesChangeStreamRetry;
+  let badgesChangeStreamRetryDelay = 5000;
   let avoidsChangeStream;
   let avoidsChangeStreamRetry;
   let avoidsChangeStreamRetryDelay = 5000;
@@ -2795,6 +2798,17 @@ function createApp({
   let bingoChangeStream;
   let bingoChangeStreamRetry;
   let bingoChangeStreamRetryDelay = 5000;
+  const bingoCardCollections = [
+    ['suggestions', bingoCardSuggestions],
+    ['denials', bingoCardDenials],
+    ['delays', bingoCardDelays],
+    ['prompts', memberBingoPrompts]
+  ];
+  const bingoCardChangeStreams = new Map();
+  const bingoCardChangeStreamRetries = new Map();
+  const bingoCardChangeStreamRetryDelays = new Map(
+    bingoCardCollections.map(([key]) => [key, 5000])
+  );
   const recentTicketCreations = new Map();
 
   const writeMemberEvent = (response, eventName, data) => {
@@ -2805,6 +2819,12 @@ function createApp({
   const broadcastMemberEvent = (eventName, data) => {
     for (const stream of memberStreams) {
       writeMemberEvent(stream.response, eventName, data);
+    }
+  };
+  const broadcastBadgeResync = () => {
+    broadcastMemberEvent('badges-resync', {});
+    for (const stream of memberBadgeStreams) {
+      writeMemberEvent(stream.response, 'badges-resync', {});
     }
   };
   app.locals.broadcastRoundDraftUpdate = (generationId) =>
@@ -2901,6 +2921,40 @@ function createApp({
     }
   };
   startMemberChangeStream();
+
+  const scheduleBadgesChangeStreamRestart = (error) => {
+    if (memberChangeStreamStopped || badgesChangeStreamRetry) return;
+    console.error('Badges change stream failed; reconnecting:', error);
+    badgesChangeStreamRetry = setTimeout(() => {
+      badgesChangeStreamRetry = null;
+      startBadgesChangeStream();
+      broadcastBadgeResync();
+    }, badgesChangeStreamRetryDelay);
+    badgesChangeStreamRetryDelay = Math.min(badgesChangeStreamRetryDelay * 2, 60000);
+    badgesChangeStreamRetry.unref?.();
+  };
+  const startBadgesChangeStream = () => {
+    if (!badges || typeof badges.watch !== 'function' || memberChangeStreamStopped) return;
+    try {
+      const stream = badges.watch([], { fullDocument: 'updateLookup' });
+      badgesChangeStream = stream;
+      stream.on('change', () => {
+        badgesChangeStreamRetryDelay = 5000;
+        broadcastBadgeResync();
+      });
+      stream.on('error', (error) => {
+        if (badgesChangeStream !== stream || memberChangeStreamStopped) return;
+        badgesChangeStream = null;
+        stream.close().catch((closeError) => {
+          console.error('Could not close the failed Badges change stream:', closeError);
+        });
+        scheduleBadgesChangeStreamRestart(error);
+      });
+    } catch (error) {
+      scheduleBadgesChangeStreamRestart(error);
+    }
+  };
+  startBadgesChangeStream();
 
   const scheduleAvoidsChangeStreamRestart = (error) => {
     if (memberChangeStreamStopped || avoidsChangeStreamRetry) return;
@@ -3079,6 +3133,47 @@ function createApp({
   };
   startBingoChangeStream();
 
+  const scheduleBingoCardChangeStreamRestart = (key, collection, error) => {
+    if (memberChangeStreamStopped || bingoCardChangeStreamRetries.has(key)) return;
+    console.error(`Bingo ${key} change stream failed; reconnecting:`, error);
+    const retry = setTimeout(() => {
+      bingoCardChangeStreamRetries.delete(key);
+      startBingoCardChangeStream(key, collection);
+      broadcastMemberEvent('bingo-cards-resync', {});
+    }, bingoCardChangeStreamRetryDelays.get(key));
+    bingoCardChangeStreamRetries.set(key, retry);
+    bingoCardChangeStreamRetryDelays.set(
+      key,
+      Math.min(bingoCardChangeStreamRetryDelays.get(key) * 2, 60000)
+    );
+    retry.unref?.();
+  };
+  const startBingoCardChangeStream = (key, collection) => {
+    if (!collection || typeof collection.watch !== 'function' ||
+        memberChangeStreamStopped) return;
+    try {
+      const stream = collection.watch([], { fullDocument: 'updateLookup' });
+      bingoCardChangeStreams.set(key, stream);
+      stream.on('change', () => {
+        bingoCardChangeStreamRetryDelays.set(key, 5000);
+        broadcastMemberEvent('bingo-cards-resync', {});
+      });
+      stream.on('error', (error) => {
+        if (bingoCardChangeStreams.get(key) !== stream || memberChangeStreamStopped) return;
+        bingoCardChangeStreams.delete(key);
+        stream.close().catch((closeError) => {
+          console.error(`Could not close the failed Bingo ${key} change stream:`, closeError);
+        });
+        scheduleBingoCardChangeStreamRestart(key, collection, error);
+      });
+    } catch (error) {
+      scheduleBingoCardChangeStreamRestart(key, collection, error);
+    }
+  };
+  for (const [key, collection] of bingoCardCollections) {
+    startBingoCardChangeStream(key, collection);
+  }
+
   const scheduleTicketChangeStreamRestart = (error) => {
     if (memberChangeStreamStopped || ticketChangeStreamRetry) return;
     console.error(`Ticket change stream failed; retrying in ${ticketChangeStreamRetryDelay}ms:`, error);
@@ -3159,6 +3254,8 @@ function createApp({
     memberChangeStreamStopped = true;
     if (memberChangeStreamRetry) clearTimeout(memberChangeStreamRetry);
     memberChangeStreamRetry = null;
+    if (badgesChangeStreamRetry) clearTimeout(badgesChangeStreamRetry);
+    badgesChangeStreamRetry = null;
     if (avoidsChangeStreamRetry) clearTimeout(avoidsChangeStreamRetry);
     avoidsChangeStreamRetry = null;
     if (teamCheckChangeStreamRetry) clearTimeout(teamCheckChangeStreamRetry);
@@ -3169,6 +3266,8 @@ function createApp({
     ticTacToeChangeStreamRetry = null;
     if (bingoChangeStreamRetry) clearTimeout(bingoChangeStreamRetry);
     bingoChangeStreamRetry = null;
+    for (const retry of bingoCardChangeStreamRetries.values()) clearTimeout(retry);
+    bingoCardChangeStreamRetries.clear();
     for (const timer of recentTicketCreations.values()) clearTimeout(timer);
     recentTicketCreations.clear();
     for (const stream of memberStreams) {
@@ -3177,6 +3276,12 @@ function createApp({
       stream.response.end();
     }
     memberStreams.clear();
+    for (const stream of memberBadgeStreams) {
+      clearInterval(stream.heartbeat);
+      clearInterval(stream.sessionCheck);
+      stream.response.end();
+    }
+    memberBadgeStreams.clear();
     for (const stream of ticTacToeStreams) {
       removeTicTacToeStream(stream);
       stream.response.end();
@@ -3188,6 +3293,11 @@ function createApp({
     if (memberChangeStream) {
       const stream = memberChangeStream;
       memberChangeStream = null;
+      await stream.close();
+    }
+    if (badgesChangeStream) {
+      const stream = badgesChangeStream;
+      badgesChangeStream = null;
       await stream.close();
     }
     if (avoidsChangeStream) {
@@ -3215,6 +3325,8 @@ function createApp({
       bingoChangeStream = null;
       await stream.close();
     }
+    for (const stream of bingoCardChangeStreams.values()) await stream.close();
+    bingoCardChangeStreams.clear();
   };
 
   app.get('/api/members/stream', async (req, res) => {
@@ -3224,7 +3336,9 @@ function createApp({
       if ((!members || typeof members.watch !== 'function') &&
           (!avoids || typeof avoids.watch !== 'function') &&
           (!roundDraftCollection || typeof roundDraftCollection.watch !== 'function') &&
-          (!ticketDatabase || typeof ticketDatabase.watch !== 'function')) {
+          (!ticketDatabase || typeof ticketDatabase.watch !== 'function') &&
+          !bingoCardCollections.some(([, collection]) =>
+            collection && typeof collection.watch === 'function')) {
         return res.status(503).json({ error: 'Live updates are not available.' });
       }
 
@@ -3244,6 +3358,8 @@ function createApp({
       };
       memberStreams.add(stream);
       writeMemberEvent(res, 'resync', {});
+      writeMemberEvent(res, 'badges-resync', {});
+      writeMemberEvent(res, 'bingo-cards-resync', {});
       writeMemberEvent(res, 'avoids-resync', {});
       writeMemberEvent(res, 'tickets-resync', {});
       writeMemberEvent(res, 'rounds-action-status', roundsActionState);
@@ -3283,6 +3399,75 @@ function createApp({
       stream.sessionCheck.unref?.();
     } catch (error) {
       return sendError(res, error, 'Member live-update stream failed:');
+    }
+  });
+
+  app.get('/api/member/auth/settings/badges/stream', limited(120), async (req, res) => {
+    try {
+      const session = await readMemberSession(req, res);
+      if (!session) return;
+      if (!badges || typeof badges.watch !== 'function') {
+        return res.status(503).json({ error: 'Live badge updates are not available.' });
+      }
+
+      noStore(res);
+      res.status(200).set({
+        'Cache-Control': 'private, no-store, no-transform',
+        Connection: 'keep-alive',
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'X-Accel-Buffering': 'no'
+      });
+      res.flushHeaders();
+      const stream = {
+        response: res,
+        request: req,
+        heartbeat: null,
+        sessionCheck: null,
+        checkingSession: false
+      };
+      memberBadgeStreams.add(stream);
+      writeMemberEvent(res, 'badges-resync', {});
+
+      const removeStream = () => {
+        if (!memberBadgeStreams.delete(stream)) return;
+        clearInterval(stream.heartbeat);
+        clearInterval(stream.sessionCheck);
+      };
+      res.on('close', removeStream);
+      stream.heartbeat = setInterval(() => {
+        if (!res.writableEnded && !res.destroyed) res.write(': keep-alive\n\n');
+      }, 20000);
+      stream.heartbeat.unref?.();
+      stream.sessionCheck = setInterval(async () => {
+        if (stream.checkingSession || res.writableEnded || res.destroyed) return;
+        stream.checkingSession = true;
+        try {
+          const payload = readToken(bearerToken(req), jwtSecret);
+          const account = payload && payload.sub === session.payload.sub
+            ? await memberAccounts.findOne({ _id: session.account._id })
+            : null;
+          if (!payload || payload.purpose !== 'member-session' ||
+              payload.ver !== session.payload.ver ||
+              !account || account.active === false ||
+              account.tokenVersion !== session.payload.ver ||
+              account.mustChangePassword === true) {
+            writeMemberEvent(res, 'session-expired', {
+              error: 'Member session expired. Please sign in again.'
+            });
+            removeStream();
+            res.end();
+          }
+        } catch (error) {
+          console.error('Member badge live-update session check failed:', error);
+          removeStream();
+          res.end();
+        } finally {
+          stream.checkingSession = false;
+        }
+      }, 60000);
+      stream.sessionCheck.unref?.();
+    } catch (error) {
+      return sendError(res, error, 'Member badge live-update stream failed:');
     }
   });
 
@@ -9879,10 +10064,6 @@ async function createRuntime({
     await bingoCardSuggestions.createIndex({ submittedAt: -1 });
     await bingoCardDenials.createIndex({ reviewedAt: -1 });
     await bingoCardDelays.createIndex({ reviewedAt: -1 });
-    const bingoPromptSeed = await seedBingoTestPromptsIfMissing(memberBingoPrompts);
-    if (bingoPromptSeed.insertedCount > 0) {
-      console.info(`[custom-bingo-test-prompts] Seeded ${bingoPromptSeed.insertedCount} active test prompts.`);
-    }
     await devices.createIndex({ userId: 1, deviceId: 1 }, { unique: true });
     await devices.createIndex({ userId: 1, lastSeenAt: -1 });
     await ensureAuditPermanence(audit);

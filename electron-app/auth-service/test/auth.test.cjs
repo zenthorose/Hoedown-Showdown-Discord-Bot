@@ -322,7 +322,12 @@ async function memberAccount(overrides = {}) {
 }
 
 async function withServer(run, options = {}) {
-  const { memberChangeStream, avoidsChangeStream } = options;
+  const {
+    memberChangeStream,
+    avoidsChangeStream,
+    badgeChangeStream,
+    bingoPromptChangeStream
+  } = options;
   const discordNicknameUpdates = [];
   const username = 'cowboy';
   const password = 'InitialPassword!123';
@@ -358,6 +363,7 @@ async function withServer(run, options = {}) {
     };
   }
   const memberBingoPrompts = new MemoryCollection(options.bingoPrompts || []);
+  if (bingoPromptChangeStream) memberBingoPrompts.watch = () => bingoPromptChangeStream;
   const bingoCardSuggestions = new MemoryCollection(options.bingoCardSuggestions || []);
   const bingoCardDenials = new MemoryCollection(options.bingoCardDenialDocuments || []);
   const bingoCardDelays = new MemoryCollection(options.bingoCardDelayDocuments || []);
@@ -424,6 +430,7 @@ async function withServer(run, options = {}) {
     gender: 'not exposed'
   }]);
   const badges = new MemoryCollection(options.badgeDocuments || []);
+  if (badgeChangeStream) badges.watch = () => badgeChangeStream;
   const avoids = new MemoryCollection(options.avoidDocuments || []);
   if (avoidsChangeStream) avoids.watch = () => avoidsChangeStream;
   const ticketDatabase = options.ticketDatabase || new MemoryTicketDatabase();
@@ -5974,6 +5981,80 @@ test('a Discord nickname failure prevents the MongoDB profile update', async () 
     updateDiscordNickname: async () => {
       throw failure;
     }
+  });
+});
+
+test('authenticated event streams publish badge and Bingo prompt updates', async () => {
+  const account = await memberAccount();
+  const memberChangeStream = new EventEmitter();
+  memberChangeStream.close = async () => memberChangeStream.emit('close');
+  const badgeChangeStream = new EventEmitter();
+  badgeChangeStream.close = async () => badgeChangeStream.emit('close');
+  const bingoPromptChangeStream = new EventEmitter();
+  bingoPromptChangeStream.close = async () => bingoPromptChangeStream.emit('close');
+  await withServer(async ({ baseUrl, user, jwtSecret }) => {
+    const teamToken = makeToken({
+      sub: user._id.toString(),
+      ver: user.tokenVersion,
+      deviceId: '01234567-89ab-42cd-8abc-0123456789ab',
+      purpose: 'session'
+    }, jwtSecret, Math.floor(Date.now() / 1000), 600);
+    const memberLogin = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+    });
+    const { token: memberToken } = await memberLogin.json();
+    const teamResponse = await fetch(`${baseUrl}/api/members/stream`, {
+      headers: { Authorization: `Bearer ${teamToken}` }
+    });
+    const memberResponse = await fetch(`${baseUrl}/api/member/auth/settings/badges/stream`, {
+      headers: { Authorization: `Bearer ${memberToken}` }
+    });
+    assert.equal(teamResponse.status, 200);
+    assert.equal(memberResponse.status, 200);
+    assert.match(teamResponse.headers.get('content-type'), /text\/event-stream/);
+    assert.match(memberResponse.headers.get('content-type'), /text\/event-stream/);
+
+    const createReader = (response) => {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let streamText = '';
+      return {
+        reader,
+        readUntil: async (pattern) => {
+          while (!pattern.test(streamText)) {
+            const chunk = await reader.read();
+            assert.equal(chunk.done, false);
+            streamText += decoder.decode(chunk.value);
+          }
+          const received = streamText;
+          streamText = '';
+          return received;
+        }
+      };
+    };
+    const teamStream = createReader(teamResponse);
+    const memberStream = createReader(memberResponse);
+    try {
+      assert.match(await teamStream.readUntil(/event: tickets-resync/), /event: badges-resync/);
+      assert.match(await memberStream.readUntil(/event: badges-resync/), /event: badges-resync/);
+
+      badgeChangeStream.emit('change', { operationType: 'update' });
+      assert.match(await teamStream.readUntil(/event: badges-resync/), /event: badges-resync/);
+      assert.match(await memberStream.readUntil(/event: badges-resync/), /event: badges-resync/);
+
+      bingoPromptChangeStream.emit('change', { operationType: 'update' });
+      assert.match(await teamStream.readUntil(/event: bingo-cards-resync/), /event: bingo-cards-resync/);
+    } finally {
+      await teamStream.reader.cancel();
+      await memberStream.reader.cancel();
+    }
+  }, {
+    memberAccountDocuments: [account],
+    memberChangeStream,
+    badgeChangeStream,
+    bingoPromptChangeStream
   });
 });
 
