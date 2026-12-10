@@ -231,15 +231,46 @@ test('renderer DOM references and member invite and password reset UI are wired'
   assert.match(renderer, /Marked · \$\{formatBingoHistoryDate\(card\.markedAt\[index\]\)\}/);
   assert.match(renderer, /'Joined Discord'/);
   assert.ok(html.includes('id="notification-sound"'));
+  assert.ok(html.includes('id="open-round-unoptin"'));
+  assert.ok(html.includes('id="round-unoptin-dialog"'));
   assert.ok(html.includes('id="round-unoptin-member"'));
   assert.ok(html.includes('id="round-unoptin-options"'));
   assert.ok(html.includes('id="round-unoptin-submit"'));
+  assert.ok(html.includes('id="close-round-unoptin"'));
+  assert.ok(findElementAncestors(html, 'round-unoptin-member').includes('round-unoptin-dialog'));
+  assert.ok(findElementAncestors(html, 'round-unoptin-submit').includes('round-unoptin-dialog'));
   assert.ok(html.includes('id="round-unoptin-status"'));
   assert.ok(html.includes('id="round-unoptin-confirmation"'));
   assert.ok(html.includes('id="round-unoptin-confirmation-message"'));
   assert.ok(html.includes('id="confirm-round-unoptin"'));
   assert.ok(html.includes('id="cancel-round-unoptin"'));
-  assert.ok(html.indexOf('id="round-unoptin-submit"') < html.indexOf('id="grab-round-reactions"'));
+  assert.ok(html.indexOf('id="open-round-unoptin"') < html.indexOf('id="grab-round-reactions"'));
+  assert.match(renderer, /document\.getElementById\('open-round-unoptin'\)\.addEventListener\('click'/);
+  assert.match(renderer, /document\.getElementById\('round-unoptin-dialog'\)\.showModal\(\)/);
+  for (const id of [
+    'open-temp-vc',
+    'temp-vc-dialog',
+    'temp-vc-channel',
+    'temp-vc-member-options',
+    'temp-vc-member-1',
+    'temp-vc-member-2',
+    'temp-vc-member-3',
+    'temp-vc-dialog-status',
+    'submit-temp-vc',
+    'close-temp-vc',
+    'temp-vc-status'
+  ]) {
+    assert.ok(html.includes(`id="${id}"`));
+  }
+  assert.equal((html.match(/data-temp-vc-member/g) || []).length, 3);
+  assert.ok(findElementAncestors(html, 'temp-vc-channel').includes('temp-vc-dialog'));
+  assert.ok(findElementAncestors(html, 'temp-vc-member-1').includes('temp-vc-dialog'));
+  assert.match(preload, /getTempVcChannels:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('rounds:temp-vc-channels'\)/);
+  assert.match(preload, /grantTempVcAccess:\s*\(channelKey, userDiscordIds\)\s*=>\s*ipcRenderer\.invoke\('rounds:temp-vc', channelKey, userDiscordIds\)/);
+  assert.match(main, /ipcMain\.handle\('rounds:temp-vc-channels'/);
+  assert.match(main, /ipcMain\.handle\('rounds:temp-vc'/);
+  assert.match(renderer, /window\.hoedown\.getTempVcChannels\(\)/);
+  assert.match(renderer, /window\.hoedown\.grantTempVcAccess\(channelKey, selection\.ids\)/);
   assert.ok(html.includes('id="ticket-create-member"'));
   assert.ok(html.includes('id="ticket-create-options"'));
   assert.ok(html.includes('id="ticket-create-submit"'));
@@ -284,7 +315,7 @@ test('renderer DOM references and member invite and password reset UI are wired'
   assert.match(renderer, /window\.hoedown\.onTicketMemberReply\(\(\) => playNotificationEvent\('customerReply'\)\)/);
   assert.match(renderer, /window\.hoedown\.onTicketStaffReply\(\(\) => playNotificationEvent\('staffReply'\)\)/);
   assert.match(renderer, /window\.hoedown\.unoptInRoundMember\(target\.discordId\)/);
-  assert.match(renderer, /if \(!await confirmRoundUnoptIn\(targetName\)\) return/);
+  assert.match(renderer, /if \(!await confirmRoundUnoptIn\(targetName\)\) \{[\s\S]*round-unoptin-dialog'\)\.showModal\(\)/);
   assert.match(renderer, /window\.hoedown\.createSupportTicket\(target\.discordId\)/);
   assert.match(renderer, /if \(!await confirmTicketCreate\(targetName\)\) return/);
   assert.match(renderer, /window\.hoedown\.clearTicketBotMessages\(/);

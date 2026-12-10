@@ -467,18 +467,63 @@
             </section>
             <section id="rounds-view" class="rounds-view" aria-label="Round management" hidden>
               <div class="round-unoptin-controls">
-                <div class="round-unoptin-field">
-                  <label for="round-unoptin-member">Member to remove from Opt-In slots</label>
-                  <input id="round-unoptin-member" type="text" list="round-unoptin-options"
-                    placeholder="Search Members…" autocomplete="off">
-                  <datalist id="round-unoptin-options"></datalist>
-                </div>
-                <button id="round-unoptin-submit" class="secondary" type="button" disabled>
+                <button id="open-round-unoptin" class="secondary" type="button" disabled>
                   Remove from all time slots
+                </button>
+                <button id="open-temp-vc" class="secondary" type="button" disabled>
+                  Temporary Voice Chat
                 </button>
               </div>
               <p id="round-unoptin-status" class="rounds-action-status" role="status"
                 aria-live="polite" hidden></p>
+              <p id="temp-vc-status" class="rounds-action-status" role="status"
+                aria-live="polite" hidden></p>
+              <dialog id="temp-vc-dialog" class="ticket-dialog temp-vc-dialog">
+                <h2>Temporary Voice Chat</h2>
+                <p>Select a configured voice channel and up to three members. The Fill In role will also be granted access.</p>
+                <label class="temp-vc-channel-field" for="temp-vc-channel">Voice channel
+                  <select id="temp-vc-channel" disabled>
+                    <option value="">Loading configured channels…</option>
+                  </select>
+                </label>
+                <div class="temp-vc-member-fields">
+                  <label for="temp-vc-member-1">Member 1 (optional)
+                    <input id="temp-vc-member-1" data-temp-vc-member type="text"
+                      list="temp-vc-member-options" placeholder="Search Members…" autocomplete="off">
+                  </label>
+                  <label for="temp-vc-member-2">Member 2 (optional)
+                    <input id="temp-vc-member-2" data-temp-vc-member type="text"
+                      list="temp-vc-member-options" placeholder="Search Members…" autocomplete="off">
+                  </label>
+                  <label for="temp-vc-member-3">Member 3 (optional)
+                    <input id="temp-vc-member-3" data-temp-vc-member type="text"
+                      list="temp-vc-member-options" placeholder="Search Members…" autocomplete="off">
+                  </label>
+                </div>
+                <datalist id="temp-vc-member-options"></datalist>
+                <p id="temp-vc-dialog-status" class="temp-vc-dialog-status" role="status"
+                  aria-live="polite"></p>
+                <div class="ticket-dialog-actions">
+                  <button id="submit-temp-vc" type="button" disabled>Grant access</button>
+                  <button id="close-temp-vc" class="secondary" type="button">Cancel</button>
+                </div>
+              </dialog>
+              <dialog id="round-unoptin-dialog" class="ticket-dialog round-unoptin-dialog">
+                <h2>Remove from all time slots</h2>
+                <p>Search for the member whose Opt-In reactions you want to remove.</p>
+                <div class="round-unoptin-field">
+                  <label for="round-unoptin-member">Member to remove</label>
+                  <input id="round-unoptin-member" type="text" list="round-unoptin-options"
+                    placeholder="Search Members…" autocomplete="off">
+                  <datalist id="round-unoptin-options"></datalist>
+                </div>
+                <div class="ticket-dialog-actions">
+                  <button id="round-unoptin-submit" class="danger" type="button" disabled>
+                    Remove from all time slots
+                  </button>
+                  <button id="close-round-unoptin" class="secondary" type="button">Cancel</button>
+                </div>
+              </dialog>
               <dialog id="round-unoptin-confirmation" class="ticket-dialog">
                 <h2>Remove member from all rounds?</h2>
                 <p id="round-unoptin-confirmation-message"></p>

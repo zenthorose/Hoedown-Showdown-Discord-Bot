@@ -7,20 +7,12 @@ them complete when finished.
 IN PROGRESS
 
 PENDING
-- [x] Add Discord Badges.
-- [ ] Add Discord Entrance Pictures.
-- [ ] Remove the temporary Custom Bingo Prompt 1-100 startup seeder and test
-  prompts from `Games.memberBingoPrompts` once the real prompt pool is ready.
-- [x] Define the Member App password-recovery/support process before launch.
 - [ ] Plan and implement browsing/searching Hoedown streamers who are live in
   the Member App.
 
 - [ ] Move the desktop app's "Could not check for updates. Try again later."
   message from the bottom-left area to a more appropriate location near the
   update controls.
-- [ ] Add app support for /temp-vc, matching the existing bot command, with
-  configured voice-channel selection, up to three users, validation, and
-  feedback.
 - [ ] Add app support for /hoedown-reset, matching the existing bot command,
   with clear impact details and explicit confirmation before resetting Hoedown
   channels.
@@ -30,6 +22,9 @@ PENDING
 
 
 COMPLETED
+- [x] (2026-12-10) Add app support for /temp-vc, matching the existing bot
+  command, with configured voice-channel selection, up to three users,
+  validation, and feedback.
 - [x] Archive each member's Bingo card when it ends by win or manual reset,
   preserving its prompts, final marks/timestamps, outcome, and winning line;
   keep active cards separate, retain `memberGameResults` for win totals, and
@@ -64,3 +59,12 @@ COMPLETED
 - [x] Test and document database exports: cover authorization and configured
   database selection, update export instructions, and run related test suites.
 - [x] Plan and implement Member App Tic-Tac-Toe.
+- [x] Add Discord Badges.
+- [x] Add Discord Entrance Pictures.
+- [x] Remove the temporary Custom Bingo Prompt 1-100 startup seeder and test
+  prompts from `Games.memberBingoPrompts` once the real prompt pool is ready.
+- [x] Define the Member App password-recovery/support process before launch.
+- [x] (2026-12-09) Add Past Teams as a standalone Member App navigation page
+  with event selection and authenticated member team history.
+- [x] (2026-12-09) Add a CSV add/merge action for `PastHoedownTeams` that keeps
+  existing records and adds missing teams and members.

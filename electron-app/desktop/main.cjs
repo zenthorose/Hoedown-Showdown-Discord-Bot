@@ -1627,6 +1627,80 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.handle('rounds:temp-vc-channels', async (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted Temporary Voice Chat channel request.');
+    }
+    try {
+      if (!sessionToken) sessionToken = await readToken();
+      if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
+      const { response, data } = await requestApi('/api/rounds/temp-vc/channels', {
+        token: sessionToken
+      });
+      if (response.status === 401) {
+        await clearToken();
+        sendStatus({ signedIn: false, error: data.error || 'Your session expired. Sign in again.' });
+        return { ok: false, error: data.error || 'Your session expired. Sign in again.' };
+      }
+      if (!response.ok) {
+        return { ok: false, error: data.error || 'Could not load configured voice channels.' };
+      }
+      if (!Array.isArray(data.channels) ||
+          data.channels.some((channel) =>
+            !channel || typeof channel.key !== 'string' || typeof channel.name !== 'string')) {
+        throw new Error('The service returned an invalid voice-channel list.');
+      }
+      return { ok: true, channels: data.channels };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not reach the voice-channel service.' };
+    }
+  });
+
+  ipcMain.handle('rounds:temp-vc', async (event, channelKey, userDiscordIds) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted Temporary Voice Chat request.');
+    }
+    if (typeof channelKey !== 'string' || !channelKey.trim() || channelKey.length > 100 ||
+        !Array.isArray(userDiscordIds) || userDiscordIds.length > 3 ||
+        userDiscordIds.some((discordId) =>
+          typeof discordId !== 'string' || !/^\d{17,20}$/.test(discordId)) ||
+        new Set(userDiscordIds).size !== userDiscordIds.length) {
+      return { ok: false, error: 'Choose a configured channel and up to three different members.' };
+    }
+    try {
+      if (!sessionToken) sessionToken = await readToken();
+      if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
+      const { response, data } = await requestApi('/api/rounds/temp-vc', {
+        method: 'POST',
+        token: sessionToken,
+        body: { channelKey, userDiscordIds }
+      });
+      if (response.status === 401) {
+        await clearToken();
+        sendStatus({ signedIn: false, error: data.error || 'Your session expired. Sign in again.' });
+        return { ok: false, error: data.error || 'Your session expired. Sign in again.' };
+      }
+      if (!response.ok) {
+        return { ok: false, error: data.error || 'Could not grant temporary voice access.' };
+      }
+      if (typeof data.channelName !== 'string' ||
+          !Number.isSafeInteger(data.userGrantedCount) || data.userGrantedCount < 0 ||
+          typeof data.fillInGranted !== 'boolean' ||
+          !Number.isSafeInteger(data.failedCount) || data.failedCount < 0) {
+        throw new Error('The service returned an invalid Temporary Voice Chat result.');
+      }
+      return {
+        ok: true,
+        channelName: data.channelName,
+        userGrantedCount: data.userGrantedCount,
+        fillInGranted: data.fillInGranted,
+        failedCount: data.failedCount
+      };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not reach the Temporary Voice Chat service.' };
+    }
+  });
+
   ipcMain.handle('rounds:get-status', async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
       throw new Error('Untrusted round action status request.');

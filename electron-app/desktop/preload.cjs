@@ -55,6 +55,9 @@ contextBridge.exposeInMainWorld('hoedown', {
   grabRoundReactions: () => ipcRenderer.invoke('rounds:grab-reactions'),
   unoptInRoundMember: (targetDiscordId) =>
     ipcRenderer.invoke('rounds:unoptin', targetDiscordId),
+  getTempVcChannels: () => ipcRenderer.invoke('rounds:temp-vc-channels'),
+  grantTempVcAccess: (channelKey, userDiscordIds) =>
+    ipcRenderer.invoke('rounds:temp-vc', channelKey, userDiscordIds),
   getRoundActionStatus: () => ipcRenderer.invoke('rounds:get-status'),
   getCurrentRoundDraft: () => ipcRenderer.invoke('rounds:get-current-draft'),
   openCurrentRoundDraft: () => ipcRenderer.invoke('rounds:open-current-draft'),

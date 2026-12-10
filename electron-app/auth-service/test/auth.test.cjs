@@ -516,6 +516,8 @@ async function withServer(run, options = {}) {
     grabRoundReactions: options.grabRoundReactions,
     canGrabRoundReactions: options.canGrabRoundReactions,
     unoptInPlayer: options.unoptInPlayer,
+    listTempVcChannels: options.listTempVcChannels,
+    grantTempVcAccess: options.grantTempVcAccess,
     saveAvoidRelationships
   });
   const server = await new Promise((resolve) => {
@@ -5037,6 +5039,109 @@ test('Rounds opt-in removal requires staff and removes reactions for a selected 
     unoptInPlayer: async (discordId) => {
       removedTargets.push(discordId);
       return { removedCount: 4, failedCount: 1, slotCount: 6 };
+    }
+  });
+});
+
+test('Temporary Voice Chat requires staff and validates configured channels and selected members', async () => {
+  let allowed = false;
+  const grantRequests = [];
+  const memberIds = [
+    '234567890123456789',
+    '345678901234567890',
+    '456789012345678901'
+  ];
+  await withServer(async ({ baseUrl, password }) => {
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab')
+      })
+    });
+    const { token } = await login.json();
+    const headers = {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json'
+    };
+
+    const denied = await fetch(`${baseUrl}/api/rounds/temp-vc/channels`, { headers });
+    assert.equal(denied.status, 403);
+    assert.deepEqual(grantRequests, []);
+
+    allowed = true;
+    const channelList = await fetch(`${baseUrl}/api/rounds/temp-vc/channels`, { headers });
+    assert.equal(channelList.status, 200);
+    assert.equal(channelList.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await channelList.json(), {
+      channels: [{ key: 'Team A', name: 'Team A Voice' }]
+    });
+
+    const invalidCount = await fetch(`${baseUrl}/api/rounds/temp-vc`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ channelKey: 'Team A', userDiscordIds: [...memberIds, '567890123456789012'] })
+    });
+    assert.equal(invalidCount.status, 400);
+
+    const duplicateMembers = await fetch(`${baseUrl}/api/rounds/temp-vc`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ channelKey: 'Team A', userDiscordIds: [memberIds[0], memberIds[0]] })
+    });
+    assert.equal(duplicateMembers.status, 400);
+
+    const invalidChannel = await fetch(`${baseUrl}/api/rounds/temp-vc`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ channelKey: 'not-configured', userDiscordIds: [memberIds[0]] })
+    });
+    assert.equal(invalidChannel.status, 400);
+
+    const missingMember = await fetch(`${baseUrl}/api/rounds/temp-vc`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ channelKey: 'Team A', userDiscordIds: ['567890123456789012'] })
+    });
+    assert.equal(missingMember.status, 404);
+
+    const response = await fetch(`${baseUrl}/api/rounds/temp-vc`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ channelKey: 'Team A', userDiscordIds: memberIds })
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await response.json(), {
+      channelName: 'Team A Voice',
+      userGrantedCount: 2,
+      fillInGranted: true,
+      failedCount: 1
+    });
+    assert.deepEqual(grantRequests, [{
+      channelKey: 'Team A',
+      userIds: memberIds,
+      actorLabel: 'cowboy'
+    }]);
+  }, {
+    discordId: '123456789012345678',
+    memberRecords: memberIds.map((discordId) => ({
+      _id: discordId,
+      discordId,
+      username: `member.${discordId.slice(-4)}`
+    })),
+    canGrabRoundReactions: async () => allowed,
+    listTempVcChannels: async () => [{ key: 'Team A', name: 'Team A Voice' }],
+    grantTempVcAccess: async (request) => {
+      grantRequests.push(request);
+      return {
+        channelName: 'Team A Voice',
+        userGrantedCount: 2,
+        fillInGranted: true,
+        failedCount: 1
+      };
     }
   });
 });

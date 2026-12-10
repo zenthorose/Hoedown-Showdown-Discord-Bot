@@ -13,6 +13,7 @@ let profilePendingDeletion = null;
 let localRoundActionPending = false;
 let roundStatusRequestPending = false;
 let roundUnoptInPending = false;
+let tempVcPending = false;
 let roundActionState = {
   running: false,
   lastClickedBy: null,
@@ -5040,13 +5041,113 @@ function updateRoundUnoptInOptions() {
       return option;
     });
   datalist.replaceChildren(...options);
+  const tempVcDatalist = document.getElementById('temp-vc-member-options');
+  if (tempVcDatalist) {
+    tempVcDatalist.replaceChildren(...options.map((option) => option.cloneNode(true)));
+  }
   updateRoundUnoptInButton();
+  updateTempVcControls();
 }
 
 function updateRoundUnoptInButton() {
-  const button = document.getElementById('round-unoptin-submit');
-  if (button) {
-    button.disabled = !membersLoaded || roundUnoptInPending || !getSelectedRoundUnoptInMember();
+  const openButton = document.getElementById('open-round-unoptin');
+  if (openButton) openButton.disabled = !membersLoaded || roundUnoptInPending;
+  const removeButton = document.getElementById('round-unoptin-submit');
+  if (removeButton) {
+    removeButton.disabled = !membersLoaded || roundUnoptInPending || !getSelectedRoundUnoptInMember();
+  }
+}
+
+function getTempVcMemberSelection() {
+  const selectedMembers = [];
+  let hasInvalidEntry = false;
+  document.querySelectorAll('[data-temp-vc-member]').forEach((input) => {
+    const value = input.value.trim();
+    if (!value) return;
+    const member = memberRecords.find((candidate) =>
+      /^\d{17,20}$/.test(candidate.discordId || '') &&
+      candidate.username &&
+      memberPickerLabel(candidate) === value
+    );
+    if (member) selectedMembers.push(member);
+    else hasInvalidEntry = true;
+  });
+  const ids = selectedMembers.map((member) => member.discordId);
+  const hasDuplicates = new Set(ids).size !== ids.length;
+  return {
+    valid: !hasInvalidEntry && !hasDuplicates,
+    ids,
+    error: hasDuplicates
+      ? 'Select each member only once.'
+      : hasInvalidEntry
+        ? 'Choose each member from the search suggestions.'
+        : ''
+  };
+}
+
+function updateTempVcControls() {
+  const openButton = document.getElementById('open-temp-vc');
+  if (!openButton) return;
+  openButton.disabled = !membersLoaded || tempVcPending;
+  const channelSelect = document.getElementById('temp-vc-channel');
+  const submitButton = document.getElementById('submit-temp-vc');
+  const memberSelection = getTempVcMemberSelection();
+  submitButton.disabled = tempVcPending || !membersLoaded ||
+    !channelSelect.value || !memberSelection.valid;
+  document.getElementById('close-temp-vc').disabled = tempVcPending;
+}
+
+async function openTempVcDialog() {
+  if (!membersLoaded && !membersLoading) await loadMembers();
+  if (!membersLoaded) {
+    const status = document.getElementById('temp-vc-status');
+    status.hidden = false;
+    status.dataset.error = 'true';
+    status.textContent = 'Could not load Members; refresh the Members list and try again.';
+    return;
+  }
+
+  const dialog = document.getElementById('temp-vc-dialog');
+  const channelSelect = document.getElementById('temp-vc-channel');
+  const dialogStatus = document.getElementById('temp-vc-dialog-status');
+  document.getElementById('temp-vc-status').hidden = true;
+  dialogStatus.dataset.error = 'false';
+  dialogStatus.textContent = 'Loading configured voice channels…';
+  channelSelect.replaceChildren(new Option('Loading configured channels…', ''));
+  channelSelect.disabled = true;
+  updateTempVcControls();
+  try {
+    if (!dialog.open) dialog.showModal();
+  } catch (error) {
+    const status = document.getElementById('temp-vc-status');
+    status.hidden = false;
+    status.dataset.error = 'true';
+    status.textContent = error.message || 'Could not open Temporary Voice Chat.';
+    return;
+  }
+
+  try {
+    const result = await window.hoedown.getTempVcChannels();
+    if (!result.ok) throw new Error(result.error || 'Could not load configured voice channels.');
+    if (!Array.isArray(result.channels) ||
+        result.channels.some((channel) =>
+          !channel || typeof channel.key !== 'string' || typeof channel.name !== 'string')) {
+      throw new Error('The service returned an invalid voice-channel list.');
+    }
+    channelSelect.replaceChildren(new Option('Choose a voice channel…', ''));
+    result.channels.forEach((channel) => {
+      const option = new Option(channel.name, channel.key);
+      channelSelect.append(option);
+    });
+    channelSelect.disabled = result.channels.length === 0;
+    dialogStatus.dataset.error = result.channels.length ? 'false' : 'true';
+    dialogStatus.textContent = result.channels.length
+      ? 'Choose a channel and up to three different members.'
+      : 'No configured voice channels are available.';
+    updateTempVcControls();
+  } catch (error) {
+    dialogStatus.dataset.error = 'true';
+    dialogStatus.textContent = error.message || 'Could not load configured voice channels.';
   }
 }
 
@@ -5610,6 +5711,76 @@ document.getElementById('confirm-round-review-conflicts').addEventListener('clic
 document.getElementById('round-review-changes').addEventListener('click', () => {
   void saveRoundDraftReview('changes');
 });
+document.getElementById('open-temp-vc').addEventListener('click', () => {
+  void openTempVcDialog();
+});
+document.getElementById('close-temp-vc').addEventListener('click', () => {
+  document.getElementById('temp-vc-dialog').close();
+});
+document.getElementById('temp-vc-channel').addEventListener('change', () => {
+  const status = document.getElementById('temp-vc-dialog-status');
+  status.dataset.error = 'false';
+  status.textContent = '';
+  updateTempVcControls();
+});
+document.querySelectorAll('[data-temp-vc-member]').forEach((input) => {
+  input.addEventListener('input', () => {
+    const selection = getTempVcMemberSelection();
+    const status = document.getElementById('temp-vc-dialog-status');
+    status.dataset.error = selection.error ? 'true' : 'false';
+    status.textContent = selection.error;
+    updateTempVcControls();
+  });
+});
+document.getElementById('submit-temp-vc').addEventListener('click', async () => {
+  if (tempVcPending) return;
+  const channelKey = document.getElementById('temp-vc-channel').value;
+  const selection = getTempVcMemberSelection();
+  if (!channelKey || !selection.valid) return;
+
+  const dialog = document.getElementById('temp-vc-dialog');
+  const dialogStatus = document.getElementById('temp-vc-dialog-status');
+  const status = document.getElementById('temp-vc-status');
+  tempVcPending = true;
+  dialogStatus.dataset.error = 'false';
+  dialogStatus.textContent = 'Granting access…';
+  updateTempVcControls();
+  try {
+    const result = await window.hoedown.grantTempVcAccess(channelKey, selection.ids);
+    if (!result.ok) throw new Error(result.error || 'Could not grant temporary voice access.');
+    const fillInMessage = result.fillInGranted
+      ? ' The Fill In role was also granted access.'
+      : ' The Fill In role was not found.';
+    const failureMessage = result.failedCount
+      ? ` ${result.failedCount} permission change(s) failed; see the bot logs.`
+      : '';
+    status.hidden = false;
+    status.dataset.error = String(result.failedCount > 0);
+    status.textContent =
+      `Granted access in ${result.channelName} to ${result.userGrantedCount} selected member(s).${fillInMessage}${failureMessage}`;
+    document.querySelectorAll('[data-temp-vc-member]').forEach((input) => {
+      input.value = '';
+    });
+    dialog.close();
+  } catch (error) {
+    dialogStatus.dataset.error = 'true';
+    dialogStatus.textContent = error.message || 'Could not grant temporary voice access.';
+  } finally {
+    tempVcPending = false;
+    updateTempVcControls();
+  }
+});
+document.getElementById('open-round-unoptin').addEventListener('click', () => {
+  const dialog = document.getElementById('round-unoptin-dialog');
+  try {
+    dialog.showModal();
+    document.getElementById('round-unoptin-member').focus();
+  } catch (error) {
+    const status = document.getElementById('round-unoptin-status');
+    status.hidden = false;
+    status.textContent = error.message || 'Could not open the Opt-In removal window.';
+  }
+});
 document.getElementById('round-unoptin-member').addEventListener('input', () => {
   document.getElementById('round-unoptin-status').hidden = true;
   updateRoundUnoptInButton();
@@ -5623,7 +5794,12 @@ document.getElementById('round-unoptin-submit').addEventListener('click', async 
   roundUnoptInPending = true;
   updateRoundUnoptInButton();
   try {
-    if (!await confirmRoundUnoptIn(targetName)) return;
+    document.getElementById('round-unoptin-dialog').close();
+    if (!await confirmRoundUnoptIn(targetName)) {
+      document.getElementById('round-unoptin-dialog').showModal();
+      input.focus();
+      return;
+    }
     status.hidden = false;
     status.textContent = `Removing ${targetName} from Opt-In time slots…`;
     const result = await window.hoedown.unoptInRoundMember(target.discordId);
@@ -5647,6 +5823,9 @@ document.getElementById('confirm-round-unoptin').addEventListener('click', () =>
 });
 document.getElementById('cancel-round-unoptin').addEventListener('click', () => {
   document.getElementById('round-unoptin-confirmation').close('cancel');
+});
+document.getElementById('close-round-unoptin').addEventListener('click', () => {
+  document.getElementById('round-unoptin-dialog').close();
 });
 document.getElementById('grab-round-reactions').addEventListener('click', async (event) => {
   if (roundActionState.running || localRoundActionPending) return;

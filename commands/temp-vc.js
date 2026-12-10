@@ -2,6 +2,7 @@ const { SlashCommandBuilder } = require('@discordjs/builders');
 const { MessageFlags } = require('discord.js');
 const config = require('../config.json');
 const { checkPermissions } = require('../permissions');
+const { grantTempVoiceAccess } = require('../utils/tempVoiceChat');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -31,80 +32,25 @@ module.exports = {
       interaction.options.getUser('user2'),
       interaction.options.getUser('user3')
     ].filter(Boolean);
-
-    // Try config mappings first (case-insensitive)
-    let channelId = null;
-    const teamChannels = config.teamChannels || {};
-    const roundChannels = config.roundChannels || {};
-
-    const findKeyIgnoreCase = (obj, key) => {
-      const lower = String(key).toLowerCase();
-      return Object.keys(obj).find(k => k.toLowerCase() === lower);
-    };
-
-    let foundKey = findKeyIgnoreCase(teamChannels, vcKey);
-    if (foundKey) channelId = teamChannels[foundKey];
-    else {
-      foundKey = findKeyIgnoreCase(roundChannels, vcKey);
-      if (foundKey) channelId = roundChannels[foundKey];
-    }
-
-    // If not found in config, try to find a channel by name in the guild
-    let channel = null;
     try {
-      if (channelId) channel = await interaction.client.channels.fetch(channelId).catch(() => null);
-      if (!channel) {
-        // Try name match
-        const nameLower = vcKey.toLowerCase();
-        channel = interaction.guild.channels.cache.find(ch => ch.name?.toLowerCase() === nameLower) || null;
-      }
-    } catch (err) {
-      console.error('❌ Error fetching channel for /temp-vc:', err);
+      const result = await grantTempVoiceAccess({
+        client: interaction.client,
+        guild: interaction.guild,
+        config,
+        channelKey: vcKey,
+        userIds: users.map((user) => user.id),
+        actorLabel: interaction.user.tag
+      });
+      const failureMessage = result.failedCount
+        ? ` ${result.failedCount} permission change(s) failed; check the bot logs.`
+        : '';
+      return interaction.editReply({
+        content: `✅ Granted access to ${result.grantedCount} user(s) on **${result.channelName}**.${failureMessage}`
+      });
+    } catch (error) {
+      return interaction.editReply({
+        content: `❌ ${error.message || 'Could not grant temporary voice access.'}`
+      });
     }
-
-    if (!channel) return interaction.editReply({ content: `❌ Voice channel not found for "${vcKey}".` });
-
-    // Grant permissions similar to approved-round (View, Send, Read, Connect, Speak)
-    const perms = {
-      ViewChannel: true,
-      SendMessages: true,
-      ReadMessageHistory: true,
-      Connect: true,
-      Speak: true,
-    };
-
-    const granted = [];
-    for (const u of users) {
-      try {
-        await channel.permissionOverwrites.edit(u.id, perms);
-        granted.push(u.tag);
-      } catch (err) {
-        console.error(`❌ Failed to set perms for ${u.tag} on ${channel.id}:`, err);
-      }
-    }
-
-    // Also grant the "Fill In" role if it exists (same perms as approve-round)
-    try {
-      const fillInRole = interaction.guild.roles.cache.find(r => r.name.toLowerCase() === 'fill in');
-      if (fillInRole) {
-        await channel.permissionOverwrites.edit(fillInRole.id, perms);
-        // include in granted list for logging
-        granted.push(`Fill In role`);
-      }
-    } catch (err) {
-      console.error('❌ Failed to set perms for Fill In role on channel:', err);
-    }
-
-    // Log to configured log channel
-    try {
-      const logChannel = await interaction.client.channels.fetch(config.LOG_CHANNEL_ID).catch(() => null);
-      if (logChannel) {
-        await logChannel.send(`📝 **/temp-vc** used by **${interaction.user.tag}** -> VC: **${channel.name}** (${channel.id}) | Granted: ${granted.length ? granted.join(', ') : 'None'}`);
-      }
-    } catch (err) {
-      console.error('❌ Failed to send /temp-vc log:', err);
-    }
-
-    return interaction.editReply({ content: `✅ Granted access to ${granted.length} user(s) on **${channel.name}**.` });
   }
 };

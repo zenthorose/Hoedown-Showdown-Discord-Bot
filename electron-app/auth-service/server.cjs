@@ -97,6 +97,10 @@ const { registerTeamCheckPreviewSync } = require('../../utils/teamCheckPreview')
 const { createInvite } = require('../../utils/invite');
 const { recordInviteAudit } = require('../../utils/inviteAudit');
 const {
+  getConfiguredTempVoiceChannels,
+  grantTempVoiceAccess
+} = require('../../utils/tempVoiceChat');
+const {
   createTicTacToeLobbyCode,
   evaluateTicTacToeBoard,
   prepareTicTacToeLobbyLeave,
@@ -885,6 +889,8 @@ function createApp({
   grabRoundReactions,
   canGrabRoundReactions,
   unoptInPlayer,
+  listTempVcChannels,
+  grantTempVcAccess,
   createInvite: createInviteAction,
   deleteInvite: deleteInviteAction,
   invites,
@@ -8329,6 +8335,111 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.get('/api/rounds/temp-vc/channels', limited(60), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!MEMBER_ID_PATTERN.test(session.user.discordId || '')) {
+        return res.status(403).json({
+          error: 'Link your Discord account before using Temporary Voice Chat.'
+        });
+      }
+      if (typeof canGrabRoundReactions !== 'function' ||
+          typeof listTempVcChannels !== 'function') {
+        return res.status(503).json({ error: 'Temporary Voice Chat is not configured.' });
+      }
+      if (!await canGrabRoundReactions(session.user.discordId)) {
+        return res.status(403).json({
+          error: 'Your linked Discord account does not have an allowed bot role.'
+        });
+      }
+
+      const channels = await listTempVcChannels();
+      if (!Array.isArray(channels) ||
+          channels.some((channel) =>
+            !channel || typeof channel.key !== 'string' || typeof channel.name !== 'string')) {
+        throw new Error('Configured voice channels returned an invalid result.');
+      }
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json({ channels });
+    } catch (error) {
+      return sendError(res, error, 'Temporary Voice Chat channel lookup failed:');
+    }
+  });
+
+  app.post('/api/rounds/temp-vc', limited(10), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!MEMBER_ID_PATTERN.test(session.user.discordId || '')) {
+        return res.status(403).json({
+          error: 'Link your Discord account before using Temporary Voice Chat.'
+        });
+      }
+      if (typeof canGrabRoundReactions !== 'function' ||
+          typeof listTempVcChannels !== 'function' ||
+          typeof grantTempVcAccess !== 'function') {
+        return res.status(503).json({ error: 'Temporary Voice Chat is not configured.' });
+      }
+      if (!await canGrabRoundReactions(session.user.discordId)) {
+        return res.status(403).json({
+          error: 'Your linked Discord account does not have an allowed bot role.'
+        });
+      }
+
+      const channelKey = typeof req.body?.channelKey === 'string'
+        ? req.body.channelKey.trim()
+        : '';
+      const userDiscordIds = req.body?.userDiscordIds;
+      if (!channelKey || channelKey.length > 100) {
+        return res.status(400).json({ error: 'Choose a configured voice channel.' });
+      }
+      if (!Array.isArray(userDiscordIds) || userDiscordIds.length > 3 ||
+          userDiscordIds.some((discordId) =>
+            typeof discordId !== 'string' || !MEMBER_ID_PATTERN.test(discordId)) ||
+          new Set(userDiscordIds).size !== userDiscordIds.length) {
+        return res.status(400).json({
+          error: 'Choose up to three different valid Hoedown members.'
+        });
+      }
+      if (!members) return res.status(503).json({ error: 'Member data is not configured.' });
+      for (const discordId of userDiscordIds) {
+        const member = await members.findOne({ _id: discordId }) ||
+          await members.findOne({ discordId });
+        if (!member) {
+          return res.status(404).json({ error: 'One of the selected members was not found.' });
+        }
+      }
+
+      const configuredChannels = await listTempVcChannels();
+      if (!Array.isArray(configuredChannels) ||
+          !configuredChannels.some((channel) => channel.key === channelKey)) {
+        return res.status(400).json({ error: 'Choose an available configured voice channel.' });
+      }
+      const result = await grantTempVcAccess({
+        channelKey,
+        userIds: userDiscordIds,
+        actorLabel: session.user.username
+      });
+      if (!result ||
+          typeof result.channelName !== 'string' ||
+          !Number.isSafeInteger(result.userGrantedCount) || result.userGrantedCount < 0 ||
+          typeof result.fillInGranted !== 'boolean' ||
+          !Number.isSafeInteger(result.failedCount) || result.failedCount < 0) {
+        throw new Error('Temporary Voice Chat returned an invalid result.');
+      }
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json({
+        channelName: result.channelName,
+        userGrantedCount: result.userGrantedCount,
+        fillInGranted: result.fillInGranted,
+        failedCount: result.failedCount
+      });
+    } catch (error) {
+      return sendError(res, error, 'Temporary Voice Chat action failed:');
+    }
+  });
+
   app.post('/api/members/:discordId/reset-member-app-password', limited(5), async (req, res) => {
     try {
       const session = await readSession(req, res);
@@ -10049,6 +10160,38 @@ async function createRuntime({
         );
       }
       : null;
+    const listTempVcChannels = discordClient && discordGuildId
+      ? async () => {
+        if (!discordClient.isReady()) {
+          const error = new Error('The Discord bot is not ready to load voice channels.');
+          error.statusCode = 503;
+          throw error;
+        }
+        const guild = discordClient.guilds.cache.get(discordGuildId)
+          || await discordClient.guilds.fetch(discordGuildId);
+        return getConfiguredTempVoiceChannels(guild, config);
+      }
+      : null;
+    const grantTempVcAccess = discordClient && discordGuildId
+      ? async ({ channelKey, userIds, actorLabel }) => {
+        if (!discordClient.isReady()) {
+          const error = new Error('The Discord bot is not ready to grant voice-channel access.');
+          error.statusCode = 503;
+          throw error;
+        }
+        const guild = discordClient.guilds.cache.get(discordGuildId)
+          || await discordClient.guilds.fetch(discordGuildId);
+        return grantTempVoiceAccess({
+          client: discordClient,
+          guild,
+          config,
+          channelKey,
+          userIds,
+          actorLabel,
+          configuredOnly: true
+        });
+      }
+      : null;
     const syncRoundDraftPreview = async (draft) => {
       if (!discordClient || !discordClient.isReady() || !roundCollections?.teamCheck) {
         throw new Error('The Discord bot is not ready to update the Team Check preview.');
@@ -10373,6 +10516,8 @@ async function createRuntime({
       grabRoundReactions,
       canGrabRoundReactions,
       unoptInPlayer,
+      listTempVcChannels,
+      grantTempVcAccess,
       createInvite: createInviteAction,
       deleteInvite: deleteInviteAction,
       invites: hoedownDatabase?.collection('Invites'),
