@@ -286,6 +286,7 @@ test('renderer DOM references and member invite and password reset UI are wired'
   }
   assert.ok(html.indexOf('id="open-temp-vc"') < html.indexOf('id="open-hoedown-reset"'));
   assert.match(html, /id="open-hoedown-reset" class="danger"/);
+  assert.doesNotMatch(html, /id="open-hoedown-reset"[^>]*disabled/);
   assert.match(html, /id="hoedown-reset-password" type="password" autocomplete="current-password"/);
   assert.ok(findElementAncestors(html, 'hoedown-reset-password').includes('hoedown-reset-dialog'));
   assert.match(preload, /getHoedownResetImpact:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('rounds:hoedown-reset-impact'\)/);
