@@ -30,6 +30,9 @@ contextBridge.exposeInMainWorld('hoedown', {
   copyInviteLink: (url) => ipcRenderer.invoke('invite:copy', url),
   createInvite: (requestedByDiscordId, roleChoice) =>
     ipcRenderer.invoke('members:create-invite', requestedByDiscordId, roleChoice),
+  getMessageComposerOptions: () => ipcRenderer.invoke('messages:options'),
+  getBotMessages: (channelId) => ipcRenderer.invoke('messages:bot-messages', channelId),
+  sendBotMessage: (input) => ipcRenderer.invoke('messages:send', input),
   getMembers: () => ipcRenderer.invoke('members:list'),
   getBadges: () => ipcRenderer.invoke('badges:list'),
   getBingoCards: () => ipcRenderer.invoke('bingo-cards:list'),

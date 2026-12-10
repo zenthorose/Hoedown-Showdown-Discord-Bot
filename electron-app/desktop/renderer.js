@@ -34,6 +34,9 @@ let draggedRoundPlayerId = '';
 let selectedRoundPlayerId = '';
 let selectedRoundFillerSlot = null;
 let draggedRoundSlot = null;
+let messageComposerOptions = null;
+let messageComposerBusy = false;
+let messageListGeneration = 0;
 let memberRecords = [];
 let membersLoaded = false;
 let membersLoading = false;
@@ -5574,6 +5577,233 @@ document.getElementById('close-invite').addEventListener('click', () => {
 });
 document.getElementById('invite-dialog').addEventListener('cancel', (event) => {
   if (document.getElementById('invite-button').disabled) event.preventDefault();
+});
+function updateMessageSendButton() {
+  const sendButton = document.getElementById('message-send');
+  sendButton.disabled = messageComposerBusy ||
+    !document.getElementById('message-channel').value ||
+    document.getElementById('message-confirmation').value.trim().toUpperCase() !== 'SEND';
+}
+
+function renderMessageRoleOptions(roles) {
+  const container = document.getElementById('message-role-options');
+  container.replaceChildren(...roles.map((role) => {
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = role.id;
+    checkbox.dataset.roleName = role.name.toLowerCase();
+    const name = document.createElement('span');
+    name.textContent = role.name;
+    label.append(checkbox, name);
+    return label;
+  }));
+}
+
+async function loadBotMessageOptions() {
+  const channelId = document.getElementById('message-channel').value;
+  const targetSelect = document.getElementById('message-target');
+  const statusElement = document.getElementById('message-compose-status');
+  const generation = ++messageListGeneration;
+  document.getElementById('message-send').textContent = 'Send message';
+  targetSelect.replaceChildren(new Option('Loading recent bot messages…', ''));
+  targetSelect.disabled = true;
+  if (!channelId) {
+    targetSelect.replaceChildren(new Option('Send a new message', ''));
+    targetSelect.disabled = false;
+    statusElement.textContent = 'Choose a channel, then create a message or select an existing bot message to edit.';
+    return;
+  }
+  try {
+    const result = await window.hoedown.getBotMessages(channelId);
+    if (generation !== messageListGeneration) return;
+    if (!result.ok) throw new Error(result.error || 'Could not load recent bot messages.');
+    targetSelect.replaceChildren(
+      new Option('Send a new message', ''),
+      ...result.messages.map((message) => new Option(message.label, message.id))
+    );
+    statusElement.textContent = result.messages.length
+      ? 'Choose a recent bot message to edit, or leave the selection on “Send a new message”.'
+      : 'No recent bot messages were found in this channel; a new message can still be sent.';
+  } catch (error) {
+    if (generation === messageListGeneration) {
+      targetSelect.replaceChildren(new Option('Send a new message', ''));
+      statusElement.textContent = error.message || 'Could not load recent bot messages.';
+    }
+  } finally {
+    if (generation === messageListGeneration) targetSelect.disabled = false;
+  }
+}
+
+document.getElementById('message-button').addEventListener('click', async () => {
+  const dialog = document.getElementById('message-compose-dialog');
+  const statusElement = document.getElementById('message-compose-status');
+  const channelSelect = document.getElementById('message-channel');
+  const targetSelect = document.getElementById('message-target');
+  const sendButton = document.getElementById('message-send');
+  document.getElementById('message-title').value = '';
+  document.getElementById('message-description').value = '';
+  document.getElementById('message-color').value = 'Gray';
+  document.getElementById('message-role-search').value = '';
+  document.getElementById('message-images').value = '';
+  document.getElementById('message-text-file').value = '';
+  document.getElementById('message-confirmation').value = '';
+  document.getElementById('message-manual-id').value = '';
+  document.getElementById('message-role-options').replaceChildren();
+  channelSelect.replaceChildren(new Option('Loading channels…', ''));
+  channelSelect.disabled = true;
+  targetSelect.replaceChildren(new Option('Send a new message', ''));
+  targetSelect.disabled = true;
+  sendButton.textContent = 'Send message';
+  statusElement.textContent = 'Loading available channels and roles…';
+  if (!dialog.open) dialog.showModal();
+  messageComposerBusy = true;
+  updateMessageSendButton();
+  try {
+    const result = await window.hoedown.getMessageComposerOptions();
+    if (!result.ok) throw new Error(result.error || 'Could not load message options.');
+    messageComposerOptions = result;
+    channelSelect.replaceChildren(
+      new Option('Choose a text channel…', ''),
+      ...result.channels.map((channel) => new Option(channel.name, channel.id))
+    );
+    renderMessageRoleOptions(result.roles);
+    statusElement.textContent = result.channels.length
+      ? 'Choose a channel, then create a message or select one of the bot’s recent messages to edit.'
+      : 'The bot could not find any available text channels.';
+  } catch (error) {
+    messageComposerOptions = null;
+    channelSelect.replaceChildren(new Option('Channels unavailable', ''));
+    statusElement.textContent = error.message || 'Could not load message options.';
+  } finally {
+    messageComposerBusy = false;
+    channelSelect.disabled = !messageComposerOptions?.channels.length;
+    targetSelect.disabled = false;
+    updateMessageSendButton();
+  }
+});
+
+document.getElementById('message-channel').addEventListener('change', () => {
+  document.getElementById('message-manual-id').value = '';
+  document.getElementById('message-compose-status').textContent =
+    'Loading recent bot messages for this channel…';
+  void loadBotMessageOptions();
+  updateMessageSendButton();
+});
+document.getElementById('message-target').addEventListener('change', (event) => {
+  document.getElementById('message-manual-id').value = '';
+  document.getElementById('message-send').textContent =
+    event.currentTarget.value ? 'Update message' : 'Send message';
+});
+document.getElementById('message-manual-id').addEventListener('input', (event) => {
+  if (event.currentTarget.value.trim()) {
+    document.getElementById('message-target').value = '';
+  }
+  document.getElementById('message-send').textContent =
+    event.currentTarget.value.trim() ? 'Update message' : 'Send message';
+});
+document.getElementById('message-confirmation').addEventListener('input', updateMessageSendButton);
+document.getElementById('message-role-search').addEventListener('input', (event) => {
+  const query = event.currentTarget.value.trim().toLowerCase();
+  document.querySelectorAll('#message-role-options label').forEach((label) => {
+    const checkbox = label.querySelector('input');
+    label.hidden = !checkbox.dataset.roleName.includes(query);
+  });
+});
+document.getElementById('message-send').addEventListener('click', async () => {
+  if (messageComposerBusy) return;
+  const dialog = document.getElementById('message-compose-dialog');
+  const statusElement = document.getElementById('message-compose-status');
+  const sendButton = document.getElementById('message-send');
+  const closeButton = document.getElementById('message-close');
+  const channelSelect = document.getElementById('message-channel');
+  const targetSelect = document.getElementById('message-target');
+  const manualIdInput = document.getElementById('message-manual-id');
+  const imageInput = document.getElementById('message-images');
+  const textInput = document.getElementById('message-text-file');
+  const images = [...imageInput.files];
+  const textFile = textInput.files[0];
+  const maxImageBytes = 8 * 1024 * 1024;
+  const maxImageTotalBytes = 20 * 1024 * 1024;
+  if (images.length > 10 || images.some((file) => file.size < 1 || file.size > maxImageBytes) ||
+      images.reduce((total, file) => total + file.size, 0) > maxImageTotalBytes) {
+    statusElement.textContent = 'Choose up to 10 images, each up to 8 MB and 20 MB total.';
+    return;
+  }
+  if (textFile && (!textFile.name.toLowerCase().endsWith('.txt') ||
+      textFile.size > 1024 * 1024)) {
+    statusElement.textContent = 'Choose a .txt file up to 1 MB.';
+    return;
+  }
+  if (!channelSelect.value ||
+      document.getElementById('message-confirmation').value.trim().toUpperCase() !== 'SEND') {
+    statusElement.textContent = 'Choose a channel and type SEND to confirm.';
+    return;
+  }
+  const manualMessageId = manualIdInput.value.trim();
+  if (manualMessageId && !/^\d{17,20}$/.test(manualMessageId)) {
+    statusElement.textContent = 'Enter a valid Discord message ID.';
+    manualIdInput.focus();
+    return;
+  }
+
+  messageComposerBusy = true;
+  sendButton.disabled = true;
+  closeButton.disabled = true;
+  channelSelect.disabled = true;
+  targetSelect.disabled = true;
+  statusElement.textContent = targetSelect.value
+    ? 'Updating the bot message…'
+    : 'Sending the bot message…';
+  try {
+    const imageFiles = await Promise.all(images.map(async (file) => ({
+      name: file.name,
+      bytes: new Uint8Array(await file.arrayBuffer())
+    })));
+    const result = await window.hoedown.sendBotMessage({
+      channelId: channelSelect.value,
+      messageId: manualMessageId || targetSelect.value,
+      title: document.getElementById('message-title').value,
+      description: document.getElementById('message-description').value,
+      color: document.getElementById('message-color').value,
+      roleIds: [...document.querySelectorAll('#message-role-options input:checked')]
+        .map((checkbox) => checkbox.value),
+      imageFiles,
+      txtFileContent: textFile ? await textFile.text() : '',
+      confirmation: document.getElementById('message-confirmation').value
+    });
+    if (!result.ok) throw new Error(result.error || 'Could not process the bot message.');
+    const operationMessage =
+      `Message ${result.edited ? 'updated' : 'sent'} successfully. Message ID: ${result.messageId}`;
+    imageInput.value = '';
+    textInput.value = '';
+    document.getElementById('message-confirmation').value = '';
+    await loadBotMessageOptions();
+    if (result.edited) {
+      if ([...targetSelect.options].some((option) => option.value === result.messageId)) {
+        targetSelect.value = result.messageId;
+      } else {
+        manualIdInput.value = result.messageId;
+      }
+      sendButton.textContent = 'Update message';
+    }
+    statusElement.textContent = operationMessage;
+  } catch (error) {
+    statusElement.textContent = error.message || 'Could not process the bot message.';
+  } finally {
+    messageComposerBusy = false;
+    closeButton.disabled = false;
+    channelSelect.disabled = !messageComposerOptions?.channels.length;
+    targetSelect.disabled = false;
+    updateMessageSendButton();
+    if (!dialog.open) dialog.close();
+  }
+});
+document.getElementById('message-close').addEventListener('click', () => {
+  document.getElementById('message-compose-dialog').close();
+});
+document.getElementById('message-compose-dialog').addEventListener('cancel', (event) => {
+  if (messageComposerBusy) event.preventDefault();
 });
 document.getElementById('avoids-search').addEventListener('input', renderAvoids);
 document.getElementById('refresh-avoids').addEventListener('click', () => {

@@ -1115,6 +1115,59 @@ footer { margin-top: 20px; font-size: 12px; }
   color: var(--theme-muted);
   font: inherit;
 }
+.message-compose-dialog {
+  width: min(700px, calc(100vw - 32px));
+  max-height: min(90vh, 960px);
+  overflow: auto;
+}
+.message-compose-dialog > p { margin-bottom: 12px; }
+.message-compose-field,
+.message-role-field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  margin: 0 0 14px;
+  color: var(--theme-muted);
+  font-size: 12px;
+}
+.message-compose-field input,
+.message-compose-field select,
+.message-compose-field textarea,
+.message-role-field input {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: 7px;
+  background: var(--theme-background);
+  color: var(--theme-text);
+  font: inherit;
+}
+.message-compose-field textarea { resize: vertical; }
+.message-compose-field input[type="file"] { padding: 7px; }
+.message-compose-field .muted { font-size: 11px; }
+.message-role-field {
+  padding: 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: 7px;
+}
+.message-role-field legend { padding: 0 5px; color: var(--theme-muted); }
+.message-role-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 5px 10px;
+  max-height: 180px;
+  overflow: auto;
+}
+.message-role-options label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.message-role-options input { width: auto; flex: 0 0 auto; }
 .notification-sound-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
 .notification-sound-controls > button { min-height: 36px; }
 .notification-upload-control { display: grid; gap: 6px; color: var(--theme-muted); font-size: 12px; }

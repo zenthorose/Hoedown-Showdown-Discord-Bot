@@ -145,6 +145,8 @@
                     <span class="visually-hidden">Search members</span>
                     <input id="member-search" type="search" placeholder="Search members…" autocomplete="off">
                   </label>
+                  <button id="message-button" class="secondary icon-button" type="button"
+                    aria-label="Create or edit a bot message" title="Create or edit a bot message">📝</button>
                   <button id="invite-button" class="secondary icon-button" type="button"
                     aria-label="Create an invite" title="Create an invite">✉</button>
                   <button id="refresh-members" class="secondary refresh-button" type="button">↻ Refresh</button>
@@ -408,6 +410,72 @@
                 <button id="create-invite" type="button">Create invite</button>
                 <button id="copy-invite" type="button">Copy invite</button>
                 <button id="close-invite" class="secondary" type="button" autofocus>Close</button>
+              </div>
+            </dialog>
+            <dialog id="message-compose-dialog" class="ticket-dialog message-compose-dialog"
+              aria-labelledby="message-compose-title">
+              <h2 id="message-compose-title">Create or edit a bot message</h2>
+              <p id="message-compose-status" role="status" aria-live="polite">
+                Choose a channel, then create a message or select one of the bot's recent messages to edit.
+              </p>
+              <p class="muted">Editing replaces the message's current content and embeds; re-enter any details you want to keep.</p>
+              <label class="message-compose-field" for="message-channel">
+                Target channel
+                <select id="message-channel" required></select>
+              </label>
+              <label class="message-compose-field" for="message-target">
+                Existing bot message (leave on “Send a new message” to create one)
+                <select id="message-target">
+                  <option value="">Send a new message</option>
+                </select>
+              </label>
+              <label class="message-compose-field" for="message-manual-id">
+                Or enter a message ID to edit (optional)
+                <input id="message-manual-id" type="text" inputmode="numeric" autocomplete="off">
+              </label>
+              <label class="message-compose-field" for="message-title">
+                Embed title (optional)
+                <input id="message-title" type="text" maxlength="256">
+              </label>
+              <label class="message-compose-field" for="message-description">
+                Embed description
+                <textarea id="message-description" rows="5" maxlength="4096"></textarea>
+              </label>
+              <label class="message-compose-field" for="message-color">
+                Embed color
+                <select id="message-color">
+                  <option>Red</option>
+                  <option>Blue</option>
+                  <option>Green</option>
+                  <option>Yellow</option>
+                  <option>Purple</option>
+                  <option>Orange</option>
+                  <option selected>Gray</option>
+                </select>
+              </label>
+              <fieldset class="message-role-field">
+                <legend>Role mentions (optional)</legend>
+                <label for="message-role-search">Filter available roles</label>
+                <input id="message-role-search" type="search" placeholder="Search roles…" autocomplete="off">
+                <div id="message-role-options" class="message-role-options"
+                  aria-label="Available roles to mention"></div>
+              </fieldset>
+              <label class="message-compose-field" for="message-images">
+                Image attachments (up to 10)
+                <input id="message-images" type="file" accept=".png,.jpg,.jpeg,.gif,.webp" multiple>
+                <span class="muted">PNG, JPEG, GIF, or WebP; up to 8 MB each and 20 MB total.</span>
+              </label>
+              <label class="message-compose-field" for="message-text-file">
+                Optional .txt file to append to the embed description
+                <input id="message-text-file" type="file" accept=".txt,text/plain">
+              </label>
+              <label class="message-compose-field" for="message-confirmation">
+                Type SEND to confirm
+                <input id="message-confirmation" type="text" autocomplete="off">
+              </label>
+              <div class="ticket-dialog-actions">
+                <button id="message-send" type="button" disabled>Send message</button>
+                <button id="message-close" class="secondary" type="button" autofocus>Cancel</button>
               </div>
             </dialog>
             <dialog id="bingo-history-dialog" class="ticket-dialog bingo-history-dialog"

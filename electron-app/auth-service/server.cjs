@@ -8,7 +8,12 @@ const rateLimit = require('express-rate-limit');
 const helmet = require('helmet');
 const { BSON, MongoClient, ObjectId } = require('mongodb');
 const bcrypt = require('bcryptjs');
-const { ChannelType, EmbedBuilder, PermissionFlagsBits } = require('discord.js');
+const {
+  AttachmentBuilder,
+  ChannelType,
+  EmbedBuilder,
+  PermissionFlagsBits
+} = require('discord.js');
 const {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -48,6 +53,16 @@ const {
 const { parseMemberListCsv } = require('../../database/memberListImport');
 const { getBadgesCollection } = require('../../database/badges');
 const { getTeamAccountsCollection } = require('./team-account-collection.cjs');
+const {
+  MAX_MESSAGE_IMAGE_FILE_BYTES,
+  MAX_MESSAGE_IMAGE_TOTAL_BYTES,
+  MAX_MESSAGE_IMAGES,
+  MAX_MESSAGE_TEXT_FILE_BYTES,
+  MESSAGE_COLOR_MAP,
+  MESSAGE_IMAGE_CONTENT_TYPES,
+  MESSAGE_UPLOAD_CONTENT_TYPE,
+  buildMessageEmbeds
+} = require('../../utils/messageEmbeds');
 const {
   ensureInviteIndexes,
   migrateLegacyInviteCollection,
@@ -903,6 +918,9 @@ function createApp({
   logHoedownResetUsage: logHoedownResetUsageAction,
   createInvite: createInviteAction,
   deleteInvite: deleteInviteAction,
+  getMessageComposerOptions,
+  getBotMessages,
+  sendBotMessage,
   invites,
   memberJoinHistory,
   discordGuildId = process.env.GUILD_ID,
@@ -8346,6 +8364,202 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  const readMessageStaffSession = async (req, res) => {
+    const session = await readSession(req, res);
+    if (!session) return null;
+    if (!MEMBER_ID_PATTERN.test(session.user.discordId || '')) {
+      res.status(403).json({ error: 'Link your Discord account before using the message tool.' });
+      return null;
+    }
+    if (typeof canGrabRoundReactions !== 'function') {
+      res.status(503).json({ error: 'Message permissions are not configured.' });
+      return null;
+    }
+    if (!await canGrabRoundReactions(session.user.discordId)) {
+      res.status(403).json({
+        error: 'Your linked Discord account does not have an allowed bot role.'
+      });
+      return null;
+    }
+    return session;
+  };
+  const parseMessageRequestBody = (req, res, next) => {
+    express.raw({ type: MESSAGE_UPLOAD_CONTENT_TYPE, limit: '30mb' })(req, res, (error) => {
+      if (error && error.type === 'entity.too.large') {
+        return res.status(413).json({ error: 'The selected message attachments are too large.' });
+      }
+      if (error) return next(error);
+      return next();
+    });
+  };
+
+  app.get('/api/messages/options', limited(30), async (req, res) => {
+    try {
+      const session = await readMessageStaffSession(req, res);
+      if (!session) return;
+      if (typeof getMessageComposerOptions !== 'function') {
+        return res.status(503).json({ error: 'The message tool is not configured.' });
+      }
+      const options = await getMessageComposerOptions();
+      if (!options || !Array.isArray(options.channels) || !Array.isArray(options.roles) ||
+          options.channels.some((channel) =>
+            !channel || !MEMBER_ID_PATTERN.test(channel.id || '') ||
+            typeof channel.name !== 'string') ||
+          options.roles.some((role) =>
+            !role || !MEMBER_ID_PATTERN.test(role.id || '') ||
+            typeof role.name !== 'string')) {
+        throw new Error('The message composer returned invalid channel or role options.');
+      }
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json(options);
+    } catch (error) {
+      return sendError(res, error, 'Message composer options lookup failed:');
+    }
+  });
+
+  app.get('/api/messages/channels/:channelId/bot-messages', limited(60), async (req, res) => {
+    try {
+      const session = await readMessageStaffSession(req, res);
+      if (!session) return;
+      const { channelId } = req.params;
+      if (!MEMBER_ID_PATTERN.test(channelId || '')) {
+        return res.status(400).json({ error: 'Choose a valid text channel.' });
+      }
+      if (typeof getBotMessages !== 'function') {
+        return res.status(503).json({ error: 'Message selection is not configured.' });
+      }
+      const messages = await getBotMessages(channelId);
+      if (!Array.isArray(messages) || messages.length > 100 ||
+          messages.some((message) =>
+            !message || !MEMBER_ID_PATTERN.test(message.id || '') ||
+            typeof message.label !== 'string')) {
+        throw new Error('The message selector returned invalid messages.');
+      }
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json({ messages });
+    } catch (error) {
+      return sendError(res, error, 'Bot message lookup failed:');
+    }
+  });
+
+  app.post('/api/messages', limited(6), parseMessageRequestBody, async (req, res) => {
+    try {
+      const session = await readMessageStaffSession(req, res);
+      if (!session) return;
+      if (!Buffer.isBuffer(req.body)) {
+        return res.status(400).json({ error: 'The message request is invalid.' });
+      }
+
+      let body;
+      try {
+        body = JSON.parse(req.body.toString('utf8'));
+      } catch {
+        return res.status(400).json({ error: 'The message request is not valid JSON.' });
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return res.status(400).json({ error: 'The message request is invalid.' });
+      }
+      const {
+        channelId,
+        messageId = '',
+        title = '',
+        description = '',
+        color = 'Gray',
+        roleIds = [],
+        imageFiles = [],
+        txtFileContent = '',
+        confirmation = ''
+      } = body;
+      if (typeof confirmation !== 'string' || confirmation.trim().toUpperCase() !== 'SEND') {
+        return res.status(400).json({ error: 'Type SEND to confirm this message.' });
+      }
+      if (!MEMBER_ID_PATTERN.test(channelId || '') ||
+          (messageId !== '' && !MEMBER_ID_PATTERN.test(messageId)) ||
+          typeof title !== 'string' || title.length > 256 ||
+          typeof description !== 'string' || description.length > 4096 ||
+          typeof color !== 'string' ||
+          !Object.prototype.hasOwnProperty.call(MESSAGE_COLOR_MAP, color) ||
+          !Array.isArray(roleIds) || roleIds.length > 100 ||
+          roleIds.some((roleId) => typeof roleId !== 'string' || !MEMBER_ID_PATTERN.test(roleId)) ||
+          new Set(roleIds).size !== roleIds.length ||
+          !Array.isArray(imageFiles) || imageFiles.length > MAX_MESSAGE_IMAGES ||
+          typeof txtFileContent !== 'string' ||
+          Buffer.byteLength(txtFileContent, 'utf8') > MAX_MESSAGE_TEXT_FILE_BYTES) {
+        return res.status(400).json({ error: 'Review the message fields and try again.' });
+      }
+
+      let imageBytes = 0;
+      const imageNames = new Set();
+      const decodedImageFiles = [];
+      for (const file of imageFiles) {
+        if (!file || typeof file.name !== 'string' ||
+            !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(file.name) ||
+            !Object.prototype.hasOwnProperty.call(
+              MESSAGE_IMAGE_CONTENT_TYPES,
+              path.extname(file.name).toLowerCase()
+            ) ||
+            typeof file.contentType !== 'string' ||
+            MESSAGE_IMAGE_CONTENT_TYPES[path.extname(file.name).toLowerCase()] !== file.contentType ||
+            typeof file.base64 !== 'string' ||
+            !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(file.base64) ||
+            file.base64.length > Math.ceil(MAX_MESSAGE_IMAGE_FILE_BYTES / 3) * 4) {
+          return res.status(400).json({ error: 'Choose up to 10 supported image files.' });
+        }
+        if (imageNames.has(file.name.toLowerCase())) {
+          return res.status(400).json({ error: 'Each image attachment must have a unique file name.' });
+        }
+        imageNames.add(file.name.toLowerCase());
+        const bytes = Buffer.from(file.base64, 'base64');
+        if (!bytes.length || bytes.length > MAX_MESSAGE_IMAGE_FILE_BYTES ||
+            bytes.toString('base64') !== file.base64 ||
+            detectBadgeImageContentType(bytes) !== file.contentType) {
+          return res.status(400).json({
+            error: 'An image file is invalid or exceeds the 8 MB per-image limit.'
+          });
+        }
+        imageBytes += bytes.length;
+        if (imageBytes > MAX_MESSAGE_IMAGE_TOTAL_BYTES) {
+          return res.status(400).json({
+            error: 'Keep the total image size at or below 20 MB.'
+          });
+        }
+        decodedImageFiles.push({ name: file.name, contentType: file.contentType, bytes });
+      }
+      const appendedDescription = txtFileContent
+        ? description ? `${description}\n\n${txtFileContent}` : txtFileContent
+        : description;
+      if (appendedDescription.length > 4096) {
+        return res.status(400).json({
+          error: 'The description and .txt file must fit within Discord’s 4,096-character embed limit.'
+        });
+      }
+      if (typeof sendBotMessage !== 'function') {
+        return res.status(503).json({ error: 'The message tool is not configured.' });
+      }
+      const result = await sendBotMessage({
+        channelId,
+        messageId,
+        title,
+        description: appendedDescription,
+        color,
+        roleIds,
+        imageFiles: decodedImageFiles,
+        actorLabel: session.user.username
+      });
+      if (!result || !MEMBER_ID_PATTERN.test(result.messageId || '') ||
+          result.edited !== (messageId !== '')) {
+        throw new Error('The bot returned an invalid message operation result.');
+      }
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json({ messageId: result.messageId, edited: result.edited });
+    } catch (error) {
+      if ([400, 404, 409].includes(error.statusCode)) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      return sendError(res, error, 'Bot message operation failed:');
+    }
+  });
+
   app.get('/api/rounds/temp-vc/channels', limited(60), async (req, res) => {
     try {
       const session = await readSession(req, res);
@@ -10323,6 +10537,152 @@ async function createRuntime({
         return getConfiguredTempVoiceChannels(guild, config);
       }
       : null;
+    const fetchMessageTextChannel = async (channelId, purpose) => {
+      if (!discordClient.isReady()) {
+        const error = new Error(`The Discord bot is not ready to ${purpose}.`);
+        error.statusCode = 503;
+        throw error;
+      }
+      const guild = discordClient.guilds.cache.get(discordGuildId)
+        || await discordClient.guilds.fetch(discordGuildId);
+      let channel;
+      try {
+        channel = await discordClient.channels.fetch(channelId);
+      } catch (error) {
+        if (error.code === 10003) {
+          const notFound = new Error('The selected text channel was not found.');
+          notFound.statusCode = 404;
+          throw notFound;
+        }
+        throw error;
+      }
+      if (!channel || channel.guildId !== guild.id ||
+          ![ChannelType.GuildText, ChannelType.GuildAnnouncement].includes(channel.type) ||
+          !channel.isTextBased() || typeof channel.send !== 'function' ||
+          !channel.messages?.fetch) {
+        const invalid = new Error('Choose an available text channel in the Hoedown server.');
+        invalid.statusCode = 400;
+        throw invalid;
+      }
+      return { guild, channel };
+    };
+    const getMessageComposerOptions = discordClient && discordGuildId
+      ? async () => {
+        if (!discordClient.isReady()) {
+          const error = new Error('The Discord bot is not ready to load message options.');
+          error.statusCode = 503;
+          throw error;
+        }
+        const guild = discordClient.guilds.cache.get(discordGuildId)
+          || await discordClient.guilds.fetch(discordGuildId);
+        const [channels, roles] = await Promise.all([
+          guild.channels.fetch(),
+          guild.roles.fetch()
+        ]);
+        return {
+          channels: [...channels.values()]
+            .filter((channel) =>
+              [ChannelType.GuildText, ChannelType.GuildAnnouncement].includes(channel.type) &&
+              channel.isTextBased() && typeof channel.send === 'function')
+            .map((channel) => ({ id: channel.id, name: channel.name }))
+            .sort((left, right) => left.name.localeCompare(right.name)),
+          roles: [...roles.values()]
+            .filter((role) => role.id !== guild.id && !role.managed)
+            .map((role) => ({ id: role.id, name: role.name }))
+            .sort((left, right) => left.name.localeCompare(right.name))
+        };
+      }
+      : null;
+    const getBotMessages = discordClient && discordGuildId
+      ? async (channelId) => {
+        const { channel } = await fetchMessageTextChannel(channelId, 'load bot messages');
+        const messages = await channel.messages.fetch({ limit: 100 });
+        return [...messages.values()]
+          .filter((message) => message.author.id === discordClient.user.id)
+          .map((message) => {
+            const preview = message.embeds[0]?.title ||
+              message.content.replace(/<@&\d{17,20}>/g, '@role') ||
+              message.embeds[0]?.description ||
+              '(no text)';
+            return {
+              id: message.id,
+              label: `${preview.replace(/\s+/g, ' ').trim().slice(0, 100)} · ${message.id}`
+            };
+          });
+      }
+      : null;
+    const sendBotMessage = discordClient && discordGuildId
+      ? async ({
+        channelId,
+        messageId,
+        title,
+        description,
+        color,
+        roleIds,
+        imageFiles,
+        actorLabel
+      }) => {
+        const { guild, channel } = await fetchMessageTextChannel(channelId, 'send a message');
+        if (!discordClient.user?.id) {
+          const error = new Error('The Discord bot identity is unavailable.');
+          error.statusCode = 503;
+          throw error;
+        }
+        const availableRoles = await guild.roles.fetch();
+        if (roleIds.some((roleId) =>
+          roleId === guild.id || !availableRoles.has(roleId) || availableRoles.get(roleId).managed)) {
+          const error = new Error('One or more selected roles are no longer available.');
+          error.statusCode = 400;
+          throw error;
+        }
+        const messageFiles = imageFiles.map(({ name, bytes }) =>
+          new AttachmentBuilder(bytes, { name }));
+        const embeds = buildMessageEmbeds({
+          title,
+          description,
+          color,
+          imageUrls: imageFiles.map(({ name }) => `attachment://${name}`)
+        });
+        const content = roleIds.map((roleId) => `<@&${roleId}>`).join(' ');
+        const payload = {
+          content,
+          embeds,
+          files: messageFiles,
+          allowedMentions: {
+            parse: [],
+            roles: roleIds,
+            users: [],
+            repliedUser: false
+          }
+        };
+
+        if (messageId) {
+          let message;
+          try {
+            message = await channel.messages.fetch(messageId);
+          } catch (error) {
+            if (error.code === 10008) {
+              const notFound = new Error('The selected bot message was not found.');
+              notFound.statusCode = 404;
+              throw notFound;
+            }
+            throw error;
+          }
+          if (message.author.id !== discordClient.user.id || !message.editable) {
+            const notEditable = new Error('Only editable messages posted by this bot can be updated.');
+            notEditable.statusCode = 400;
+            throw notEditable;
+          }
+          const updated = await message.edit({ ...payload, attachments: [] });
+          console.log(`[message] Edited message ${updated.id} from the Team App by ${actorLabel}.`);
+          return { messageId: updated.id, edited: true };
+        }
+
+        const sent = await channel.send(payload);
+        console.log(`[message] Sent message ${sent.id} from the Team App by ${actorLabel}.`);
+        return { messageId: sent.id, edited: false };
+      }
+      : null;
     const grantTempVcAccess = discordClient && discordGuildId
       ? async ({ channelKey, userIds, actorLabel }) => {
         if (!discordClient.isReady()) {
@@ -10723,6 +11083,9 @@ async function createRuntime({
       logHoedownResetUsage: logHoedownResetUsageAction,
       createInvite: createInviteAction,
       deleteInvite: deleteInviteAction,
+      getMessageComposerOptions,
+      getBotMessages,
+      sendBotMessage,
       invites: hoedownDatabase?.collection('Invites'),
       memberJoinHistory,
       discordGuildId,

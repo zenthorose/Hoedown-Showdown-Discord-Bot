@@ -1,6 +1,7 @@
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { SlashCommandBuilder } = require('discord.js');
 const { checkPermissions } = require('../permissions'); 
 const fetch = require('node-fetch'); // Make sure node-fetch is installed
+const { buildMessageEmbeds } = require('../utils/messageEmbeds');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -82,17 +83,6 @@ module.exports = {
     const channelId = interaction.options.getString('channelid') || '';
     const messageId = interaction.options.getString('messageid') || '';
 
-    const colorMap = {
-      Red: '#FF0000',
-      Blue: '#0000FF',
-      Green: '#00FF00',
-      Yellow: '#FFFF00',
-      Purple: '#800080',
-      Orange: '#FFA500',
-      Gray: '#808080'
-    };
-    const embedColor = colorMap[colorChoice];
-
     const targetChannel = channelId
       ? await interaction.client.channels.fetch(channelId).catch(() => null)
       : interaction.channel;
@@ -112,31 +102,17 @@ module.exports = {
       }
     }
 
-    // --- Build main embed ---
-    const mainEmbed = new EmbedBuilder()
-      .setColor(embedColor)
-      .setTimestamp();
-
-    if (description.trim().length > 0) {
-      mainEmbed.setDescription(description.trim());
-    } else {
-      mainEmbed.setDescription('\u200B'); // prevent empty embed error
-    }
-
-    if (title) mainEmbed.setTitle(title);
-
-    // --- Build image embeds ---
-    const imageEmbeds = [];
+    const imageUrls = [];
     for (let i = 1; i <= 10; i++) {
       const image = interaction.options.getAttachment(`image${i}`);
-      if (image) {
-        const imgEmbed = new EmbedBuilder()
-          .setColor(embedColor)
-          .setTitle(`Image ${i}`)
-          .setImage(image.url);
-        imageEmbeds.push(imgEmbed);
-      }
+      if (image) imageUrls.push(image.url);
     }
+    const allEmbeds = buildMessageEmbeds({
+      title,
+      description,
+      color: colorChoice,
+      imageUrls
+    });
 
     // --- Build role mentions ---
     let content = '';
@@ -146,8 +122,6 @@ module.exports = {
         .filter(r => r.length)
         .join(' ');
     }
-
-    const allEmbeds = [mainEmbed, ...imageEmbeds];
 
     // --- Send or edit ---
     try {

@@ -26,7 +26,7 @@ function findElementAncestors(html, targetId) {
   return ancestors;
 }
 
-test('renderer DOM references and member invite and password reset UI are wired', async () => {
+test('renderer DOM references and member message, invite, and password reset UI are wired', async () => {
   const [renderer, html, styles, preload, main] = await Promise.all([
     fs.readFile(path.join(__dirname, 'renderer.js'), 'utf8'),
     fs.readFile(path.join(__dirname, 'index.html'), 'utf8'),
@@ -196,7 +196,20 @@ test('renderer DOM references and member invite and password reset UI are wired'
   assert.ok(settingsAncestors.includes('signed-in'));
   assert.match(html, /id="save-theme-colors"[\s\S]*?<\/div>\s*<\/div>\s*<\/section>\s*<section class="settings-section" aria-labelledby="notification-settings-title"/);
   assert.ok(html.indexOf('id="member-search"') < html.indexOf('id="invite-button"'));
+  assert.ok(html.indexOf('id="message-button"') < html.indexOf('id="invite-button"'));
+  assert.match(html, /id="message-button"[\s\S]*?<\/button>\s*<button id="invite-button"/);
   assert.ok(html.indexOf('id="invite-button"') < html.indexOf('id="refresh-members"'));
+  assert.ok(html.includes('id="message-compose-dialog"'));
+  assert.ok(html.includes('id="message-channel"'));
+  assert.ok(html.includes('id="message-target"'));
+  assert.ok(html.includes('id="message-manual-id"'));
+  assert.ok(html.includes('id="message-role-options"'));
+  assert.ok(html.includes('id="message-images"'));
+  assert.ok(html.includes('id="message-text-file"'));
+  assert.ok(html.includes('id="message-confirmation"'));
+  assert.match(renderer, /window\.hoedown\.sendBotMessage/);
+  assert.match(preload, /sendBotMessage:/);
+  assert.match(main, /messages:send/);
   assert.match(renderer, /row\.dataset\.search = \[\s*username,\s*nickname,\s*discordId,\s*region,\s*steamId,\s*streamLink\s*\]\.join\(' '\)\.toLowerCase\(\)/);
   for (const id of [
     'bingo-history-dialog',

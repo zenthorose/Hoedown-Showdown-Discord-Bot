@@ -7,6 +7,15 @@ const { NsisUpdater } = require('electron-updater');
 const { createProfileStore } = require('./profile-store.cjs');
 const { createNotificationSoundStore } = require('./notification-sound-store.cjs');
 const { createAlarmScheduler } = require('./alarm-scheduler.cjs');
+const {
+  MAX_MESSAGE_IMAGE_FILE_BYTES,
+  MAX_MESSAGE_IMAGE_TOTAL_BYTES,
+  MAX_MESSAGE_IMAGES,
+  MAX_MESSAGE_TEXT_FILE_BYTES,
+  MESSAGE_COLOR_MAP,
+  MESSAGE_IMAGE_CONTENT_TYPES,
+  MESSAGE_UPLOAD_CONTENT_TYPE
+} = require('../../utils/messageEmbeds');
 
 const BADGE_ID_PATTERN = /^[a-f0-9]{24}$/;
 const BADGE_IMAGE_MAX_BYTES = 3 * 1024 * 1024;
@@ -660,6 +669,27 @@ app.whenReady().then(async () => {
     }
   };
 
+  const callMessageApi = async (event, route, options = {}) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted message tool request.');
+    }
+    try {
+      if (!sessionToken) sessionToken = await readToken();
+      if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
+      const { response, data } = await requestApi(route, { ...options, token: sessionToken });
+      if (response.status === 401) {
+        await clearToken();
+        const error = data.error || 'Your session expired. Sign in again.';
+        sendStatus({ signedIn: false, error });
+        return { ok: false, error };
+      }
+      if (!response.ok) return { ok: false, error: data.error || 'Message tool request failed.' };
+      return { ok: true, ...data };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not reach the message service.' };
+    }
+  };
+
   ipcMain.handle('auth:get-status', async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Untrusted status request.');
     return getCurrentAuthStatus(true);
@@ -1008,6 +1038,113 @@ app.whenReady().then(async () => {
     } catch (error) {
       return { ok: false, error: error.message || 'Could not reach the invite service.' };
     }
+  });
+
+  ipcMain.handle('messages:options', async (event) => {
+    const result = await callMessageApi(event, '/api/messages/options');
+    if (!result.ok) return result;
+    if (!Array.isArray(result.channels) || !Array.isArray(result.roles)) {
+      return { ok: false, error: 'The service returned invalid message options.' };
+    }
+    return result;
+  });
+
+  ipcMain.handle('messages:bot-messages', async (event, channelId) => {
+    if (typeof channelId !== 'string' || !/^\d{17,20}$/.test(channelId)) {
+      return { ok: false, error: 'Choose a valid text channel.' };
+    }
+    const result = await callMessageApi(
+      event,
+      `/api/messages/channels/${encodeURIComponent(channelId)}/bot-messages`
+    );
+    if (!result.ok) return result;
+    if (!Array.isArray(result.messages)) {
+      return { ok: false, error: 'The service returned an invalid message list.' };
+    }
+    return result;
+  });
+
+  ipcMain.handle('messages:send', async (event, input) => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      return { ok: false, error: 'Review the message fields and try again.' };
+    }
+    const {
+      channelId,
+      messageId = '',
+      title = '',
+      description = '',
+      color = 'Gray',
+      roleIds = [],
+      imageFiles = [],
+      txtFileContent = '',
+      confirmation = ''
+    } = input;
+    if (typeof channelId !== 'string' || !/^\d{17,20}$/.test(channelId) ||
+        (messageId !== '' && (typeof messageId !== 'string' || !/^\d{17,20}$/.test(messageId))) ||
+        typeof title !== 'string' || title.length > 256 ||
+        typeof description !== 'string' || description.length > 4096 ||
+        typeof color !== 'string' || !Object.prototype.hasOwnProperty.call(MESSAGE_COLOR_MAP, color) ||
+        typeof confirmation !== 'string' || confirmation.trim().toUpperCase() !== 'SEND' ||
+        !Array.isArray(roleIds) || roleIds.length > 100 ||
+        roleIds.some((roleId) => typeof roleId !== 'string' || !/^\d{17,20}$/.test(roleId)) ||
+        new Set(roleIds).size !== roleIds.length ||
+        !Array.isArray(imageFiles) || imageFiles.length > MAX_MESSAGE_IMAGES ||
+        typeof txtFileContent !== 'string' ||
+        Buffer.byteLength(txtFileContent, 'utf8') > MAX_MESSAGE_TEXT_FILE_BYTES) {
+      return { ok: false, error: 'Review the message fields and try again.' };
+    }
+
+    let totalImageBytes = 0;
+    const usedNames = new Set();
+    const encodedImages = [];
+    for (const file of imageFiles) {
+      if (!file || typeof file.name !== 'string' || !(file.bytes instanceof Uint8Array) ||
+          file.bytes.byteLength < 1 || file.bytes.byteLength > MAX_MESSAGE_IMAGE_FILE_BYTES) {
+        return { ok: false, error: 'Choose up to 10 supported image files, each up to 8 MB.' };
+      }
+      const basename = path.basename(file.name);
+      const extension = path.extname(basename).toLowerCase();
+      const contentType = Object.prototype.hasOwnProperty.call(MESSAGE_IMAGE_CONTENT_TYPES, extension)
+        ? MESSAGE_IMAGE_CONTENT_TYPES[extension]
+        : null;
+      if (!contentType) {
+        return { ok: false, error: 'Choose PNG, JPEG, GIF, or WebP image files.' };
+      }
+      const stem = path.basename(basename, extension)
+        .replace(/[^A-Za-z0-9._-]/g, '_')
+        .replace(/^\.+/, '')
+        .slice(0, 70) || 'image';
+      let safeName = `${stem}${extension}`;
+      let duplicateIndex = 2;
+      while (usedNames.has(safeName.toLowerCase())) {
+        safeName = `${stem}_${duplicateIndex}${extension}`;
+        duplicateIndex += 1;
+      }
+      usedNames.add(safeName.toLowerCase());
+      const bytes = Buffer.from(file.bytes);
+      totalImageBytes += bytes.byteLength;
+      if (totalImageBytes > MAX_MESSAGE_IMAGE_TOTAL_BYTES) {
+        return { ok: false, error: 'Keep the total image size at or below 20 MB.' };
+      }
+      encodedImages.push({ name: safeName, contentType, base64: bytes.toString('base64') });
+    }
+
+    return await callMessageApi(event, '/api/messages', {
+      method: 'POST',
+      rawBody: Buffer.from(JSON.stringify({
+        channelId,
+        messageId,
+        title,
+        description,
+        color,
+        roleIds,
+        imageFiles: encodedImages,
+        txtFileContent,
+        confirmation
+      })),
+      contentType: MESSAGE_UPLOAD_CONTENT_TYPE,
+      timeoutMs: 60000
+    });
   });
 
   ipcMain.handle('members:list', async (event) => {
