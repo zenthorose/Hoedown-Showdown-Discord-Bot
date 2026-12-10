@@ -473,6 +473,9 @@
                 <button id="open-temp-vc" class="secondary" type="button" disabled>
                   Temporary Voice Chat
                 </button>
+                <button id="open-hoedown-reset" class="danger" type="button" disabled>
+                  Hoedown Reset
+                </button>
               </div>
               <p id="round-unoptin-status" class="rounds-action-status" role="status"
                 aria-live="polite" hidden></p>
@@ -506,6 +509,28 @@
                 <div class="ticket-dialog-actions">
                   <button id="submit-temp-vc" type="button" disabled>Grant access</button>
                   <button id="close-temp-vc" class="secondary" type="button">Cancel</button>
+                </div>
+              </dialog>
+              <p id="hoedown-reset-status" class="rounds-action-status" role="status"
+                aria-live="polite" hidden></p>
+              <dialog id="hoedown-reset-dialog" class="ticket-dialog hoedown-reset-dialog">
+                <h2>Confirm Hoedown Reset</h2>
+                <p class="hoedown-reset-warning">This action is irreversible. Review the current reset actions carefully.</p>
+                <ul id="hoedown-reset-impact" class="hoedown-reset-impact"></ul>
+                <p id="hoedown-reset-impact-state" class="hoedown-reset-impact-state" role="status"
+                  aria-live="polite">Loading reset impact…</p>
+                <label class="hoedown-reset-password" for="hoedown-reset-password">
+                  Team App account password
+                  <input id="hoedown-reset-password" type="password" autocomplete="current-password"
+                    maxlength="256" required>
+                </label>
+                <p id="hoedown-reset-dialog-status" class="hoedown-reset-dialog-status" role="status"
+                  aria-live="polite"></p>
+                <div class="ticket-dialog-actions">
+                  <button id="confirm-hoedown-reset" class="danger" type="button" disabled>
+                    Perform Hoedown Reset
+                  </button>
+                  <button id="cancel-hoedown-reset" class="secondary" type="button">Cancel</button>
                 </div>
               </dialog>
               <dialog id="round-unoptin-dialog" class="ticket-dialog round-unoptin-dialog">

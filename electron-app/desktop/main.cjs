@@ -1701,6 +1701,80 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.handle('rounds:hoedown-reset-impact', async (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted Hoedown Reset impact request.');
+    }
+    try {
+      if (!sessionToken) sessionToken = await readToken();
+      if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
+      const { response, data } = await requestApi('/api/rounds/hoedown-reset/impact', {
+        token: sessionToken
+      });
+      if (response.status === 401) {
+        await clearToken();
+        sendStatus({ signedIn: false, error: data.error || 'Your session expired. Sign in again.' });
+        return { ok: false, error: data.error || 'Your session expired. Sign in again.' };
+      }
+      if (!response.ok) {
+        return { ok: false, error: data.error || 'Could not load Hoedown Reset impact.' };
+      }
+      if (typeof data.impactId !== 'string' || !/^[a-f0-9]{64}$/.test(data.impactId) ||
+          !Array.isArray(data.actions) ||
+          data.actions.some((action) =>
+            !action || typeof action.description !== 'string' ||
+            typeof action.channelKey !== 'string' || typeof action.action !== 'string')) {
+        throw new Error('The service returned an invalid Hoedown Reset impact.');
+      }
+      return { ok: true, impactId: data.impactId, actions: data.actions };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not reach the Hoedown Reset service.' };
+    }
+  });
+
+  ipcMain.handle('rounds:hoedown-reset', async (event, input) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      throw new Error('Untrusted Hoedown Reset request.');
+    }
+    if (!input || typeof input.password !== 'string' || !input.password ||
+        input.password.length > 256 ||
+        typeof input.impactId !== 'string' || !/^[a-f0-9]{64}$/.test(input.impactId)) {
+      return { ok: false, error: 'Review the reset impact and enter your Team App account password.' };
+    }
+    try {
+      if (!sessionToken) sessionToken = await readToken();
+      if (!sessionToken) return { ok: false, error: 'Your session expired. Sign in again.' };
+      const { response, data } = await requestApi('/api/rounds/hoedown-reset', {
+        method: 'POST',
+        token: sessionToken,
+        body: { password: input.password, impactId: input.impactId },
+        timeoutMs: 300000
+      });
+      if (response.status === 401 && data.error === 'Session expired. Please sign in again.') {
+        await clearToken();
+        sendStatus({ signedIn: false, error: data.error });
+      }
+      if (!response.ok) return { ok: false, error: data.error || 'Could not perform Hoedown Reset.' };
+      if (!Number.isSafeInteger(data.plannedCount) || data.plannedCount < 0 ||
+          !Number.isSafeInteger(data.completedCount) || data.completedCount < 0 ||
+          !Number.isSafeInteger(data.failedCount) || data.failedCount < 0 ||
+          !Array.isArray(data.failed) ||
+          data.failed.some((action) =>
+            !action || typeof action.description !== 'string' || typeof action.error !== 'string')) {
+        throw new Error('The service returned an invalid Hoedown Reset result.');
+      }
+      return {
+        ok: true,
+        plannedCount: data.plannedCount,
+        completedCount: data.completedCount,
+        failedCount: data.failedCount,
+        failed: data.failed
+      };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not reach the Hoedown Reset service.' };
+    }
+  });
+
   ipcMain.handle('rounds:get-status', async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
       throw new Error('Untrusted round action status request.');

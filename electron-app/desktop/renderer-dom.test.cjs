@@ -271,6 +271,29 @@ test('renderer DOM references and member invite and password reset UI are wired'
   assert.match(main, /ipcMain\.handle\('rounds:temp-vc'/);
   assert.match(renderer, /window\.hoedown\.getTempVcChannels\(\)/);
   assert.match(renderer, /window\.hoedown\.grantTempVcAccess\(channelKey, selection\.ids\)/);
+  for (const id of [
+    'open-hoedown-reset',
+    'hoedown-reset-status',
+    'hoedown-reset-dialog',
+    'hoedown-reset-impact',
+    'hoedown-reset-impact-state',
+    'hoedown-reset-password',
+    'hoedown-reset-dialog-status',
+    'confirm-hoedown-reset',
+    'cancel-hoedown-reset'
+  ]) {
+    assert.ok(html.includes(`id="${id}"`));
+  }
+  assert.ok(html.indexOf('id="open-temp-vc"') < html.indexOf('id="open-hoedown-reset"'));
+  assert.match(html, /id="open-hoedown-reset" class="danger"/);
+  assert.match(html, /id="hoedown-reset-password" type="password" autocomplete="current-password"/);
+  assert.ok(findElementAncestors(html, 'hoedown-reset-password').includes('hoedown-reset-dialog'));
+  assert.match(preload, /getHoedownResetImpact:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('rounds:hoedown-reset-impact'\)/);
+  assert.match(preload, /performHoedownReset:\s*\(input\)\s*=>\s*ipcRenderer\.invoke\('rounds:hoedown-reset', input\)/);
+  assert.match(main, /ipcMain\.handle\('rounds:hoedown-reset-impact'/);
+  assert.match(main, /ipcMain\.handle\('rounds:hoedown-reset'/);
+  assert.match(renderer, /window\.hoedown\.getHoedownResetImpact\(\)/);
+  assert.match(renderer, /window\.hoedown\.performHoedownReset\(\{\s*password,\s*impactId: hoedownResetImpactId/);
   assert.ok(html.includes('id="ticket-create-member"'));
   assert.ok(html.includes('id="ticket-create-options"'));
   assert.ok(html.includes('id="ticket-create-submit"'));

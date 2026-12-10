@@ -13,15 +13,15 @@ PENDING
 - [ ] Move the desktop app's "Could not check for updates. Try again later."
   message from the bottom-left area to a more appropriate location near the
   update controls.
-- [ ] Add app support for /hoedown-reset, matching the existing bot command,
-  with clear impact details and explicit confirmation before resetting Hoedown
-  channels.
 - [ ] Add app support for /message, matching the existing bot command for
   creating or editing bot embed messages, including its content, channel and
   message selection, role mentions, and attachment options.
 
 
 COMPLETED
+- [x] (2026-12-10) Add app support for /hoedown-reset, matching the existing bot
+  command, with clear impact details and explicit confirmation before resetting
+  Hoedown channels.
 - [x] (2026-12-10) Add app support for /temp-vc, matching the existing bot
   command, with configured voice-channel selection, up to three users,
   validation, and feedback.

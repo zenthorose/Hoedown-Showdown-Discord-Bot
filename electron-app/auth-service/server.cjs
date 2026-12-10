@@ -97,6 +97,12 @@ const { registerTeamCheckPreviewSync } = require('../../utils/teamCheckPreview')
 const { createInvite } = require('../../utils/invite');
 const { recordInviteAudit } = require('../../utils/inviteAudit');
 const {
+  executeHoedownReset,
+  getHoedownResetImpact,
+  getHoedownResetImpactId,
+  logHoedownResetUsage
+} = require('../../utils/hoedownReset');
+const {
   getConfiguredTempVoiceChannels,
   grantTempVoiceAccess
 } = require('../../utils/tempVoiceChat');
@@ -891,6 +897,9 @@ function createApp({
   unoptInPlayer,
   listTempVcChannels,
   grantTempVcAccess,
+  getHoedownResetImpact: getHoedownResetImpactAction,
+  performHoedownReset: performHoedownResetAction,
+  logHoedownResetUsage: logHoedownResetUsageAction,
   createInvite: createInviteAction,
   deleteInvite: deleteInviteAction,
   invites,
@@ -2800,6 +2809,7 @@ function createApp({
   const memberStreams = new Set();
   const memberBadgeStreams = new Set();
   let roundDraftMutationRunning = false;
+  let hoedownResetRunning = false;
   const readRoundDraftSession = async (req, res) => {
     const session = await readSession(req, res);
     if (!session) return null;
@@ -8440,6 +8450,150 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
+  app.get('/api/rounds/hoedown-reset/impact', limited(30), async (req, res) => {
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!MEMBER_ID_PATTERN.test(session.user.discordId || '')) {
+        return res.status(403).json({
+          error: 'Link your Discord account before using Hoedown Reset.'
+        });
+      }
+      if (typeof canGrabRoundReactions !== 'function' ||
+          typeof getHoedownResetImpactAction !== 'function') {
+        return res.status(503).json({ error: 'Hoedown Reset is not configured.' });
+      }
+      if (!await canGrabRoundReactions(session.user.discordId)) {
+        return res.status(403).json({
+          error: 'Your linked Discord account does not have an allowed bot role.'
+        });
+      }
+
+      const impact = await getHoedownResetImpactAction();
+      if (!impact || !Array.isArray(impact.actions) ||
+          impact.actions.some((action) =>
+            !action || typeof action.description !== 'string' ||
+            typeof action.channelKey !== 'string' || typeof action.action !== 'string')) {
+        throw new Error('Hoedown Reset returned an invalid impact summary.');
+      }
+      const impactId = getHoedownResetImpactId(impact.actions);
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json({
+        impactId,
+        actions: impact.actions.map(({ description, channelKey, action }) => ({
+          description,
+          channelKey,
+          action
+        }))
+      });
+    } catch (error) {
+      return sendError(res, error, 'Hoedown Reset impact lookup failed:');
+    }
+  });
+
+  app.post('/api/rounds/hoedown-reset', limited(3), async (req, res) => {
+    let resetLockAcquired = false;
+    try {
+      const session = await readSession(req, res);
+      if (!session) return;
+      if (!MEMBER_ID_PATTERN.test(session.user.discordId || '')) {
+        return res.status(403).json({
+          error: 'Link your Discord account before using Hoedown Reset.'
+        });
+      }
+      if (typeof canGrabRoundReactions !== 'function' ||
+          typeof getHoedownResetImpactAction !== 'function' ||
+          typeof performHoedownResetAction !== 'function' ||
+          typeof logHoedownResetUsageAction !== 'function') {
+        return res.status(503).json({ error: 'Hoedown Reset is not configured.' });
+      }
+      if (!await canGrabRoundReactions(session.user.discordId)) {
+        return res.status(403).json({
+          error: 'Your linked Discord account does not have an allowed bot role.'
+        });
+      }
+      if (hoedownResetRunning) {
+        return res.status(409).json({ error: 'A Hoedown Reset is already in progress.' });
+      }
+
+      const password = req.body?.password;
+      const confirmationId = req.body?.impactId;
+      if (typeof password !== 'string' || !password || password.length > 256) {
+        return res.status(400).json({ error: 'Enter your Team App account password to confirm.' });
+      }
+      if (typeof confirmationId !== 'string' || !/^[a-f0-9]{64}$/.test(confirmationId)) {
+        return res.status(400).json({ error: 'Review the reset impact before confirming.' });
+      }
+
+      const impact = await getHoedownResetImpactAction();
+      if (!impact || !Array.isArray(impact.actions)) {
+        throw new Error('Hoedown Reset returned an invalid impact summary.');
+      }
+      const currentImpactId = getHoedownResetImpactId(impact.actions);
+      if (confirmationId !== currentImpactId) {
+        return res.status(409).json({
+          error: 'The reset settings changed. Review the updated impact before confirming.'
+        });
+      }
+      if (impact.actions.length === 0) {
+        return res.status(409).json({ error: 'No Hoedown Reset actions are currently enabled.' });
+      }
+      if (!await bcrypt.compare(password, session.user.passwordHash)) {
+        await logHoedownResetUsageAction({
+          settings: impact.settings,
+          actor: {
+            username: session.user.username,
+            discordId: session.user.discordId
+          },
+          message: '(denied: incorrect Team App password)'
+        });
+        return res.status(401).json({ error: 'Team App account password is incorrect.' });
+      }
+      if (hoedownResetRunning) {
+        return res.status(409).json({ error: 'A Hoedown Reset is already in progress.' });
+      }
+
+      hoedownResetRunning = true;
+      resetLockAcquired = true;
+      await logHoedownResetUsageAction({
+        settings: impact.settings,
+        actor: {
+          username: session.user.username,
+          discordId: session.user.discordId
+        },
+        message: '(attempt from Team App)'
+      });
+      const result = await performHoedownResetAction({
+        settings: impact.settings,
+        actor: {
+          username: session.user.username,
+          discordId: session.user.discordId
+        }
+      });
+      if (!result ||
+          !Number.isSafeInteger(result.plannedCount) || result.plannedCount < 0 ||
+          !Number.isSafeInteger(result.completedCount) || result.completedCount < 0 ||
+          !Number.isSafeInteger(result.failedCount) || result.failedCount < 0 ||
+          !Array.isArray(result.failed)) {
+        throw new Error('Hoedown Reset returned an invalid execution result.');
+      }
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json({
+        plannedCount: result.plannedCount,
+        completedCount: result.completedCount,
+        failedCount: result.failedCount,
+        failed: result.failed.map((action) => ({
+          description: action.description,
+          error: action.error
+        }))
+      });
+    } catch (error) {
+      return sendError(res, error, 'Hoedown Reset action failed:');
+    } finally {
+      if (resetLockAcquired) hoedownResetRunning = false;
+    }
+  });
+
   app.post('/api/members/:discordId/reset-member-app-password', limited(5), async (req, res) => {
     try {
       const session = await readSession(req, res);
@@ -10192,6 +10346,55 @@ async function createRuntime({
         });
       }
       : null;
+    const getHoedownResetImpactAction = discordClient && discordGuildId
+      ? async () => {
+        if (!discordClient.isReady()) {
+          const error = new Error('The Discord bot is not ready to load Hoedown Reset settings.');
+          error.statusCode = 503;
+          throw error;
+        }
+        const settings = await readBotSettings(botSettingsCollection);
+        return {
+          settings: settings.hoedownReset,
+          actions: getHoedownResetImpact(config, settings.hoedownReset)
+        };
+      }
+      : null;
+    const performHoedownResetAction = discordClient && discordGuildId
+      ? async ({ settings, actor }) => {
+        if (!discordClient.isReady()) {
+          const error = new Error('The Discord bot is not ready to perform Hoedown Reset.');
+          error.statusCode = 503;
+          throw error;
+        }
+        const guild = discordClient.guilds.cache.get(discordGuildId)
+          || await discordClient.guilds.fetch(discordGuildId);
+        return executeHoedownReset({
+          client: discordClient,
+          guild,
+          config,
+          settings,
+          onAction: (action) => logHoedownResetUsage({
+            client: discordClient,
+            config,
+            settings,
+            actorLabel: actor.username,
+            message: action.status === 'failed'
+              ? `(failed ${action.action} on ${action.channelKey}: ${action.error})`
+              : `(${action.action} on ${action.channelKey})`
+          })
+        });
+      }
+      : null;
+    const logHoedownResetUsageAction = discordClient
+      ? ({ settings, actor, message }) => logHoedownResetUsage({
+        client: discordClient,
+        config,
+        settings,
+        actorLabel: actor.username,
+        message
+      })
+      : null;
     const syncRoundDraftPreview = async (draft) => {
       if (!discordClient || !discordClient.isReady() || !roundCollections?.teamCheck) {
         throw new Error('The Discord bot is not ready to update the Team Check preview.');
@@ -10518,6 +10721,9 @@ async function createRuntime({
       unoptInPlayer,
       listTempVcChannels,
       grantTempVcAccess,
+      getHoedownResetImpact: getHoedownResetImpactAction,
+      performHoedownReset: performHoedownResetAction,
+      logHoedownResetUsage: logHoedownResetUsageAction,
       createInvite: createInviteAction,
       deleteInvite: deleteInviteAction,
       invites: hoedownDatabase?.collection('Invites'),

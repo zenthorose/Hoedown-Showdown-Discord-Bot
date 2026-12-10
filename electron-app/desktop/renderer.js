@@ -14,6 +14,8 @@ let localRoundActionPending = false;
 let roundStatusRequestPending = false;
 let roundUnoptInPending = false;
 let tempVcPending = false;
+let hoedownResetPending = false;
+let hoedownResetImpactId = '';
 let roundActionState = {
   running: false,
   lastClickedBy: null,
@@ -5097,6 +5099,69 @@ function updateTempVcControls() {
   document.getElementById('close-temp-vc').disabled = tempVcPending;
 }
 
+function updateHoedownResetControls() {
+  const openButton = document.getElementById('open-hoedown-reset');
+  const confirmButton = document.getElementById('confirm-hoedown-reset');
+  if (!openButton || !confirmButton) return;
+  openButton.disabled = hoedownResetPending;
+  confirmButton.disabled = hoedownResetPending ||
+    !hoedownResetImpactId ||
+    !document.getElementById('hoedown-reset-password').value;
+  document.getElementById('cancel-hoedown-reset').disabled = hoedownResetPending;
+}
+
+async function openHoedownResetDialog() {
+  const dialog = document.getElementById('hoedown-reset-dialog');
+  const impactList = document.getElementById('hoedown-reset-impact');
+  const impactState = document.getElementById('hoedown-reset-impact-state');
+  const dialogStatus = document.getElementById('hoedown-reset-dialog-status');
+  const passwordInput = document.getElementById('hoedown-reset-password');
+  const status = document.getElementById('hoedown-reset-status');
+  hoedownResetImpactId = '';
+  passwordInput.value = '';
+  impactList.replaceChildren();
+  impactState.dataset.error = 'false';
+  impactState.textContent = 'Loading reset impact…';
+  dialogStatus.dataset.error = 'false';
+  dialogStatus.textContent = '';
+  status.hidden = true;
+  updateHoedownResetControls();
+  try {
+    dialog.showModal();
+  } catch (error) {
+    status.hidden = false;
+    status.dataset.error = 'true';
+    status.textContent = error.message || 'Could not open Hoedown Reset confirmation.';
+    return;
+  }
+
+  try {
+    const result = await window.hoedown.getHoedownResetImpact();
+    if (!result.ok) throw new Error(result.error || 'Could not load Hoedown Reset impact.');
+    if (typeof result.impactId !== 'string' || !/^[a-f0-9]{64}$/.test(result.impactId) ||
+        !Array.isArray(result.actions) ||
+        result.actions.some((action) => !action || typeof action.description !== 'string')) {
+      throw new Error('The service returned an invalid Hoedown Reset impact.');
+    }
+    hoedownResetImpactId = result.impactId;
+    result.actions.forEach((action) => {
+      const item = document.createElement('li');
+      item.textContent = action.description;
+      impactList.append(item);
+    });
+    if (result.actions.length) {
+      impactState.textContent = `${result.actions.length} configured action(s) will run:`;
+    } else {
+      impactState.dataset.error = 'true';
+      impactState.textContent = 'No reset actions are currently enabled. Nothing can be run.';
+    }
+    updateHoedownResetControls();
+  } catch (error) {
+    impactState.dataset.error = 'true';
+    impactState.textContent = error.message || 'Could not load Hoedown Reset impact.';
+  }
+}
+
 async function openTempVcDialog() {
   if (!membersLoaded && !membersLoading) await loadMembers();
   if (!membersLoaded) {
@@ -5713,6 +5778,57 @@ document.getElementById('round-review-changes').addEventListener('click', () => 
 });
 document.getElementById('open-temp-vc').addEventListener('click', () => {
   void openTempVcDialog();
+});
+document.getElementById('open-hoedown-reset').addEventListener('click', () => {
+  void openHoedownResetDialog();
+});
+document.getElementById('cancel-hoedown-reset').addEventListener('click', () => {
+  document.getElementById('hoedown-reset-dialog').close();
+});
+document.getElementById('hoedown-reset-dialog').addEventListener('close', () => {
+  document.getElementById('hoedown-reset-password').value = '';
+  hoedownResetImpactId = '';
+  updateHoedownResetControls();
+});
+document.getElementById('hoedown-reset-password').addEventListener('input', () => {
+  updateHoedownResetControls();
+});
+document.getElementById('confirm-hoedown-reset').addEventListener('click', async () => {
+  if (hoedownResetPending || !hoedownResetImpactId) return;
+  const passwordInput = document.getElementById('hoedown-reset-password');
+  const password = passwordInput.value;
+  if (!password) return;
+
+  const dialogStatus = document.getElementById('hoedown-reset-dialog-status');
+  const status = document.getElementById('hoedown-reset-status');
+  hoedownResetPending = true;
+  dialogStatus.dataset.error = 'false';
+  dialogStatus.textContent = 'Verifying your password and performing the reset…';
+  updateHoedownResetControls();
+  try {
+    const result = await window.hoedown.performHoedownReset({
+      password,
+      impactId: hoedownResetImpactId
+    });
+    passwordInput.value = '';
+    if (!result.ok) throw new Error(result.error || 'Could not perform Hoedown Reset.');
+
+    const failures = result.failed.map((action) =>
+      `${action.description} ${action.error}`
+    );
+    status.hidden = false;
+    status.dataset.error = String(result.failedCount > 0);
+    status.textContent = result.failedCount
+      ? `Hoedown Reset finished: ${result.completedCount} action(s) completed; ${result.failedCount} failed. ${failures.join(' ')}`
+      : `Hoedown Reset completed. ${result.completedCount} action(s) completed.`;
+    document.getElementById('hoedown-reset-dialog').close();
+  } catch (error) {
+    dialogStatus.dataset.error = 'true';
+    dialogStatus.textContent = error.message || 'Could not perform Hoedown Reset.';
+  } finally {
+    hoedownResetPending = false;
+    updateHoedownResetControls();
+  }
 });
 document.getElementById('close-temp-vc').addEventListener('click', () => {
   document.getElementById('temp-vc-dialog').close();

@@ -21,6 +21,7 @@ const {
   createOneTimeDownloadLink
 } = require('../one-time-downloads.cjs');
 const { DEFAULT_BOT_SETTINGS } = require('../../../database/botSettings');
+const { getHoedownResetImpactId } = require('../../../utils/hoedownReset');
 const { getDefaultNotificationSettings } = require('../notification-settings.cjs');
 const config = require('../../../config.json');
 
@@ -518,6 +519,9 @@ async function withServer(run, options = {}) {
     unoptInPlayer: options.unoptInPlayer,
     listTempVcChannels: options.listTempVcChannels,
     grantTempVcAccess: options.grantTempVcAccess,
+    getHoedownResetImpact: options.getHoedownResetImpact,
+    performHoedownReset: options.performHoedownReset,
+    logHoedownResetUsage: options.logHoedownResetUsage,
     saveAvoidRelationships
   });
   const server = await new Promise((resolve) => {
@@ -5143,6 +5147,100 @@ test('Temporary Voice Chat requires staff and validates configured channels and 
         failedCount: 1
       };
     }
+  });
+});
+
+test('Hoedown Reset requires staff, the current impact, and the Team App password', async () => {
+  let allowed = false;
+  const actionRequests = [];
+  const logMessages = [];
+  const actions = [{
+    channelKey: 'Opt-In',
+    channelId: '123456789012345678',
+    action: 'wipe-messages',
+    description: 'Delete recent messages from the Opt-In channel.'
+  }];
+  const settings = { ENABLE_LOGGING: true };
+  await withServer(async ({ baseUrl, password }) => {
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo('01234567-89ab-42cd-8abc-0123456789ab', '11234567-89ab-42cd-8abc-0123456789ab')
+      })
+    });
+    const { token } = await login.json();
+    const headers = {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json'
+    };
+
+    const denied = await fetch(`${baseUrl}/api/rounds/hoedown-reset/impact`, { headers });
+    assert.equal(denied.status, 403);
+    assert.deepEqual(actionRequests, []);
+
+    allowed = true;
+    const impactResponse = await fetch(`${baseUrl}/api/rounds/hoedown-reset/impact`, { headers });
+    assert.equal(impactResponse.status, 200);
+    assert.equal(impactResponse.headers.get('cache-control'), 'private, no-store');
+    const impact = await impactResponse.json();
+    assert.equal(impact.actions.length, 1);
+    const correctImpactId = getHoedownResetImpactId(actions);
+
+    const wrongPassword = await fetch(`${baseUrl}/api/rounds/hoedown-reset`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ password: 'NotTheAccountPassword123!', impactId: correctImpactId })
+    });
+    assert.equal(wrongPassword.status, 401);
+    assert.deepEqual(actionRequests, []);
+    assert.deepEqual(logMessages, ['(denied: incorrect Team App password)']);
+
+    const staleImpact = await fetch(`${baseUrl}/api/rounds/hoedown-reset`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ password, impactId: 'a'.repeat(64) })
+    });
+    assert.equal(staleImpact.status, 409);
+    assert.deepEqual(actionRequests, []);
+
+    const response = await fetch(`${baseUrl}/api/rounds/hoedown-reset`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ password, impactId: correctImpactId })
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await response.json(), {
+      plannedCount: 1,
+      completedCount: 1,
+      failedCount: 0,
+      failed: []
+    });
+    assert.deepEqual(actionRequests, [{
+      settings,
+      actor: { username: 'cowboy', discordId: '123456789012345678' }
+    }]);
+    assert.deepEqual(logMessages, [
+      '(denied: incorrect Team App password)',
+      '(attempt from Team App)'
+    ]);
+  }, {
+    discordId: '123456789012345678',
+    canGrabRoundReactions: async () => allowed,
+    getHoedownResetImpact: async () => ({ settings, actions }),
+    performHoedownReset: async (request) => {
+      actionRequests.push(request);
+      return {
+        plannedCount: 1,
+        completedCount: 1,
+        failedCount: 0,
+        failed: []
+      };
+    },
+    logHoedownResetUsage: async ({ message }) => logMessages.push(message)
   });
 });
 
