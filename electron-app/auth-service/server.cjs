@@ -100,7 +100,8 @@ const {
   executeHoedownReset,
   getHoedownResetImpact,
   getHoedownResetImpactId,
-  logHoedownResetUsage
+  logHoedownResetUsage,
+  summarizeHoedownResetImpact
 } = require('../../utils/hoedownReset');
 const {
   getConfiguredTempVoiceChannels,
@@ -8480,11 +8481,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       res.set('Cache-Control', 'private, no-store');
       return res.status(200).json({
         impactId,
-        actions: impact.actions.map(({ description, channelKey, action }) => ({
-          description,
-          channelKey,
-          action
-        }))
+        actions: summarizeHoedownResetImpact(impact.actions)
       });
     } catch (error) {
       return sendError(res, error, 'Hoedown Reset impact lookup failed:');

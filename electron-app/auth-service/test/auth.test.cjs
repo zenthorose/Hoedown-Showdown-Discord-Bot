@@ -5186,7 +5186,10 @@ test('Hoedown Reset requires staff, the current impact, and the Team App passwor
     assert.equal(impactResponse.status, 200);
     assert.equal(impactResponse.headers.get('cache-control'), 'private, no-store');
     const impact = await impactResponse.json();
-    assert.equal(impact.actions.length, 1);
+    assert.deepEqual(impact.actions, [{
+      action: 'wipe-messages',
+      description: 'Delete recent messages from the Opt-In channel; Discord bulk deletion skips messages older than 14 days.'
+    }]);
     const correctImpactId = getHoedownResetImpactId(actions);
 
     const wrongPassword = await fetch(`${baseUrl}/api/rounds/hoedown-reset`, {

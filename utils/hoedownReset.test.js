@@ -3,7 +3,8 @@ const test = require('node:test');
 const {
   executeHoedownReset,
   getHoedownResetImpact,
-  getHoedownResetImpactId
+  getHoedownResetImpactId,
+  summarizeHoedownResetImpact
 } = require('./hoedownReset');
 
 const optInId = '123456789012345678';
@@ -42,6 +43,44 @@ test('Hoedown Reset impact includes only actions enabled by current settings', (
   assert.deepEqual(limitedActions.map((action) => action.action), ['deny-everyone-view', 'wipe-messages', 'deny-everyone-view']);
   assert.equal(getHoedownResetImpactId(allActions), getHoedownResetImpactId(allActions));
   assert.notEqual(getHoedownResetImpactId(allActions), getHoedownResetImpactId(limitedActions));
+});
+
+test('Hoedown Reset impact summary groups rounds and letter voice channels into ranges', () => {
+  const fakeChannelId = (index) => `${String(index).padStart(3, '0')}123456789012345`;
+  const rounds = Object.fromEntries(
+    Array.from({ length: 16 }, (_, index) => [
+      String(index + 1),
+      fakeChannelId(index + 1)
+    ])
+  );
+  const teamChannels = {};
+  for (let length = 1; length <= 3; length += 1) {
+    for (let code = 65; code <= 90; code += 1) {
+      const letter = String.fromCharCode(code);
+      teamChannels[`Team ${letter.repeat(length)}`] =
+        fakeChannelId(Object.keys(teamChannels).length + 20);
+    }
+  }
+  const actions = getHoedownResetImpact({
+    OptInChannelID: optInId,
+    roundChannels: rounds,
+    teamChannels
+  }, enabledSettings());
+
+  assert.deepEqual(summarizeHoedownResetImpact(actions), [
+    {
+      action: 'wipe-messages',
+      description: 'Delete recent messages from the Opt-In channel, Rounds 1–16, Letter VCs A–Z, AA–ZZ, AAA–ZZZ; Discord bulk deletion skips messages older than 14 days.'
+    },
+    {
+      action: 'deny-everyone-view',
+      description: 'Deny @everyone the ability to view the Opt-In channel, Rounds 1–16, Letter VCs A–Z, AA–ZZ, AAA–ZZZ.'
+    },
+    {
+      action: 'remove-member-overwrites',
+      description: 'Remove member-specific permission overrides from Rounds 1–16, Letter VCs A–Z, AA–ZZ, AAA–ZZZ.'
+    }
+  ]);
 });
 
 test('Hoedown Reset executes enabled actions and reports failures without stopping later actions', async () => {

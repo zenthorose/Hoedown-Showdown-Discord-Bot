@@ -1723,7 +1723,7 @@ app.whenReady().then(async () => {
           !Array.isArray(data.actions) ||
           data.actions.some((action) =>
             !action || typeof action.description !== 'string' ||
-            typeof action.channelKey !== 'string' || typeof action.action !== 'string')) {
+            typeof action.action !== 'string')) {
         throw new Error('The service returned an invalid Hoedown Reset impact.');
       }
       return { ok: true, impactId: data.impactId, actions: data.actions };
