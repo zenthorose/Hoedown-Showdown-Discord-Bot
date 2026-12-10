@@ -181,6 +181,7 @@
             <button id="create-backups" type="button" disabled>Create selected backups</button>
             <button id="wipe-selected" class="danger" type="button" disabled>Wipe selected</button>
             <button id="replace-selected" class="secondary" type="button" disabled>Replace selected</button>
+            <button id="merge-past-teams" class="secondary" type="button" disabled>Add/merge Past Teams CSV</button>
           </div>
           <div id="backup-source-rows" class="backup-source-groups"></div>
           <p id="backup-status" class="status" role="status" aria-live="polite"></p>
@@ -466,9 +467,9 @@
     </dialog>
     <dialog id="replacement-source-dialog" class="collection-confirm-dialog">
       <form method="dialog">
-        <h2>Choose replacement source</h2>
+        <h2 id="replacement-source-title">Choose replacement source</h2>
         <p id="replacement-target" class="muted"></p>
-        <label id="replacement-source-kind-field">Replace from
+        <label id="replacement-source-kind-field"><span id="replacement-source-kind-label">Replace from</span>
           <select id="replacement-source-kind">
             <option value="backup">Matching backup snapshot</option>
             <option value="csv">CSV file</option>

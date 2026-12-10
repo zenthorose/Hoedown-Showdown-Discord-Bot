@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('admin', {
   chooseReplacementCsv: () => ipcRenderer.invoke('admin:choose-replacement-csv'),
   replaceFromBackup: (input) => ipcRenderer.invoke('admin:replace-from-backup', input),
   replaceFromCsv: (input) => ipcRenderer.invoke('admin:replace-from-csv', input),
+  mergePastTeamsCsv: (input) => ipcRenderer.invoke('admin:merge-past-teams-csv', input),
   getBotSettings: () => ipcRenderer.invoke('admin:get-bot-settings'),
   saveBotSettings: (settings) => ipcRenderer.invoke('admin:save-bot-settings', settings),
   createUser: (account) => ipcRenderer.invoke('admin:create-user', account),

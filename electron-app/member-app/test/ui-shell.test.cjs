@@ -11,7 +11,7 @@ const main = fs.readFileSync(path.join(appDirectory, 'main.cjs'), 'utf8');
 
 test('signed-in Member App shell exposes navigation, account settings, and app updates', () => {
   assert.match(html, /id="app-shell" class="app-shell" hidden/);
-  for (const page of ['home', 'tictactoe', 'bingo', 'streamers', 'settings']) {
+  for (const page of ['home', 'tictactoe', 'bingo', 'streamers', 'past-teams', 'settings']) {
     assert.match(html, new RegExp(`data-page="${page}"`));
   }
   for (const id of [
@@ -102,12 +102,9 @@ test('signed-in Member App shell exposes navigation, account settings, and app u
   assert.match(main, /migrateLegacySession/);
 });
 
-test('Live Streamers includes an accessible Past Teams view backed by the member API', () => {
+test('Past Teams is a standalone navigation page backed by the member API', () => {
   for (const id of [
-    'live-streamers-tab',
-    'past-teams-tab',
-    'live-streamers-panel',
-    'past-teams-panel',
+    'past-teams-view',
     'past-teams-event',
     'find-past-teams',
     'past-teams-status',
@@ -115,10 +112,12 @@ test('Live Streamers includes an accessible Past Teams view backed by the member
   ]) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
-  assert.match(html, /data-streamers-tab="past-teams">Past Teams/);
-  assert.match(html, /aria-controls="past-teams-panel"/);
+  assert.match(html, /data-page="streamers"[\s\S]*data-page="past-teams"[\s\S]*data-page="settings"/);
+  assert.match(html, /id="past-teams-view" class="page-card past-teams-view"/);
+  assert.doesNotMatch(html, /data-streamers-tab|role="tablist"/);
+  assert.match(renderer, /const isPastTeams = page === 'past-teams'/);
+  assert.match(renderer, /if \(isPastTeams\) \{\s*document\.getElementById\('page-title'\)\.textContent = 'Past Teams';\s*void loadPastTeamsEvents\(\);/);
   assert.match(renderer, /window\.memberApp\.getPastTeams\(eventId\)/);
-  assert.match(renderer, /activateStreamersTab/);
   assert.match(renderer, /Round #\$\{team\.round\} — Team \$\{team\.team\}/);
   assert.match(preload, /getPastTeams:.*member:get-past-teams/);
   assert.match(main, /ipcMain\.handle\('member:get-past-teams'/);

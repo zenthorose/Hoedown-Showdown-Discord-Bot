@@ -1615,6 +1615,90 @@ test('admin CSV replacement validates before replacing and preserves existing in
   });
 });
 
+test('admin PastHoedownTeams CSV merge preserves existing teams and adds only missing members', async () => {
+  const sourceDatabase = new MemoryTicketDatabase({
+    PastHoedownTeams: [
+      {
+        _id: '2025-10-25:1:A',
+        eventId: '2025-10-25',
+        eventName: '10/25/2025 Hoedown',
+        round: 1,
+        team: 'A',
+        members: [{ discordId: '11111111111111111', name: 'Existing Member' }]
+      },
+      {
+        _id: '2026-05-23:2:C',
+        eventId: '2026-05-23',
+        eventName: '5/23/2026 Hoedown',
+        round: 2,
+        team: 'C',
+        members: [{ discordId: '33333333333333333', name: 'Unrelated Member' }]
+      }
+    ]
+  });
+  await withServer(async ({ baseUrl, audit }) => {
+    const url = `${baseUrl}/api/admin/collections/merge-past-teams-csv?database=HoedownInfo&collection=PastHoedownTeams&format=normalized`;
+    const unauthorized = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/csv' },
+      body: 'Event ID,Event Name,Round,Team,Discord ID,Name\n'
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer test-admin-session-token-with-sufficient-randomness',
+        'Content-Type': 'text/csv'
+      },
+      body: [
+        'Event ID,Event Name,Round,Team,Discord ID,Name',
+        '2025-10-25,10/25/2025 Hoedown,1,A,11111111111111111,Existing Member',
+        '2025-10-25,10/25/2025 Hoedown,1,A,22222222222222222,New Teammate',
+        '2025-10-25,10/25/2025 Hoedown,2,B,44444444444444444,New Team Member'
+      ].join('\n')
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.insertedCount, 1);
+    assert.equal(result.matchedCount, 1);
+    assert.equal(result.addedMemberCount, 2);
+    assert.equal(result.auditLogged, true);
+    assert.deepEqual(sourceDatabase.collection('PastHoedownTeams').items, [
+      {
+        _id: '2025-10-25:1:A',
+        eventId: '2025-10-25',
+        eventName: '10/25/2025 Hoedown',
+        round: 1,
+        team: 'A',
+        members: [
+          { discordId: '11111111111111111', name: 'Existing Member' },
+          { discordId: '22222222222222222', name: 'New Teammate' }
+        ]
+      },
+      {
+        _id: '2026-05-23:2:C',
+        eventId: '2026-05-23',
+        eventName: '5/23/2026 Hoedown',
+        round: 2,
+        team: 'C',
+        members: [{ discordId: '33333333333333333', name: 'Unrelated Member' }]
+      },
+      {
+        _id: '2025-10-25:2:B',
+        eventId: '2025-10-25',
+        eventName: '10/25/2025 Hoedown',
+        round: 2,
+        team: 'B',
+        members: [{ discordId: '44444444444444444', name: 'New Team Member' }]
+      }
+    ]);
+    assert.equal(audit.items.at(-1).action, 'merge-past-hoedown-teams-from-csv');
+  }, {
+    backupSources: [{ databaseName: 'HoedownInfo', database: sourceDatabase }]
+  });
+});
+
 test('failed CSV replacement staging leaves the original collection untouched', async () => {
   const originalMembers = [{ _id: '11111111111111111', username: 'old-member' }];
   const sourceDatabase = new MemoryTicketDatabase({ Members: originalMembers });

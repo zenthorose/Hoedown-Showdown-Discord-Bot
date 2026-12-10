@@ -7,6 +7,8 @@ const appDirectory = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(appDirectory, 'index.html'), 'utf8');
 const renderer = fs.readFileSync(path.join(appDirectory, 'renderer.js'), 'utf8');
 const styles = fs.readFileSync(path.join(appDirectory, 'styles.css'), 'utf8');
+const main = fs.readFileSync(path.join(appDirectory, 'main.cjs'), 'utf8');
+const preload = fs.readFileSync(path.join(appDirectory, 'preload.cjs'), 'utf8');
 
 test('Account Manager confirmation prompts use the app-styled dialog', () => {
   assert.match(html, /<dialog id="action-confirm-dialog" class="collection-confirm-dialog action-confirm-dialog"/);
@@ -40,4 +42,14 @@ test('admin activity displays the individual Team App actor for password resets'
   assert.match(renderer, /entry\.actorDiscordId/);
   assert.match(renderer, /addCell\(row, formatAuditActor\(entry\)\)/);
   assert.match(html, /<th>Actor<\/th>/);
+});
+
+test('PastHoedownTeams has a separate additive CSV import action', () => {
+  assert.match(html, /id="merge-past-teams"[^>]*>Add\/merge Past Teams CSV/);
+  assert.match(renderer, /byId\('merge-past-teams'\)\.addEventListener/);
+  assert.match(renderer, /Matching teams keep their current details and only previously missing members are added/);
+  assert.match(renderer, /window\.admin\.mergePastTeamsCsv/);
+  assert.match(preload, /mergePastTeamsCsv:.*admin:merge-past-teams-csv/);
+  assert.match(main, /ipcMain\.handle\('admin:merge-past-teams-csv'/);
+  assert.match(main, /\/api\/admin\/collections\/merge-past-teams-csv/);
 });

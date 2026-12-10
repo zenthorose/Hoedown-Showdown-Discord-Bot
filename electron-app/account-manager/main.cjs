@@ -919,6 +919,45 @@ app.whenReady().then(() => {
     return data;
   });
 
+  ipcMain.handle('admin:merge-past-teams-csv', async (event, input) => {
+    requireTrusted(event);
+    if (!input || input.collection !== 'PastHoedownTeams' ||
+        typeof input.database !== 'string' || !input.database ||
+        typeof input.csvToken !== 'string' ||
+        !replacementCsvSelection || input.csvToken !== replacementCsvSelection.token) {
+      throw new TypeError('Choose the PastHoedownTeams CSV file and target collection again.');
+    }
+    if (!['normalized', 'event-sheet'].includes(input.format)) {
+      throw new TypeError('Choose a supported PastHoedownTeams CSV format.');
+    }
+    if (input.eventId !== undefined && typeof input.eventId !== 'string') {
+      throw new TypeError('The selected Hoedown event is invalid.');
+    }
+    const fileStats = await fs.stat(replacementCsvSelection.filePath);
+    if (!fileStats.isFile() || fileStats.size === 0 || fileStats.size > MAX_REPLACEMENT_CSV_BYTES) {
+      throw new TypeError('The selected CSV file is empty or exceeds the 10 MB limit.');
+    }
+    const fileContents = await fs.readFile(replacementCsvSelection.filePath);
+    const query = new URLSearchParams({
+      database: input.database,
+      collection: input.collection,
+      format: input.format
+    });
+    if (input.eventId) query.set('eventId', input.eventId);
+    const data = await requestAdmin(
+      await loadSettings(),
+      `/api/admin/collections/merge-past-teams-csv?${query}`,
+      { method: 'POST', rawBody: fileContents, timeoutMs: 300000 }
+    );
+    if (!Number.isInteger(data.teamCount) || !Number.isInteger(data.memberCount) ||
+        !Number.isInteger(data.insertedCount) || !Number.isInteger(data.matchedCount) ||
+        !Number.isInteger(data.addedMemberCount)) {
+      throw new Error('Render returned invalid PastHoedownTeams merge results.');
+    }
+    replacementCsvSelection = null;
+    return data;
+  });
+
   ipcMain.handle('admin:create-backups', async (event, collections) => {
     requireTrusted(event);
     if (!Array.isArray(collections) || collections.length < 1 || collections.length > 25 ||

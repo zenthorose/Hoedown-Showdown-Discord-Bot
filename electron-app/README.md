@@ -113,3 +113,5 @@ For a one-click Windows build of all three artifacts, run `build-all.bat`. App b
 
 Review and configure the service before inviting users. This is a new foundation, not a migration of existing Discord bot accounts or data.
 The Rounds tab stores the Grab Reactions actor and timestamp in the current `MONGODB_ROUNDS.TeamCheck` draft and restores the last-clicker display from that record after a service restart. Creating a new draft replaces the current snapshot.
+
+To add PastHoedownTeams CSV data without replacing the collection, use **Add/merge Past Teams CSV** in DB Manager. It adds missing teams and members while retaining existing records and existing team/member details. The event-sheet format handles one selected event per upload; the normalized six-column format can include multiple events.

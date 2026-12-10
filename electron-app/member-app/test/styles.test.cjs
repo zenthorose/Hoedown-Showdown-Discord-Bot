@@ -29,8 +29,8 @@ test('default Member App theme matches the Team App palette', () => {
   }
 });
 
-test('feature tabs and Past Teams results fit the existing Member App theme', () => {
-  assert.match(styles, /\.feature-tab\.active\s*\{[^}]*border-bottom-color:\s*var\(--theme-accent-text\)/s);
-  assert.match(styles, /\.feature-tab-panel\[hidden\]\s*\{\s*display:\s*none\s*;\s*\}/);
+test('standalone Past Teams view fits the existing Member App theme and mobile navigation', () => {
+  assert.match(styles, /\.past-teams-view\s*\{[^}]*display:\s*grid/);
   assert.match(styles, /\.past-team-card\s*\{[^}]*border:\s*1px solid var\(--theme-border\)/s);
+  assert.match(styles, /grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)/);
 });

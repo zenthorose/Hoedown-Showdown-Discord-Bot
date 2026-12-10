@@ -259,6 +259,61 @@ async function importPastHoedownTeamsRows(database, rows) {
   };
 }
 
+async function mergePastHoedownTeamsRows(database, rows, { session } = {}) {
+  const collection = database.collection('PastHoedownTeams');
+  let insertedCount = 0;
+  let matchedCount = 0;
+  let addedMemberCount = 0;
+
+  for (const team of rows) {
+    const existing = await collection.findOne({ _id: team._id }, { session });
+    if (!existing) {
+      await collection.insertOne(team, { session });
+      insertedCount += 1;
+      addedMemberCount += team.members.length;
+      continue;
+    }
+
+    const members = Array.isArray(existing.members) ? existing.members : [];
+    const memberKeys = new Set(members.map(getPastHoedownMemberKey).filter(Boolean));
+    const additions = team.members.filter((member) => {
+      const key = getPastHoedownMemberKey(member);
+      if (!key || memberKeys.has(key)) return false;
+      memberKeys.add(key);
+      return true;
+    });
+
+    matchedCount += 1;
+    if (!additions.length) continue;
+    await collection.updateOne(
+      { _id: team._id },
+      { $set: { members: [...members, ...additions] } },
+      { session }
+    );
+    addedMemberCount += additions.length;
+  }
+
+  return {
+    collectionName: 'PastHoedownTeams',
+    teamCount: rows.length,
+    memberCount: rows.reduce((count, team) => count + team.members.length, 0),
+    insertedCount,
+    matchedCount,
+    addedMemberCount
+  };
+}
+
+function getPastHoedownMemberKey(member) {
+  if (typeof member === 'string') {
+    const name = normalizeTeamMemberName(member);
+    return name ? `name:${name}` : null;
+  }
+  if (!member || typeof member !== 'object') return null;
+  if (member.discordId) return `discord:${String(member.discordId)}`;
+  const name = normalizeTeamMemberName(member.name);
+  return name ? `name:${name}` : null;
+}
+
 async function findPastHoedownTeams(database, eventId, discordId) {
   return database.collection('PastHoedownTeams')
     .find({ eventId, 'members.discordId': String(discordId) })
@@ -270,6 +325,7 @@ module.exports = {
   PAST_HOEDOWN_EVENTS,
   findPastHoedownTeams,
   importPastHoedownTeamsRows,
+  mergePastHoedownTeamsRows,
   parsePastHoedownEventCsv,
   parsePastHoedownTeamsCsv
 };

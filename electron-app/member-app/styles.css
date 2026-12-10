@@ -421,25 +421,7 @@ button.danger:hover { background: #a63f3b; }
 .page-card h2 { margin: 0 0 10px; font-size: 21px; }
 .page-card p { margin: 0; line-height: 1.6; }
 
-.feature-tabs {
-  display: flex;
-  gap: 8px;
-  margin: 24px 0 18px;
-  border-bottom: 1px solid var(--theme-border);
-}
-.feature-tab {
-  padding: 10px 14px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 6px 6px 0 0;
-  background: transparent;
-  color: var(--theme-muted);
-}
-.feature-tab:hover, .feature-tab.active { color: var(--theme-accent-text); }
-.feature-tab.active { border-bottom-color: var(--theme-accent-text); }
-.feature-tab-panel[hidden] { display: none; }
-.feature-tab-panel .coming-soon { margin-top: 0; }
-.past-teams-panel { display: grid; gap: 14px; }
+.past-teams-view { display: grid; align-content: start; gap: 14px; }
 .past-teams-controls {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -733,7 +715,7 @@ button.danger:hover { background: #a63f3b; }
   .app-shell { min-height: calc(100vh - 12px); grid-template-columns: 1fr; }
   .sidebar { padding: 12px; border-right: 0; border-bottom: 1px solid var(--theme-border); }
   .sidebar-brand { display: none; }
-  .app-navigation { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .app-navigation { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
   .nav-item { flex-direction: column; justify-content: center; gap: 4px; padding: 8px 3px; font-size: 10px; }
   .sidebar-account { display: flex; align-items: center; gap: 8px; padding: 10px 3px 0; border-top: 0; }
   .sidebar-account .account-label { display: none; }

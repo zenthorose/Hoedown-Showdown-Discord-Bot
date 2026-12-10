@@ -449,7 +449,8 @@ async function loadAudit(filters = {}) {
 function updateBackupControls() {
   const rows = byId('backup-source-rows');
   const checkboxes = [...rows.querySelectorAll('input[data-backup-database]')];
-  const selectedCount = checkboxes.filter((input) => input.checked).length;
+  const selected = checkboxes.filter((input) => input.checked);
+  const selectedCount = selected.length;
   const busy = backupLoading || backupRunning || databaseExportRunning || databaseRestoreRunning;
   for (const checkbox of checkboxes) checkbox.disabled = busy;
   for (const group of rows.querySelectorAll('details[data-backup-group]')) {
@@ -465,6 +466,8 @@ function updateBackupControls() {
   byId('create-backups').disabled = busy || selectedCount === 0;
   byId('wipe-selected').disabled = busy || selectedCount === 0;
   byId('replace-selected').disabled = busy || selectedCount !== 1;
+  byId('merge-past-teams').disabled = busy || selectedCount !== 1 ||
+    selected[0]?.dataset.backupCollection !== 'PastHoedownTeams';
   return selectedCount;
 }
 
@@ -662,18 +665,22 @@ function updateReplacementSourceFields(target, options) {
   }
 }
 
-function chooseReplacementSource(target, options) {
+function chooseReplacementSource(target, options, { mergePastTeams = false } = {}) {
   const dialog = byId('replacement-source-dialog');
   const backupSelect = byId('replacement-backup-select');
   const eventSelect = byId('replacement-event-select');
   const kindSelect = byId('replacement-source-kind');
-  const backupAvailable = options.backups.length > 0;
+  const backupAvailable = !mergePastTeams && options.backups.length > 0;
   const csvAvailable = options.csvSupported;
   const backupKind = kindSelect.querySelector('option[value="backup"]');
   const csvKind = kindSelect.querySelector('option[value="csv"]');
   backupKind.hidden = !backupAvailable;
   csvKind.hidden = !csvAvailable;
-  byId('replacement-source-kind-field').hidden = !(backupAvailable && csvAvailable);
+  byId('replacement-source-kind-field').hidden = mergePastTeams || !(backupAvailable && csvAvailable);
+  byId('replacement-source-title').textContent = mergePastTeams
+    ? 'Choose Past Teams CSV to add'
+    : 'Choose replacement source';
+  byId('replacement-source-kind-label').textContent = mergePastTeams ? 'Add from' : 'Replace from';
 
   backupSelect.replaceChildren();
   for (const backup of options.backups) {
@@ -693,13 +700,14 @@ function chooseReplacementSource(target, options) {
   byId('replacement-csv-name').textContent = 'No CSV selected.';
   byId('replacement-csv-format').value = 'normalized';
   dialog.returnValue = '';
-  kindSelect.value = backupAvailable ? 'backup' : 'csv';
+  kindSelect.value = mergePastTeams ? 'csv' : backupAvailable ? 'backup' : 'csv';
   byId('replacement-target').textContent = `Target: ${target.database}.${target.collection}`;
   updateReplacementSourceFields(target, options);
 
   return new Promise((resolve, reject) => {
     let selectedSource = null;
     const continueButton = byId('replacement-source-continue');
+    continueButton.textContent = mergePastTeams ? 'Continue to merge' : 'Continue';
     const chooseCsvButton = byId('replacement-choose-csv');
     const onKindChange = () => updateReplacementSourceFields(target, options);
     const onFormatChange = () => updateReplacementSourceFields(target, options);
@@ -924,47 +932,73 @@ byId('wipe-selected').addEventListener('click', async () => {
   }
 });
 
-byId('replace-selected').addEventListener('click', async () => {
+async function runCollectionImport({ mergePastTeams = false } = {}) {
   const selected = getSelectedBackupCollections();
   if (selected.length !== 1) return;
   const target = selected[0];
+  if (mergePastTeams && target.collection !== 'PastHoedownTeams') return;
   backupRunning = true;
   updateBackupControls();
-  showStatus('backup-status', `Loading replacement sources for ${target.database}.${target.collection}…`);
+  showStatus('backup-status', mergePastTeams
+    ? `Loading CSV options for ${target.database}.${target.collection}…`
+    : `Loading replacement sources for ${target.database}.${target.collection}…`);
   try {
     const options = await window.admin.getReplacementOptions(target);
-    if (options.backups.length === 0 && !options.csvSupported) {
+    if (mergePastTeams && !options.csvSupported) {
+      throw new Error('CSV merging is available only for PastHoedownTeams in HoedownInfo.');
+    }
+    if (!mergePastTeams && options.backups.length === 0 && !options.csvSupported) {
       throw new Error('No matching backup snapshots or supported CSV source are available for this collection.');
     }
-    const source = await chooseReplacementSource(target, options);
+    const source = await chooseReplacementSource(target, options, { mergePastTeams });
     if (!source) return;
     const sourceDescription = source.kind === 'backup'
       ? `backup snapshot ${source.backupCollection}`
       : `CSV file ${source.csvFileName}`;
-    const confirmed = await confirmCollectionAction({
-      title: 'Replace collection data?',
-      message: `Replace the target collection's current documents using ${sourceDescription}. The operation validates and stages the replacement before switching it into place.`,
-      confirmLabel: 'Replace collection',
-      collections: [target],
-      danger: true
-    });
+    const confirmed = await confirmCollectionAction(mergePastTeams
+      ? {
+        title: 'Add/merge Past Teams data?',
+        message: 'Add teams and members from this CSV without removing existing records. Matching teams keep their current details and only previously missing members are added.',
+        confirmLabel: 'Add/merge data',
+        collections: [target]
+      }
+      : {
+        title: 'Replace collection data?',
+        message: `Replace the target collection's current documents using ${sourceDescription}. The operation validates and stages the replacement before switching it into place.`,
+        confirmLabel: 'Replace collection',
+        collections: [target],
+        danger: true
+      });
     if (!confirmed) return;
-    showStatus('backup-status', `Replacing ${target.database}.${target.collection} from ${sourceDescription}…`);
-    const result = source.kind === 'backup'
-      ? await window.admin.replaceFromBackup({
-        database: target.database,
-        collection: target.collection,
-        backupCollection: source.backupCollection
-      })
-      : await window.admin.replaceFromCsv({
+    showStatus('backup-status', mergePastTeams
+      ? `Adding/merging Past Teams from ${sourceDescription}…`
+      : `Replacing ${target.database}.${target.collection} from ${sourceDescription}…`);
+    const result = mergePastTeams
+      ? await window.admin.mergePastTeamsCsv({
         database: target.database,
         collection: target.collection,
         csvToken: source.csvToken,
         format: source.format,
         eventId: source.eventId
-      });
-    const summary = `Replaced ${target.database}.${target.collection} with ${result.documentCount} document(s) and ${result.indexCount} index(es).` +
-      (result.auditLogged ? ' Recorded in the admin audit log.' : ' The admin audit log could not be updated.');
+      })
+      : source.kind === 'backup'
+        ? await window.admin.replaceFromBackup({
+        database: target.database,
+        collection: target.collection,
+        backupCollection: source.backupCollection
+      })
+        : await window.admin.replaceFromCsv({
+          database: target.database,
+          collection: target.collection,
+          csvToken: source.csvToken,
+          format: source.format,
+          eventId: source.eventId
+        });
+    const summary = mergePastTeams
+      ? `Added ${result.insertedCount} new team(s) and ${result.addedMemberCount} new member(s); merged ${result.matchedCount} existing team(s).` +
+        (result.auditLogged ? ' Recorded in the admin audit log.' : ' The admin audit log could not be updated.')
+      : `Replaced ${target.database}.${target.collection} with ${result.documentCount} document(s) and ${result.indexCount} index(es).` +
+        (result.auditLogged ? ' Recorded in the admin audit log.' : ' The admin audit log could not be updated.');
     showStatus('backup-status', summary);
     selectedReplacementCsv = null;
     try {
@@ -973,12 +1007,17 @@ byId('replace-selected').addEventListener('click', async () => {
       showStatus('backup-status', `${summary} Could not refresh the collection list: ${error.message}`);
     }
   } catch (error) {
-    showStatus('backup-status', error.message || 'Could not replace the selected collection.');
+    showStatus('backup-status', error.message || (mergePastTeams
+      ? 'Could not add/merge PastHoedownTeams CSV.'
+      : 'Could not replace the selected collection.'));
   } finally {
     backupRunning = false;
     updateBackupControls();
   }
-});
+}
+
+byId('replace-selected').addEventListener('click', () => runCollectionImport());
+byId('merge-past-teams').addEventListener('click', () => runCollectionImport({ mergePastTeams: true }));
 
 async function loadReleaseInfo() {
   try {

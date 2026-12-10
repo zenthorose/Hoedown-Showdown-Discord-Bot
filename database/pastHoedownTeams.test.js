@@ -3,6 +3,7 @@ const test = require('node:test');
 const {
   findPastHoedownTeams,
   importPastHoedownTeamsRows,
+  mergePastHoedownTeamsRows,
   parsePastHoedownEventCsv,
   parsePastHoedownTeamsCsv
 } = require('./pastHoedownTeams');
@@ -136,6 +137,88 @@ test('upserts team snapshots by composite event, round, and team ID', async () =
   assert.equal(writeOperations[0].updateOne.filter._id, '2025-10-25:1:A');
   assert.equal(writeOperations[0].updateOne.upsert, true);
   assert.deepEqual(writeOperations[0].updateOne.update.$set.members, teams[0].members);
+});
+
+test('merges missing teams and members without overwriting existing names or events', async () => {
+  const teams = [
+    {
+      _id: '2025-10-25:1:A',
+      eventId: '2025-10-25',
+      eventName: 'Existing Event Name',
+      round: 1,
+      team: 'A',
+      members: [
+        { discordId: '123456789012345678', name: 'Original Player' },
+        { name: 'Filler #1 (Filler)' }
+      ]
+    },
+    {
+      _id: '2026-05-23:2:B',
+      eventId: '2026-05-23',
+      eventName: 'Other Event',
+      round: 2,
+      team: 'B',
+      members: [{ discordId: '234567890123456789', name: 'Unrelated Player' }]
+    }
+  ];
+  const database = {
+    collection(name) {
+      assert.equal(name, 'PastHoedownTeams');
+      return {
+        async findOne(filter) {
+          return teams.find((team) => team._id === filter._id) || null;
+        },
+        async insertOne(team) {
+          teams.push(team);
+        },
+        async updateOne(filter, update) {
+          const team = teams.find((entry) => entry._id === filter._id);
+          Object.assign(team, update.$set);
+        }
+      };
+    }
+  };
+  const rows = [
+    {
+      _id: '2025-10-25:1:A',
+      eventId: '2025-10-25',
+      eventName: 'New Event Name',
+      round: 1,
+      team: 'A',
+      members: [
+        { discordId: '123456789012345678', name: 'Updated Player Name' },
+        { discordId: '345678901234567890', name: 'New Player' },
+        { name: 'filler #1 (Filler)' }
+      ]
+    },
+    {
+      _id: '2025-10-25:3:C',
+      eventId: '2025-10-25',
+      eventName: '10/25/2025 Hoedown',
+      round: 3,
+      team: 'C',
+      members: [{ discordId: '456789012345678901', name: 'Another Player' }]
+    }
+  ];
+
+  const result = await mergePastHoedownTeamsRows(database, rows);
+
+  assert.deepEqual(result, {
+    collectionName: 'PastHoedownTeams',
+    teamCount: 2,
+    memberCount: 4,
+    insertedCount: 1,
+    matchedCount: 1,
+    addedMemberCount: 2
+  });
+  assert.equal(teams.length, 3);
+  assert.equal(teams[0].eventName, 'Existing Event Name');
+  assert.deepEqual(teams[0].members, [
+    { discordId: '123456789012345678', name: 'Original Player' },
+    { name: 'Filler #1 (Filler)' },
+    { discordId: '345678901234567890', name: 'New Player' }
+  ]);
+  assert.equal(teams[1].eventId, '2026-05-23');
 });
 
 test('queries teams for an event using the member Discord ID', async () => {

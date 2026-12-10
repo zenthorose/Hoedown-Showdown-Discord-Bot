@@ -16,9 +16,7 @@ const homeView = document.getElementById('home-view');
 const tictactoeView = document.getElementById('tictactoe-view');
 const bingoView = document.getElementById('bingo-view');
 const featureView = document.getElementById('feature-view');
-const streamerTabs = [...document.querySelectorAll('[data-streamers-tab]')];
-const liveStreamersPanel = document.getElementById('live-streamers-panel');
-const pastTeamsPanel = document.getElementById('past-teams-panel');
+const pastTeamsView = document.getElementById('past-teams-view');
 const pastTeamsEventSelect = document.getElementById('past-teams-event');
 const findPastTeamsButton = document.getElementById('find-past-teams');
 const pastTeamsStatus = document.getElementById('past-teams-status');
@@ -113,6 +111,8 @@ function showPage(page) {
   const isHome = page === 'home';
   const isTicTacToe = page === 'tictactoe';
   const isBingo = page === 'bingo';
+  const isStreamers = page === 'streamers';
+  const isPastTeams = page === 'past-teams';
   const isSettings = page === 'settings';
   const previousPage = currentPage;
   currentPage = page;
@@ -121,7 +121,8 @@ function showPage(page) {
   homeView.hidden = !isHome;
   tictactoeView.hidden = !isTicTacToe;
   bingoView.hidden = !isBingo;
-  featureView.hidden = isHome || isTicTacToe || isBingo || isSettings;
+  featureView.hidden = !isStreamers;
+  pastTeamsView.hidden = !isPastTeams;
   settingsView.hidden = !isSettings;
   document.querySelectorAll('.nav-item').forEach((button) => {
     const active = button.dataset.page === page;
@@ -135,6 +136,11 @@ function showPage(page) {
   }
   if (isSettings) {
     document.getElementById('page-title').textContent = 'Settings';
+    return;
+  }
+  if (isPastTeams) {
+    document.getElementById('page-title').textContent = 'Past Teams';
+    void loadPastTeamsEvents();
     return;
   }
   if (isTicTacToe) {
@@ -186,19 +192,6 @@ async function loadPastTeamsEvents() {
   } catch (error) {
     setPastTeamsStatus(error.message || 'Unable to load Hoedown events.', true);
   }
-}
-
-function activateStreamersTab(tabName, focus = false) {
-  streamerTabs.forEach((tab) => {
-    const selected = tab.dataset.streamersTab === tabName;
-    tab.classList.toggle('active', selected);
-    tab.setAttribute('aria-selected', String(selected));
-    tab.tabIndex = selected ? 0 : -1;
-    if (selected && focus) tab.focus();
-  });
-  liveStreamersPanel.hidden = tabName !== 'live';
-  pastTeamsPanel.hidden = tabName !== 'past-teams';
-  if (tabName === 'past-teams') void loadPastTeamsEvents();
 }
 
 function renderPastTeams(teams) {
@@ -829,20 +822,6 @@ async function showProfile(profile) {
 
 document.querySelectorAll('[data-page]').forEach((button) => {
   button.addEventListener('click', () => showPage(button.dataset.page));
-});
-
-streamerTabs.forEach((tab, index) => {
-  tab.addEventListener('click', () => activateStreamersTab(tab.dataset.streamersTab));
-  tab.addEventListener('keydown', (event) => {
-    let nextIndex;
-    if (event.key === 'ArrowRight') nextIndex = (index + 1) % streamerTabs.length;
-    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + streamerTabs.length) % streamerTabs.length;
-    else if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = streamerTabs.length - 1;
-    else return;
-    event.preventDefault();
-    activateStreamersTab(streamerTabs[nextIndex].dataset.streamersTab, true);
-  });
 });
 
 findPastTeamsButton.addEventListener('click', () => void findPastTeams());

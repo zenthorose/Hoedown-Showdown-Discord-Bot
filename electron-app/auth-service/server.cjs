@@ -65,6 +65,7 @@ const {
 const {
   PAST_HOEDOWN_EVENTS,
   findPastHoedownTeams,
+  mergePastHoedownTeamsRows,
   parsePastHoedownEventCsv,
   parsePastHoedownTeamsCsv
 } = require('../../database/pastHoedownTeams');
@@ -1929,6 +1930,79 @@ function createApp({
       return res.status(413).json({ error: 'CSV files must be 10 MB or smaller.' });
     }
     return sendError(res, error, 'Admin CSV upload failed:');
+  });
+  app.post('/api/admin/collections/merge-past-teams-csv', adminMutationLimit, (req, res, next) => {
+    if (!authorizeAdmin(req, res)) return;
+    next();
+  }, express.raw({ type: 'text/csv', limit: MAX_REPLACEMENT_CSV_BYTES }), async (req, res) => {
+    const databaseName = req.query.database;
+    const collectionName = req.query.collection;
+    const format = req.query.format;
+    const eventId = req.query.eventId;
+    const database = typeof databaseName === 'string'
+      ? availableBackupSources.get(databaseName)
+      : null;
+    if (!database || databaseName !== hoedownInfoDatabaseName ||
+        collectionName !== 'PastHoedownTeams') {
+      return res.status(400).json({ error: 'CSV merging is supported only for PastHoedownTeams in HoedownInfo.' });
+    }
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      return res.status(400).json({ error: 'Choose a non-empty CSV file.' });
+    }
+
+    let documents;
+    try {
+      if (format === 'normalized') {
+        documents = parsePastHoedownTeamsCsv(req.body);
+      } else if (format === 'event-sheet') {
+        const event = PAST_HOEDOWN_EVENTS.find((candidate) => candidate.id === eventId);
+        if (!event) return res.status(400).json({ error: 'Choose a supported Hoedown event for the event-sheet CSV.' });
+        const members = await database.collection('Members').find({}, {
+          projection: { _id: 1, discordId: 1, username: 1, nickname: 1 }
+        }).toArray();
+        documents = parsePastHoedownEventCsv(req.body, event.id, event.name, members);
+      } else {
+        return res.status(400).json({ error: 'Choose a supported PastHoedownTeams CSV format.' });
+      }
+    } catch (error) {
+      return res.status(400).json({ error: error.message || 'The CSV is invalid for this collection.' });
+    }
+
+    try {
+      const session = mongoClient.startSession();
+      let result;
+      try {
+        await session.withTransaction(async () => {
+          result = await mergePastHoedownTeamsRows(database, documents, { session });
+        });
+      } finally {
+        await session.endSession();
+      }
+      const auditLogged = await recordAdminAction('merge-past-hoedown-teams-from-csv', collectionName, {
+        database: databaseName,
+        csvFormat: format,
+        ...(format === 'event-sheet' ? { eventId } : {}),
+        teamCount: result.teamCount,
+        memberCount: result.memberCount,
+        insertedCount: result.insertedCount,
+        matchedCount: result.matchedCount,
+        addedMemberCount: result.addedMemberCount
+      });
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json({
+        database: databaseName,
+        collection: collectionName,
+        ...result,
+        auditLogged
+      });
+    } catch (error) {
+      return sendError(res, error, 'Admin PastHoedownTeams CSV merge failed:');
+    }
+  }, (error, req, res, next) => {
+    if (error.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'CSV files must be 10 MB or smaller.' });
+    }
+    return sendError(res, error, 'Admin CSV merge upload failed:');
   });
   app.get('/api/admin/backups', limited(30), async (req, res) => {
     if (!authorizeAdmin(req, res)) return;
