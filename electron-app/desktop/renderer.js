@@ -5677,13 +5677,13 @@ document.getElementById('message-button').addEventListener('click', async () => 
   } finally {
     messageComposerBusy = false;
     channelSelect.disabled = !messageComposerOptions?.channels.length;
-    addChannelButton.disabled = !messageComposerOptions;
+    addChannelButton.disabled = false;
     updateMessageSendButton();
   }
 });
 
 document.getElementById('message-add-channel').addEventListener('click', () => {
-  if (messageComposerBusy || !messageComposerOptions) return;
+  if (messageComposerBusy) return;
   document.getElementById('message-channel-name').value = '';
   document.getElementById('message-channel-id').value = '';
   document.getElementById('message-add-channel-status').textContent = '';
@@ -5724,12 +5724,12 @@ document.getElementById('message-add-channel-save').addEventListener('click', as
       throw new Error('The service returned invalid channel data.');
     }
     const channelsById = new Map(
-      messageComposerOptions.channels.map((channel) => [channel.id, channel])
+      (messageComposerOptions?.channels || []).map((channel) => [channel.id, channel])
     );
     channelsById.set(result.channel.id, result.channel);
     const channels = [...channelsById.values()]
       .sort((left, right) => left.name.localeCompare(right.name));
-    messageComposerOptions = { ...messageComposerOptions, channels };
+    messageComposerOptions = { ...(messageComposerOptions || { roles: [] }), channels };
     renderMessageChannels(channels, result.channel.id);
     document.getElementById('message-compose-status').textContent =
       `${result.channel.name} was saved to the Admin database and selected.`;
@@ -5744,7 +5744,7 @@ document.getElementById('message-add-channel-save').addEventListener('click', as
     document.getElementById('message-channel').disabled =
       !messageComposerOptions?.channels.length;
     document.getElementById('message-action').disabled = false;
-    document.getElementById('message-add-channel').disabled = !messageComposerOptions;
+    document.getElementById('message-add-channel').disabled = false;
     updateMessageSendButton();
   }
 });
