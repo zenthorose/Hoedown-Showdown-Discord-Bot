@@ -523,7 +523,7 @@ async function withServer(run, options = {}) {
     listTempVcChannels: options.listTempVcChannels,
     grantTempVcAccess: options.grantTempVcAccess,
     getMessageComposerOptions: options.getMessageComposerOptions,
-    validateMessageChannel: options.validateMessageChannel,
+    getMessageChannel: options.getMessageChannel,
     sendBotMessage: options.sendBotMessage,
     getHoedownResetImpact: options.getHoedownResetImpact,
     performHoedownReset: options.performHoedownReset,
@@ -5067,6 +5067,10 @@ test('Team App message tool requires staff and validates bot-message requests wi
   await withServer(async ({ baseUrl, password, messageChannels }) => {
     const unauthenticated = await fetch(`${baseUrl}/api/messages/options`);
     assert.equal(unauthenticated.status, 401);
+    const unauthenticatedLookup = await fetch(
+      `${baseUrl}/api/messages/channels/678901234567890123`
+    );
+    assert.equal(unauthenticatedLookup.status, 401);
 
     const login = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
@@ -5086,9 +5090,12 @@ test('Team App message tool requires staff and validates bot-message requests wi
     const deniedAdd = await fetch(`${baseUrl}/api/messages/channels`, {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'extra', channelId: '678901234567890123' })
+      body: JSON.stringify({ channelId: '678901234567890123' })
     });
     assert.equal(deniedAdd.status, 403);
+    assert.deepEqual(validatedChannels, []);
+    const deniedLookup = await fetch(`${baseUrl}/api/messages/channels/678901234567890123`, { headers });
+    assert.equal(deniedLookup.status, 403);
     assert.deepEqual(validatedChannels, []);
 
     allowed = true;
@@ -5100,30 +5107,45 @@ test('Team App message tool requires staff and validates bot-message requests wi
       roles: [{ id: roleId, name: 'Hoedown Staff' }]
     });
 
-    const invalidAdd = await fetch(`${baseUrl}/api/messages/channels`, {
-      method: 'POST',
-      headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'extra', channelId: 'invalid' })
-    });
-    assert.equal(invalidAdd.status, 400);
+    const invalidLookup = await fetch(`${baseUrl}/api/messages/channels/not-a-channel`, { headers });
+    assert.equal(invalidLookup.status, 400);
     assert.deepEqual(validatedChannels, []);
 
     const addedChannelId = '678901234567890123';
+    const lookup = await fetch(`${baseUrl}/api/messages/channels/${addedChannelId}`, { headers });
+    assert.equal(lookup.status, 200);
+    assert.equal(lookup.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await lookup.json(), {
+      channel: { id: addedChannelId, name: 'Needed Bot Updates' }
+    });
+    assert.deepEqual(validatedChannels, [addedChannelId]);
+
+    const invalidAdd = await fetch(`${baseUrl}/api/messages/channels`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ channelId: 'invalid' })
+    });
+    assert.equal(invalidAdd.status, 400);
+    assert.deepEqual(validatedChannels, [addedChannelId]);
+
     const added = await fetch(`${baseUrl}/api/messages/channels`, {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'extra', channelId: addedChannelId })
+      body: JSON.stringify({ channelId: addedChannelId })
     });
     assert.equal(added.status, 200);
     assert.deepEqual(await added.json(), {
-      channel: { id: addedChannelId, name: 'extra' }
+      channel: { id: addedChannelId, name: 'Needed Bot Updates' }
     });
-    assert.deepEqual(validatedChannels, [addedChannelId]);
-    assert.deepEqual(messageChannels.items, [{ _id: addedChannelId, name: 'extra' }]);
+    assert.deepEqual(validatedChannels, [addedChannelId, addedChannelId]);
+    assert.deepEqual(messageChannels.items, [{
+      _id: addedChannelId,
+      name: 'Needed Bot Updates'
+    }]);
     const refreshedOptions = await fetch(`${baseUrl}/api/messages/options`, { headers });
     assert.deepEqual((await refreshedOptions.json()).channels, [
       { id: channelId, name: 'announcements' },
-      { id: addedChannelId, name: 'extra' }
+      { id: addedChannelId, name: 'Needed Bot Updates' }
     ]);
 
     const send = async (body) => fetch(`${baseUrl}/api/messages`, {
@@ -5192,8 +5214,9 @@ test('Team App message tool requires staff and validates bot-message requests wi
   }, {
     discordId: '123456789012345678',
     canGrabRoundReactions: async () => allowed,
-    validateMessageChannel: async (id) => {
+    getMessageChannel: async (id) => {
       validatedChannels.push(id);
+      return { id, name: 'needed-bot-updates' };
     },
     getMessageComposerOptions: async () => ({
       channels: [{ id: channelId, name: 'announcements' }],

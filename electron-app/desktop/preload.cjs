@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('hoedown', {
   createInvite: (requestedByDiscordId, roleChoice) =>
     ipcRenderer.invoke('members:create-invite', requestedByDiscordId, roleChoice),
   getMessageComposerOptions: () => ipcRenderer.invoke('messages:options'),
+  getMessageChannelName: (channelId) =>
+    ipcRenderer.invoke('messages:channel-name', channelId),
   addMessageChannel: (input) => ipcRenderer.invoke('messages:add-channel', input),
   sendBotMessage: (input) => ipcRenderer.invoke('messages:send', input),
   getMembers: () => ipcRenderer.invoke('members:list'),

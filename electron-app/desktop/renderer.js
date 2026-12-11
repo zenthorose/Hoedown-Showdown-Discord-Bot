@@ -5687,8 +5687,49 @@ document.getElementById('message-add-channel').addEventListener('click', () => {
   document.getElementById('message-channel-name').value = '';
   document.getElementById('message-channel-id').value = '';
   document.getElementById('message-add-channel-status').textContent = '';
+  document.getElementById('message-add-channel-save').disabled = true;
   document.getElementById('message-add-channel-dialog').showModal();
-  document.getElementById('message-channel-name').focus();
+  document.getElementById('message-channel-id').focus();
+});
+document.getElementById('message-channel-id').addEventListener('input', () => {
+  document.getElementById('message-channel-name').value = '';
+  document.getElementById('message-add-channel-save').disabled = true;
+  document.getElementById('message-add-channel-status').textContent = '';
+});
+document.getElementById('message-channel-id').addEventListener('blur', async (event) => {
+  const idInput = event.currentTarget;
+  const channelId = idInput.value.trim();
+  const nameInput = document.getElementById('message-channel-name');
+  const statusElement = document.getElementById('message-add-channel-status');
+  const saveButton = document.getElementById('message-add-channel-save');
+  if (!channelId) return;
+  if (!/^\d{17,20}$/.test(channelId)) {
+    statusElement.textContent = 'Enter a valid Discord channel ID.';
+    return;
+  }
+  if (messageComposerBusy) return;
+
+  messageComposerBusy = true;
+  idInput.disabled = true;
+  document.getElementById('message-add-channel-cancel').disabled = true;
+  statusElement.textContent = 'Looking up the Discord channel…';
+  try {
+    const result = await window.hoedown.getMessageChannelName(channelId);
+    if (!result.ok) throw new Error(result.error || 'Could not look up the channel.');
+    if (!result.channel || result.channel.id !== channelId ||
+        typeof result.channel.name !== 'string' || !result.channel.name) {
+      throw new Error('The service returned invalid channel data.');
+    }
+    nameInput.value = result.channel.name;
+    statusElement.textContent = 'Channel name found.';
+    saveButton.disabled = false;
+  } catch (error) {
+    statusElement.textContent = error.message || 'Could not look up the channel.';
+  } finally {
+    messageComposerBusy = false;
+    idInput.disabled = false;
+    document.getElementById('message-add-channel-cancel').disabled = false;
+  }
 });
 document.getElementById('message-add-channel-save').addEventListener('click', async () => {
   if (messageComposerBusy) return;
@@ -5699,9 +5740,9 @@ document.getElementById('message-add-channel-save').addEventListener('click', as
   const cancelButton = document.getElementById('message-add-channel-cancel');
   const name = nameInput.value.trim();
   const channelId = idInput.value.trim();
-  if (!name || name.length > 100) {
-    statusElement.textContent = 'Enter a channel name of up to 100 characters.';
-    nameInput.focus();
+  if (!name) {
+    statusElement.textContent = 'Enter a valid channel ID to look up its name.';
+    idInput.focus();
     return;
   }
   if (!/^\d{17,20}$/.test(channelId)) {
@@ -5717,7 +5758,7 @@ document.getElementById('message-add-channel-save').addEventListener('click', as
   document.getElementById('message-action').disabled = true;
   statusElement.textContent = 'Validating and saving the channel…';
   try {
-    const result = await window.hoedown.addMessageChannel({ name, channelId });
+    const result = await window.hoedown.addMessageChannel({ channelId });
     if (!result.ok) throw new Error(result.error || 'Could not add the target channel.');
     if (!result.channel || result.channel.id !== channelId ||
         typeof result.channel.name !== 'string') {

@@ -204,6 +204,7 @@ test('renderer DOM references and member message, invite, and password reset UI 
   assert.ok(html.includes('id="message-add-channel"'));
   assert.ok(html.includes('id="message-add-channel-dialog"'));
   assert.ok(html.includes('id="message-channel-name"'));
+  assert.match(html, /id="message-channel-name"[^>]*readonly/);
   assert.ok(html.includes('id="message-channel-id"'));
   assert.ok(html.includes('id="message-add-channel-save"'));
   assert.ok(html.includes('id="message-action"'));
@@ -220,10 +221,13 @@ test('renderer DOM references and member message, invite, and password reset UI 
   assert.doesNotMatch(renderer, /message-confirmation|confirmation: 'SEND'/);
   assert.match(renderer, /window\.hoedown\.sendBotMessage/);
   assert.match(renderer, /window\.hoedown\.addMessageChannel/);
+  assert.match(renderer, /window\.hoedown\.getMessageChannelName/);
   assert.match(preload, /sendBotMessage:/);
   assert.match(preload, /addMessageChannel:/);
+  assert.match(preload, /getMessageChannelName:/);
   assert.match(main, /messages:send/);
   assert.match(main, /messages:add-channel/);
+  assert.match(main, /messages:channel-name/);
   assert.match(renderer, /row\.dataset\.search = \[\s*username,\s*nickname,\s*discordId,\s*region,\s*steamId,\s*streamLink\s*\]\.join\(' '\)\.toLowerCase\(\)/);
   for (const id of [
     'bingo-history-dialog',

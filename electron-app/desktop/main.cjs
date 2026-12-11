@@ -1049,16 +1049,24 @@ app.whenReady().then(async () => {
     return result;
   });
 
+  ipcMain.handle('messages:channel-name', async (event, channelId) => {
+    if (typeof channelId !== 'string' || !/^\d{17,20}$/.test(channelId)) {
+      return { ok: false, error: 'Enter a valid Discord channel ID.' };
+    }
+    return await callMessageApi(
+      event,
+      `/api/messages/channels/${encodeURIComponent(channelId)}`
+    );
+  });
+
   ipcMain.handle('messages:add-channel', async (event, input) => {
     if (!input || typeof input !== 'object' || Array.isArray(input) ||
-        typeof input.name !== 'string' || input.name.trim().length < 1 ||
-        input.name.trim().length > 100 ||
         typeof input.channelId !== 'string' || !/^\d{17,20}$/.test(input.channelId)) {
-      return { ok: false, error: 'Enter a channel name and valid Discord channel ID.' };
+      return { ok: false, error: 'Enter a valid Discord channel ID.' };
     }
     return await callMessageApi(event, '/api/messages/channels', {
       method: 'POST',
-      body: { name: input.name.trim(), channelId: input.channelId }
+      body: { channelId: input.channelId }
     });
   });
 

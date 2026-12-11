@@ -495,8 +495,8 @@
               <h2 id="message-add-channel-title">Add a target channel</h2>
               <p>Save a Hoedown text channel to the Admin database for use in the message composer.</p>
               <label class="message-compose-field" for="message-channel-name">
-                Name
-                <input id="message-channel-name" type="text" maxlength="100" autocomplete="off" required>
+                Name (filled from the channel ID)
+                <input id="message-channel-name" type="text" maxlength="100" autocomplete="off" readonly>
               </label>
               <label class="message-compose-field" for="message-channel-id">
                 Discord channel ID
@@ -504,7 +504,7 @@
               </label>
               <p id="message-add-channel-status" role="status" aria-live="polite"></p>
               <div class="ticket-dialog-actions">
-                <button id="message-add-channel-save" type="button">Add Channel</button>
+                <button id="message-add-channel-save" type="button" disabled>Add Channel</button>
                 <button id="message-add-channel-cancel" class="secondary" type="button" autofocus>Cancel</button>
               </div>
             </dialog>
