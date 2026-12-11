@@ -700,6 +700,53 @@ test('replacing a player with a registered member removes the original from the 
   assert.deepEqual(updatedDraft.reviewActivity.map((entry) => entry.vote), [null]);
 });
 
+test('draft member replacements reject non-string Discord IDs before database lookup', async () => {
+  const teamCheckCollection = new MemoryCollection([{
+    _id: 'current',
+    generationId: 'generation-invalid-member-id',
+    status: 'pending',
+    teams: [{
+      name: 'A',
+      players: [
+        { discordId: '10000000000000001', region: 'East' },
+        { id: 'FILLER_1', region: 'Filler' },
+        { id: 'FILLER_2', region: 'Filler' }
+      ]
+    }]
+  }]);
+  let memberLookups = 0;
+  const membersCollection = {
+    async findOne() {
+      memberLookups += 1;
+      return null;
+    }
+  };
+  const invalidDiscordId = ['10000000000000002'];
+
+  await assert.rejects(replaceCurrentDraftPlayer({
+    teamCheckCollection,
+    membersCollection,
+    avoidsCollection: new MemoryCollection(),
+    previousPairingsCollection: new MemoryCollection(),
+    generationId: 'generation-invalid-member-id',
+    playerDiscordId: '10000000000000001',
+    replacementDiscordId: invalidDiscordId
+  }), (error) => error.statusCode === 400);
+
+  await assert.rejects(addCurrentDraftMemberToFillerSlot({
+    teamCheckCollection,
+    membersCollection,
+    avoidsCollection: new MemoryCollection(),
+    previousPairingsCollection: new MemoryCollection(),
+    generationId: 'generation-invalid-member-id',
+    targetTeamName: 'A',
+    targetSlotIndex: 1,
+    replacementDiscordId: invalidDiscordId
+  }), (error) => error.statusCode === 400);
+
+  assert.equal(memberLookups, 0);
+});
+
 test('slash replacement updates only the matching Team Check draft', async () => {
   const collections = createCollections();
   const roundRecord = { _id: 'approved-round', teams: [{ name: 'Approved' }] };

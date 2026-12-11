@@ -4601,6 +4601,17 @@ test('authorized reviewers can open, mark, and adjust the current Team Check dra
     });
     const { token } = await login.json();
     const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    const invalidReplacement = await fetch(
+      `${baseUrl}/api/rounds/draft/current/replace-player`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          generationId: 'generation-review-1',
+          playerDiscordId: '10000000000000001',
+          replacementDiscordId: ['10000000000000006']
+        })
+      });
+    assert.equal(invalidReplacement.status, 400);
     const open = await fetch(`${baseUrl}/api/rounds/draft/current/open`, {
       method: 'POST',
       headers
@@ -4722,6 +4733,17 @@ test('authorized reviewers can open, mark, and adjust the current Team Check dra
     assert.equal(reAddTeam.status, 200);
     assert.equal((await reAddTeam.json()).draft.teams[2].name, 'C');
 
+    const invalidFillSlot = await fetch(`${baseUrl}/api/rounds/draft/current/fill-slot`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        generationId: 'generation-review-1',
+        targetTeam: 'C',
+        targetSlotIndex: 0,
+        replacementDiscordId: ['10000000000000007']
+      })
+    });
+    assert.equal(invalidFillSlot.status, 400);
     const fillSlot = await fetch(`${baseUrl}/api/rounds/draft/current/fill-slot`, {
       method: 'POST',
       headers,

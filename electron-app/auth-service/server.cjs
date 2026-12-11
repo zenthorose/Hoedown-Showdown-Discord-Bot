@@ -8072,8 +8072,9 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       if (!members) return res.status(503).json({ error: 'Member data is not configured.' });
       const { generationId, playerDiscordId, replacementDiscordId } = req.body || {};
       if (typeof generationId !== 'string' || generationId.length > 64 ||
-          !MEMBER_ID_PATTERN.test(playerDiscordId || '') ||
-          !MEMBER_ID_PATTERN.test(replacementDiscordId || '')) {
+          typeof playerDiscordId !== 'string' || !MEMBER_ID_PATTERN.test(playerDiscordId) ||
+          typeof replacementDiscordId !== 'string' ||
+          !MEMBER_ID_PATTERN.test(replacementDiscordId)) {
         return res.status(400).json({ error: 'Choose a valid player and replacement member.' });
       }
       if (roundDraftMutationRunning) {
@@ -8145,7 +8146,8 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       if (typeof generationId !== 'string' || generationId.length > 64 ||
           typeof targetTeam !== 'string' || !targetTeam.trim() || targetTeam.length > 32 ||
           !Number.isInteger(targetSlotIndex) ||
-          !MEMBER_ID_PATTERN.test(replacementDiscordId || '')) {
+          typeof replacementDiscordId !== 'string' ||
+          !MEMBER_ID_PATTERN.test(replacementDiscordId)) {
         return res.status(400).json({ error: 'Choose a valid filler slot and replacement member.' });
       }
       if (roundDraftMutationRunning) {

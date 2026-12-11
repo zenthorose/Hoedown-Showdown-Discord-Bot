@@ -31,8 +31,17 @@ Mark an item complete only after verifying it and recording the evidence.
   while the current builder dependency ranges select tar 7.x, so those findings
   need a compatible build-tool/runtime update and remain open. Added pinned
   Gitleaks and CodeQL workflows, and added Member App to the dependency audit
-  workflow. Workflow YAML parses successfully, but the GitHub-hosted scans have
-  not run yet. A limited local credential-pattern search found no tracked
+  workflow. Workflow YAML parses successfully. Follow-up evidence from the
+  CodeQL results shared by the user: four database-query alerts in team-draft
+  member replacement/filler operations and one clear-text sensitive-log alert
+  for temporary-password output. Added primitive-string checks at the route
+  and database-helper boundaries, and changed account creation to use a hidden,
+  confirmed interactive password prompt. Regression tests cover non-string ID
+  rejection, no member lookup, password validation, hidden output, and terminal
+  restoration; the targeted suites passed on Node 20.19.0 (25 team-draft tests
+  and 102 auth-service tests). A fresh CodeQL run is still needed to verify the
+  alerts are resolved. Gitleaks and dependency-workflow results also remain to
+  be reviewed. A limited local credential-pattern search found no tracked
   `.env` files or matches; it is not a substitute for the full history scan.
 - [ ] Review secrets and service credentials: confirm none are committed,
   logged, or shipped in app builds; restrict and rotate credentials, including

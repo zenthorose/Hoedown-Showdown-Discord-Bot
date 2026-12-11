@@ -1320,8 +1320,9 @@ async function replaceCurrentDraftPlayer({
     error.statusCode = 409;
     throw error;
   }
-  if (!/^\d{17,20}$/.test(playerDiscordId || '') ||
-      !/^\d{17,20}$/.test(replacementDiscordId || '')) {
+  if (typeof playerDiscordId !== 'string' || !/^\d{17,20}$/.test(playerDiscordId) ||
+      typeof replacementDiscordId !== 'string' ||
+      !/^\d{17,20}$/.test(replacementDiscordId)) {
     const error = new Error('Choose a valid player and replacement member.');
     error.statusCode = 400;
     throw error;
@@ -1615,7 +1616,8 @@ async function addCurrentDraftMemberToFillerSlot({
   }
   if (typeof targetTeamName !== 'string' || !Number.isInteger(targetSlotIndex) ||
       targetSlotIndex < 0 || targetSlotIndex >= TEAM_SIZE ||
-      !/^\d{17,20}$/.test(replacementDiscordId || '')) {
+      typeof replacementDiscordId !== 'string' ||
+      !/^\d{17,20}$/.test(replacementDiscordId)) {
     const error = new Error('Choose a valid filler slot and replacement member.');
     error.statusCode = 400;
     throw error;
