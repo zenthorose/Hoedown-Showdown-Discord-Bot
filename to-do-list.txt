@@ -4,6 +4,43 @@ This file is the source of truth for the project's open to-do items.
 Add tasks here when requested, including tasks scheduled for tomorrow, and mark
 them complete when finished.
 
+SECURITY CHECKLIST
+Run focused security tests throughout the review, then complete a final
+pre-release pass.
+Mark an item complete only after verifying it and recording the evidence.
+
+- [ ] Inventory app data and data flows: identify sensitive data, where it is
+  stored or transmitted, who can access it, and how long it is retained.
+- [ ] Enable and run automated secret, dependency, and code security scans
+  early; fix or document findings, keep dependencies updated, and run scans
+  before releases.
+- [ ] Review secrets and service credentials: confirm none are committed,
+  logged, or shipped in app builds; restrict and rotate credentials, including
+  MongoDB and object-storage tokens.
+- [ ] Review sign-in, password recovery, account linking, and sessions for
+  Admin, Team App, and Member App; verify separation, expiry, revocation, and
+  identity checks for recovery.
+- [ ] Review every sensitive API route for server-side authentication,
+  least-privilege authorization, and account/record-level access checks; test
+  both allowed and denied access.
+- [ ] Protect database exports and backups: encrypt exported data before it is
+  stored or transferred, keep encryption keys separate, restrict access, set
+  retention, and test restoration.
+- [ ] Review API and data handling: validate input shape and size, apply
+  appropriate rate limits, use HTTPS, and ensure errors and logs do not expose
+  passwords, tokens, or unnecessary personal data.
+- [ ] Review database and local storage protections: enforce least-privilege
+  database access, network restrictions and encryption at rest; verify local
+  sessions and sensitive files are protected.
+- [ ] Review Electron boundaries: verify restrictive Content Security Policy,
+  safe navigation and external-link handling, and validation of every IPC
+  request; preserve context isolation, disabled Node integration, and sandbox.
+- [ ] Verify audit logging, alerts, and incident response for sign-in failures,
+  account changes, session revocation, exports, and suspected data exposure.
+- [ ] Complete the final pre-release security test pass, including
+  authorization-denial cases, input-validation boundaries, session revocation,
+  and backup recovery.
+
 IN PROGRESS
 
 PENDING
