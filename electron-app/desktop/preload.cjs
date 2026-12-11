@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('hoedown', {
   getMessageChannelName: (channelId) =>
     ipcRenderer.invoke('messages:channel-name', channelId),
   addMessageChannel: (input) => ipcRenderer.invoke('messages:add-channel', input),
+  deleteMessageChannel: (channelId) => ipcRenderer.invoke('messages:delete-channel', channelId),
   sendBotMessage: (input) => ipcRenderer.invoke('messages:send', input),
   getMembers: () => ipcRenderer.invoke('members:list'),
   getBadges: () => ipcRenderer.invoke('badges:list'),

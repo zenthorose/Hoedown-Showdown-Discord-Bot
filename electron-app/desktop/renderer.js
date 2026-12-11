@@ -36,6 +36,7 @@ let selectedRoundFillerSlot = null;
 let draggedRoundSlot = null;
 let messageComposerOptions = null;
 let messageComposerBusy = false;
+let messageChannelLookupTimer = null;
 let selectedMessageId = '';
 let messageIdBeforeDialog = '';
 let memberRecords = [];
@@ -5617,6 +5618,10 @@ function updateMessageSendButton() {
   document.getElementById('message-change-id').hidden = !isEditing || !selectedMessageId;
   document.getElementById('message-send').disabled =
     messageComposerBusy || !document.getElementById('message-channel').value;
+  const selectedChannel = messageComposerOptions?.channels.find((channel) =>
+    channel.id === document.getElementById('message-channel').value);
+  document.getElementById('message-delete-channel').disabled =
+    messageComposerBusy || selectedChannel?.saved !== true;
 }
 
 function openMessageIdDialog() {
@@ -5701,14 +5706,8 @@ document.getElementById('message-add-channel').addEventListener('click', () => {
   document.getElementById('message-add-channel-dialog').showModal();
   document.getElementById('message-channel-id').focus();
 });
-document.getElementById('message-channel-id').addEventListener('input', () => {
-  document.getElementById('message-channel-name').value = '';
-  document.getElementById('message-add-channel-save').disabled = true;
-  document.getElementById('message-add-channel-status').textContent = '';
-});
-document.getElementById('message-channel-id').addEventListener('blur', async (event) => {
-  const idInput = event.currentTarget;
-  const channelId = idInput.value.trim();
+async function lookupMessageChannelName(channelId) {
+  const idInput = document.getElementById('message-channel-id');
   const nameInput = document.getElementById('message-channel-name');
   const statusElement = document.getElementById('message-add-channel-status');
   const saveButton = document.getElementById('message-add-channel-save');
@@ -5730,6 +5729,7 @@ document.getElementById('message-channel-id').addEventListener('blur', async (ev
         typeof result.channel.name !== 'string' || !result.channel.name) {
       throw new Error('The service returned invalid channel data.');
     }
+    if (idInput.value.trim() !== channelId) return;
     nameInput.value = result.channel.name;
     statusElement.textContent = 'Channel name found.';
     saveButton.disabled = false;
@@ -5740,6 +5740,25 @@ document.getElementById('message-channel-id').addEventListener('blur', async (ev
     idInput.disabled = false;
     document.getElementById('message-add-channel-cancel').disabled = false;
   }
+}
+
+document.getElementById('message-channel-id').addEventListener('input', (event) => {
+  if (messageChannelLookupTimer) clearTimeout(messageChannelLookupTimer);
+  messageChannelLookupTimer = null;
+  document.getElementById('message-channel-name').value = '';
+  document.getElementById('message-add-channel-save').disabled = true;
+  document.getElementById('message-add-channel-status').textContent = '';
+  const idInput = event.currentTarget;
+  if (!idInput.value.trim()) return;
+  messageChannelLookupTimer = setTimeout(() => {
+    messageChannelLookupTimer = null;
+    void lookupMessageChannelName(idInput.value.trim());
+  }, 400);
+});
+document.getElementById('message-channel-id').addEventListener('blur', (event) => {
+  if (messageChannelLookupTimer) clearTimeout(messageChannelLookupTimer);
+  messageChannelLookupTimer = null;
+  void lookupMessageChannelName(event.currentTarget.value.trim());
 });
 document.getElementById('message-add-channel-save').addEventListener('click', async () => {
   if (messageComposerBusy) return;
@@ -5777,7 +5796,12 @@ document.getElementById('message-add-channel-save').addEventListener('click', as
     const channelsById = new Map(
       (messageComposerOptions?.channels || []).map((channel) => [channel.id, channel])
     );
-    channelsById.set(result.channel.id, result.channel);
+    const existingChannel = channelsById.get(result.channel.id);
+    channelsById.set(result.channel.id, {
+      ...result.channel,
+      saved: true,
+      ...(existingChannel ? { liveName: existingChannel.name } : {})
+    });
     const channels = [...channelsById.values()]
       .sort((left, right) => left.name.localeCompare(right.name));
     messageComposerOptions = { ...(messageComposerOptions || { roles: [] }), channels };
@@ -5804,6 +5828,53 @@ document.getElementById('message-add-channel-cancel').addEventListener('click', 
 });
 document.getElementById('message-add-channel-dialog').addEventListener('cancel', (event) => {
   if (messageComposerBusy) event.preventDefault();
+});
+
+document.getElementById('message-delete-channel').addEventListener('click', async () => {
+  if (messageComposerBusy) return;
+  const channelSelect = document.getElementById('message-channel');
+  const channelId = channelSelect.value;
+  const channel = messageComposerOptions?.channels.find((entry) =>
+    entry.id === channelId && entry.saved === true);
+  if (!channel) return;
+
+  const statusElement = document.getElementById('message-compose-status');
+  const deleteButton = document.getElementById('message-delete-channel');
+  const addButton = document.getElementById('message-add-channel');
+  const actionSelect = document.getElementById('message-action');
+  const closeButton = document.getElementById('message-close');
+  messageComposerBusy = true;
+  channelSelect.disabled = true;
+  actionSelect.disabled = true;
+  addButton.disabled = true;
+  deleteButton.disabled = true;
+  closeButton.disabled = true;
+  statusElement.textContent = `Removing ${channel.name} from saved target channels…`;
+  try {
+    const result = await window.hoedown.deleteMessageChannel(channelId);
+    if (!result.ok) throw new Error(result.error || 'Could not delete the saved channel.');
+    if (result.channelId !== channelId) {
+      throw new Error('The service returned invalid channel deletion data.');
+    }
+
+    const channels = messageComposerOptions.channels.filter((entry) => entry.id !== channelId);
+    if (channel.liveName) {
+      channels.push({ id: channelId, name: channel.liveName });
+      channels.sort((left, right) => left.name.localeCompare(right.name));
+    }
+    messageComposerOptions = { ...messageComposerOptions, channels };
+    renderMessageChannels(channels, channel.liveName ? channelId : '');
+    statusElement.textContent = `${channel.name} was removed from saved target channels.`;
+  } catch (error) {
+    statusElement.textContent = error.message || 'Could not delete the saved channel.';
+  } finally {
+    messageComposerBusy = false;
+    channelSelect.disabled = !messageComposerOptions?.channels.length;
+    actionSelect.disabled = false;
+    addButton.disabled = false;
+    closeButton.disabled = false;
+    updateMessageSendButton();
+  }
 });
 
 document.getElementById('message-channel').addEventListener('change', () => {

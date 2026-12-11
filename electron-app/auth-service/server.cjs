@@ -8439,7 +8439,13 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       }
       const channelsById = new Map(options.channels.map((channel) => [channel.id, channel]));
       for (const channel of savedChannels) {
-        channelsById.set(channel._id, { id: channel._id, name: channel.name });
+        const liveChannel = channelsById.get(channel._id);
+        channelsById.set(channel._id, {
+          id: channel._id,
+          name: channel.name,
+          saved: true,
+          ...(liveChannel ? { liveName: liveChannel.name } : {})
+        });
       }
       res.set('Cache-Control', 'private, no-store');
       return res.status(200).json({
@@ -8511,12 +8517,34 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         throw new Error('The saved message channel could not be verified.');
       }
       res.set('Cache-Control', 'private, no-store');
-      return res.status(200).json({ channel: { id: channelId, name } });
+      return res.status(200).json({ channel: { id: channelId, name, saved: true } });
     } catch (error) {
       if ([400, 404].includes(error.statusCode)) {
         return res.status(error.statusCode).json({ error: error.message });
       }
       return sendError(res, error, 'Adding a message target channel failed:');
+    }
+  });
+
+  app.delete('/api/messages/channels/:channelId', limited(20), async (req, res) => {
+    try {
+      const session = await readMessageStaffSession(req, res);
+      if (!session) return;
+      if (!messageChannels) {
+        return res.status(503).json({ error: 'Saved message channels are not configured.' });
+      }
+      const { channelId } = req.params;
+      if (!MEMBER_ID_PATTERN.test(channelId || '')) {
+        return res.status(400).json({ error: 'Select a saved message channel to delete.' });
+      }
+      const result = await messageChannels.deleteOne({ _id: channelId });
+      if (result.deletedCount !== 1) {
+        return res.status(404).json({ error: 'The selected channel is not a saved message target.' });
+      }
+      res.set('Cache-Control', 'private, no-store');
+      return res.status(200).json({ channelId });
+    } catch (error) {
+      return sendError(res, error, 'Deleting a message target channel failed:');
     }
   });
 

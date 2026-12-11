@@ -1126,7 +1126,10 @@ footer { margin-top: 20px; font-size: 12px; }
 .message-compose-dialog > p { margin-bottom: 12px; }
 .message-channel-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
 .message-channel-field .message-compose-field { min-width: 0; }
-.message-channel-field > button { margin-bottom: 14px; padding: 8px 11px; font-size: 12px; }
+.message-channel-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.message-channel-actions button { padding: 8px 10px; font-size: 12px; }
+.message-channel-actions .danger { background: #8d3936; }
+.message-channel-actions .danger:hover:not(:disabled) { background: #a63f3b; }
 .message-compose-field,
 .message-role-field {
   display: grid;
@@ -1218,6 +1221,8 @@ footer { margin-top: 20px; font-size: 12px; }
   .round-preview-panel { padding: 15px; }
   .round-preview-header { align-items: flex-start; }
   .round-preview-teams { grid-template-columns: 1fr; }
+  .message-channel-field { grid-template-columns: minmax(0, 1fr); }
+  .message-channel-actions { margin: -4px 0 14px; }
   .panel:has(.app-shell:not([hidden])) {
     width: calc(100vw - 20px);
     min-height: calc(100vh - 20px);

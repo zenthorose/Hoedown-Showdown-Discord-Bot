@@ -5098,6 +5098,11 @@ test('Team App message tool requires staff and validates bot-message requests wi
     const deniedLookup = await fetch(`${baseUrl}/api/messages/channels/678901234567890123`, { headers });
     assert.equal(deniedLookup.status, 403);
     assert.deepEqual(validatedChannels, []);
+    const deniedDelete = await fetch(`${baseUrl}/api/messages/channels/678901234567890123`, {
+      method: 'DELETE',
+      headers
+    });
+    assert.equal(deniedDelete.status, 403);
 
     allowed = true;
     optionsUnavailable = true;
@@ -5138,6 +5143,11 @@ test('Team App message tool requires staff and validates bot-message requests wi
     });
     assert.equal(invalidAdd.status, 400);
     assert.deepEqual(validatedChannels, [addedChannelId]);
+    const invalidDelete = await fetch(`${baseUrl}/api/messages/channels/not-a-channel`, {
+      method: 'DELETE',
+      headers
+    });
+    assert.equal(invalidDelete.status, 400);
 
     const added = await fetch(`${baseUrl}/api/messages/channels`, {
       method: 'POST',
@@ -5146,7 +5156,7 @@ test('Team App message tool requires staff and validates bot-message requests wi
     });
     assert.equal(added.status, 200);
     assert.deepEqual(await added.json(), {
-      channel: { id: addedChannelId, name: 'Needed Bot Updates' }
+      channel: { id: addedChannelId, name: 'Needed Bot Updates', saved: true }
     });
     assert.deepEqual(validatedChannels, [addedChannelId, addedChannelId]);
     assert.deepEqual(messageChannels.items, [{
@@ -5156,18 +5166,40 @@ test('Team App message tool requires staff and validates bot-message requests wi
     const refreshedOptions = await fetch(`${baseUrl}/api/messages/options`, { headers });
     assert.deepEqual((await refreshedOptions.json()).channels, [
       { id: channelId, name: 'announcements' },
-      { id: addedChannelId, name: 'Needed Bot Updates' }
+      {
+        id: addedChannelId,
+        name: 'Needed Bot Updates',
+        saved: true
+      }
     ]);
     optionsUnavailable = true;
     const savedOptions = await fetch(`${baseUrl}/api/messages/options`, { headers });
     assert.equal(savedOptions.status, 200);
     const savedOptionsResult = await savedOptions.json();
     assert.deepEqual(savedOptionsResult.channels, [
-      { id: addedChannelId, name: 'Needed Bot Updates' }
+      { id: addedChannelId, name: 'Needed Bot Updates', saved: true }
     ]);
     assert.deepEqual(savedOptionsResult.roles, []);
     assert.match(savedOptionsResult.warning, /Saved channels are shown/);
     optionsUnavailable = false;
+
+    const deleteLiveChannel = await fetch(`${baseUrl}/api/messages/channels/${channelId}`, {
+      method: 'DELETE',
+      headers
+    });
+    assert.equal(deleteLiveChannel.status, 404);
+    assert.equal(messageChannels.items.length, 1);
+    const deletedChannel = await fetch(`${baseUrl}/api/messages/channels/${addedChannelId}`, {
+      method: 'DELETE',
+      headers
+    });
+    assert.equal(deletedChannel.status, 200);
+    assert.deepEqual(await deletedChannel.json(), { channelId: addedChannelId });
+    assert.equal(messageChannels.items.length, 0);
+    const optionsAfterDelete = await fetch(`${baseUrl}/api/messages/options`, { headers });
+    assert.deepEqual((await optionsAfterDelete.json()).channels, [
+      { id: channelId, name: 'announcements' }
+    ]);
 
     const send = async (body) => fetch(`${baseUrl}/api/messages`, {
       method: 'POST',

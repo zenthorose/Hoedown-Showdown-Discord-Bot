@@ -1070,6 +1070,17 @@ app.whenReady().then(async () => {
     });
   });
 
+  ipcMain.handle('messages:delete-channel', async (event, channelId) => {
+    if (typeof channelId !== 'string' || !/^\d{17,20}$/.test(channelId)) {
+      return { ok: false, error: 'Select a saved message channel to delete.' };
+    }
+    return await callMessageApi(
+      event,
+      `/api/messages/channels/${encodeURIComponent(channelId)}`,
+      { method: 'DELETE' }
+    );
+  });
+
   ipcMain.handle('messages:send', async (event, input) => {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
       return { ok: false, error: 'Review the message fields and try again.' };
