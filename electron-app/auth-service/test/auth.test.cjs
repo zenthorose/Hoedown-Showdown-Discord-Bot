@@ -5056,6 +5056,7 @@ test('Rounds opt-in removal requires staff and removes reactions for a selected 
 
 test('Team App message tool requires staff and validates bot-message requests without typed confirmation', async () => {
   let allowed = false;
+  let optionsUnavailable = false;
   const operations = [];
   const validatedChannels = [];
   const png = Buffer.from(
@@ -5099,6 +5100,12 @@ test('Team App message tool requires staff and validates bot-message requests wi
     assert.deepEqual(validatedChannels, []);
 
     allowed = true;
+    optionsUnavailable = true;
+    const unavailableOptions = await fetch(`${baseUrl}/api/messages/options`, { headers });
+    assert.equal(unavailableOptions.status, 503);
+    assert.match((await unavailableOptions.json()).error, /bot is not ready to load message options/);
+    optionsUnavailable = false;
+
     const options = await fetch(`${baseUrl}/api/messages/options`, { headers });
     assert.equal(options.status, 200);
     assert.equal(options.headers.get('cache-control'), 'private, no-store');
@@ -5218,10 +5225,17 @@ test('Team App message tool requires staff and validates bot-message requests wi
       validatedChannels.push(id);
       return { id, name: 'needed-bot-updates' };
     },
-    getMessageComposerOptions: async () => ({
-      channels: [{ id: channelId, name: 'announcements' }],
-      roles: [{ id: roleId, name: 'Hoedown Staff' }]
-    }),
+    getMessageComposerOptions: async () => {
+      if (optionsUnavailable) {
+        const error = new Error('The Discord bot is not ready to load message options.');
+        error.statusCode = 503;
+        throw error;
+      }
+      return {
+        channels: [{ id: channelId, name: 'announcements' }],
+        roles: [{ id: roleId, name: 'Hoedown Staff' }]
+      };
+    },
     sendBotMessage: async (input) => {
       operations.push(input);
       return {

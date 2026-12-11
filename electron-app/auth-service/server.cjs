@@ -8437,6 +8437,9 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           .sort((left, right) => left.name.localeCompare(right.name))
       });
     } catch (error) {
+      if (error.statusCode === 503 && typeof error.message === 'string') {
+        return res.status(503).json({ error: error.message });
+      }
       return sendError(res, error, 'Message composer options lookup failed:');
     }
   });
