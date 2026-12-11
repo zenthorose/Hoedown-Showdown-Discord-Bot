@@ -416,23 +416,25 @@
               aria-labelledby="message-compose-title">
               <h2 id="message-compose-title">Create or edit a bot message</h2>
               <p id="message-compose-status" role="status" aria-live="polite">
-                Choose a channel, then create a message or select one of the bot's recent messages to edit.
+                Choose a target channel and whether to send a new message or edit an existing one.
               </p>
               <p class="muted">Editing replaces the message's current content and embeds; re-enter any details you want to keep.</p>
-              <label class="message-compose-field" for="message-channel">
-                Target channel
-                <select id="message-channel" required></select>
-              </label>
-              <label class="message-compose-field" for="message-target">
-                Existing bot message (leave on “Send a new message” to create one)
-                <select id="message-target">
-                  <option value="">Send a new message</option>
+              <div class="message-channel-field">
+                <label class="message-compose-field" for="message-channel">
+                  Target channel
+                  <select id="message-channel" required></select>
+                </label>
+                <button id="message-add-channel" class="secondary" type="button" disabled>Add Channel</button>
+              </div>
+              <label class="message-compose-field" for="message-action">
+                Message action
+                <select id="message-action">
+                  <option value="send" selected>Send a new message</option>
+                  <option value="edit">Edit a message</option>
                 </select>
               </label>
-              <label class="message-compose-field" for="message-manual-id">
-                Or enter a message ID to edit (optional)
-                <input id="message-manual-id" type="text" inputmode="numeric" autocomplete="off">
-              </label>
+              <p id="message-edit-summary" class="muted" hidden></p>
+              <button id="message-change-id" class="secondary" type="button" hidden>Change message ID</button>
               <label class="message-compose-field" for="message-title">
                 Embed title (optional)
                 <input id="message-title" type="text" maxlength="256">
@@ -469,13 +471,41 @@
                 Optional .txt file to append to the embed description
                 <input id="message-text-file" type="file" accept=".txt,text/plain">
               </label>
-              <label class="message-compose-field" for="message-confirmation">
-                Type SEND to confirm
-                <input id="message-confirmation" type="text" autocomplete="off">
-              </label>
               <div class="ticket-dialog-actions">
                 <button id="message-send" type="button" disabled>Send message</button>
                 <button id="message-close" class="secondary" type="button" autofocus>Cancel</button>
+              </div>
+            </dialog>
+            <dialog id="message-id-dialog" class="ticket-dialog message-id-dialog"
+              aria-labelledby="message-id-title">
+              <h2 id="message-id-title">Choose a message to edit</h2>
+              <p>Enter the ID of the bot message you want to update in the selected target channel.</p>
+              <label class="message-compose-field" for="message-id-input">
+                Discord message ID
+                <input id="message-id-input" type="text" inputmode="numeric" autocomplete="off">
+              </label>
+              <p id="message-id-status" role="status" aria-live="polite"></p>
+              <div class="ticket-dialog-actions">
+                <button id="message-id-apply" type="button">Use message ID</button>
+                <button id="message-id-cancel" class="secondary" type="button" autofocus>Cancel</button>
+              </div>
+            </dialog>
+            <dialog id="message-add-channel-dialog" class="ticket-dialog message-add-channel-dialog"
+              aria-labelledby="message-add-channel-title">
+              <h2 id="message-add-channel-title">Add a target channel</h2>
+              <p>Save a Hoedown text channel to the Admin database for use in the message composer.</p>
+              <label class="message-compose-field" for="message-channel-name">
+                Name
+                <input id="message-channel-name" type="text" maxlength="100" autocomplete="off" required>
+              </label>
+              <label class="message-compose-field" for="message-channel-id">
+                Discord channel ID
+                <input id="message-channel-id" type="text" inputmode="numeric" autocomplete="off" required>
+              </label>
+              <p id="message-add-channel-status" role="status" aria-live="polite"></p>
+              <div class="ticket-dialog-actions">
+                <button id="message-add-channel-save" type="button">Add Channel</button>
+                <button id="message-add-channel-cancel" class="secondary" type="button" autofocus>Cancel</button>
               </div>
             </dialog>
             <dialog id="bingo-history-dialog" class="ticket-dialog bingo-history-dialog"

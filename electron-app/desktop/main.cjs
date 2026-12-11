@@ -1049,19 +1049,17 @@ app.whenReady().then(async () => {
     return result;
   });
 
-  ipcMain.handle('messages:bot-messages', async (event, channelId) => {
-    if (typeof channelId !== 'string' || !/^\d{17,20}$/.test(channelId)) {
-      return { ok: false, error: 'Choose a valid text channel.' };
+  ipcMain.handle('messages:add-channel', async (event, input) => {
+    if (!input || typeof input !== 'object' || Array.isArray(input) ||
+        typeof input.name !== 'string' || input.name.trim().length < 1 ||
+        input.name.trim().length > 100 ||
+        typeof input.channelId !== 'string' || !/^\d{17,20}$/.test(input.channelId)) {
+      return { ok: false, error: 'Enter a channel name and valid Discord channel ID.' };
     }
-    const result = await callMessageApi(
-      event,
-      `/api/messages/channels/${encodeURIComponent(channelId)}/bot-messages`
-    );
-    if (!result.ok) return result;
-    if (!Array.isArray(result.messages)) {
-      return { ok: false, error: 'The service returned an invalid message list.' };
-    }
-    return result;
+    return await callMessageApi(event, '/api/messages/channels', {
+      method: 'POST',
+      body: { name: input.name.trim(), channelId: input.channelId }
+    });
   });
 
   ipcMain.handle('messages:send', async (event, input) => {
@@ -1076,15 +1074,13 @@ app.whenReady().then(async () => {
       color = 'Gray',
       roleIds = [],
       imageFiles = [],
-      txtFileContent = '',
-      confirmation = ''
+      txtFileContent = ''
     } = input;
     if (typeof channelId !== 'string' || !/^\d{17,20}$/.test(channelId) ||
         (messageId !== '' && (typeof messageId !== 'string' || !/^\d{17,20}$/.test(messageId))) ||
         typeof title !== 'string' || title.length > 256 ||
         typeof description !== 'string' || description.length > 4096 ||
         typeof color !== 'string' || !Object.prototype.hasOwnProperty.call(MESSAGE_COLOR_MAP, color) ||
-        typeof confirmation !== 'string' || confirmation.trim().toUpperCase() !== 'SEND' ||
         !Array.isArray(roleIds) || roleIds.length > 100 ||
         roleIds.some((roleId) => typeof roleId !== 'string' || !/^\d{17,20}$/.test(roleId)) ||
         new Set(roleIds).size !== roleIds.length ||
@@ -1139,8 +1135,7 @@ app.whenReady().then(async () => {
         color,
         roleIds,
         imageFiles: encodedImages,
-        txtFileContent,
-        confirmation
+        txtFileContent
       })),
       contentType: MESSAGE_UPLOAD_CONTENT_TYPE,
       timeoutMs: 60000

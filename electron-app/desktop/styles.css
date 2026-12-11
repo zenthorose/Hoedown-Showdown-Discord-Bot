@@ -1120,7 +1120,12 @@ footer { margin-top: 20px; font-size: 12px; }
   max-height: min(90vh, 960px);
   overflow: auto;
 }
+.message-id-dialog { width: min(420px, calc(100vw - 32px)); }
+.message-add-channel-dialog { width: min(420px, calc(100vw - 32px)); }
 .message-compose-dialog > p { margin-bottom: 12px; }
+.message-channel-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.message-channel-field .message-compose-field { min-width: 0; }
+.message-channel-field > button { margin-bottom: 14px; padding: 8px 11px; font-size: 12px; }
 .message-compose-field,
 .message-role-field {
   display: grid;

@@ -36,7 +36,8 @@ let selectedRoundFillerSlot = null;
 let draggedRoundSlot = null;
 let messageComposerOptions = null;
 let messageComposerBusy = false;
-let messageListGeneration = 0;
+let selectedMessageId = '';
+let messageIdBeforeDialog = '';
 let memberRecords = [];
 let membersLoaded = false;
 let membersLoading = false;
@@ -5578,13 +5579,6 @@ document.getElementById('close-invite').addEventListener('click', () => {
 document.getElementById('invite-dialog').addEventListener('cancel', (event) => {
   if (document.getElementById('invite-button').disabled) event.preventDefault();
 });
-function updateMessageSendButton() {
-  const sendButton = document.getElementById('message-send');
-  sendButton.disabled = messageComposerBusy ||
-    !document.getElementById('message-channel').value ||
-    document.getElementById('message-confirmation').value.trim().toUpperCase() !== 'SEND';
-}
-
 function renderMessageRoleOptions(roles) {
   const container = document.getElementById('message-role-options');
   container.replaceChildren(...roles.map((role) => {
@@ -5600,60 +5594,68 @@ function renderMessageRoleOptions(roles) {
   }));
 }
 
-async function loadBotMessageOptions() {
-  const channelId = document.getElementById('message-channel').value;
-  const targetSelect = document.getElementById('message-target');
-  const statusElement = document.getElementById('message-compose-status');
-  const generation = ++messageListGeneration;
-  document.getElementById('message-send').textContent = 'Send message';
-  targetSelect.replaceChildren(new Option('Loading recent bot messages…', ''));
-  targetSelect.disabled = true;
-  if (!channelId) {
-    targetSelect.replaceChildren(new Option('Send a new message', ''));
-    targetSelect.disabled = false;
-    statusElement.textContent = 'Choose a channel, then create a message or select an existing bot message to edit.';
-    return;
-  }
-  try {
-    const result = await window.hoedown.getBotMessages(channelId);
-    if (generation !== messageListGeneration) return;
-    if (!result.ok) throw new Error(result.error || 'Could not load recent bot messages.');
-    targetSelect.replaceChildren(
-      new Option('Send a new message', ''),
-      ...result.messages.map((message) => new Option(message.label, message.id))
-    );
-    statusElement.textContent = result.messages.length
-      ? 'Choose a recent bot message to edit, or leave the selection on “Send a new message”.'
-      : 'No recent bot messages were found in this channel; a new message can still be sent.';
-  } catch (error) {
-    if (generation === messageListGeneration) {
-      targetSelect.replaceChildren(new Option('Send a new message', ''));
-      statusElement.textContent = error.message || 'Could not load recent bot messages.';
-    }
-  } finally {
-    if (generation === messageListGeneration) targetSelect.disabled = false;
+function renderMessageChannels(channels, selectedId = '') {
+  const channelSelect = document.getElementById('message-channel');
+  channelSelect.replaceChildren(
+    new Option('Choose a text channel…', ''),
+    ...channels.map((channel) => new Option(channel.name, channel.id))
+  );
+  if (selectedId && channels.some((channel) => channel.id === selectedId)) {
+    channelSelect.value = selectedId;
   }
 }
 
+function updateMessageSendButton() {
+  const action = document.getElementById('message-action').value;
+  const isEditing = action === 'edit';
+  document.getElementById('message-send').textContent =
+    isEditing ? 'Update message' : 'Send message';
+  document.getElementById('message-edit-summary').hidden = !isEditing || !selectedMessageId;
+  document.getElementById('message-edit-summary').textContent = selectedMessageId
+    ? `Editing message ${selectedMessageId}`
+    : '';
+  document.getElementById('message-change-id').hidden = !isEditing || !selectedMessageId;
+  document.getElementById('message-send').disabled =
+    messageComposerBusy || !document.getElementById('message-channel').value;
+}
+
+function openMessageIdDialog() {
+  const idDialog = document.getElementById('message-id-dialog');
+  document.getElementById('message-id-input').value = selectedMessageId;
+  document.getElementById('message-id-status').textContent = '';
+  messageIdBeforeDialog = selectedMessageId;
+  if (!idDialog.open) idDialog.showModal();
+  document.getElementById('message-id-input').focus();
+}
+
+function cancelMessageIdDialog() {
+  document.getElementById('message-id-dialog').close();
+  selectedMessageId = messageIdBeforeDialog;
+  if (!selectedMessageId) document.getElementById('message-action').value = 'send';
+  updateMessageSendButton();
+}
+
 document.getElementById('message-button').addEventListener('click', async () => {
+  if (messageComposerBusy) return;
   const dialog = document.getElementById('message-compose-dialog');
   const statusElement = document.getElementById('message-compose-status');
   const channelSelect = document.getElementById('message-channel');
-  const targetSelect = document.getElementById('message-target');
+  const actionSelect = document.getElementById('message-action');
   const sendButton = document.getElementById('message-send');
+  const addChannelButton = document.getElementById('message-add-channel');
   document.getElementById('message-title').value = '';
   document.getElementById('message-description').value = '';
   document.getElementById('message-color').value = 'Gray';
   document.getElementById('message-role-search').value = '';
   document.getElementById('message-images').value = '';
   document.getElementById('message-text-file').value = '';
-  document.getElementById('message-confirmation').value = '';
-  document.getElementById('message-manual-id').value = '';
   document.getElementById('message-role-options').replaceChildren();
+  selectedMessageId = '';
+  messageIdBeforeDialog = '';
+  actionSelect.value = 'send';
   channelSelect.replaceChildren(new Option('Loading channels…', ''));
   channelSelect.disabled = true;
-  targetSelect.replaceChildren(new Option('Send a new message', ''));
-  targetSelect.disabled = true;
+  addChannelButton.disabled = true;
   sendButton.textContent = 'Send message';
   statusElement.textContent = 'Loading available channels and roles…';
   if (!dialog.open) dialog.showModal();
@@ -5663,13 +5665,10 @@ document.getElementById('message-button').addEventListener('click', async () => 
     const result = await window.hoedown.getMessageComposerOptions();
     if (!result.ok) throw new Error(result.error || 'Could not load message options.');
     messageComposerOptions = result;
-    channelSelect.replaceChildren(
-      new Option('Choose a text channel…', ''),
-      ...result.channels.map((channel) => new Option(channel.name, channel.id))
-    );
+    renderMessageChannels(result.channels);
     renderMessageRoleOptions(result.roles);
     statusElement.textContent = result.channels.length
-      ? 'Choose a channel, then create a message or select one of the bot’s recent messages to edit.'
+      ? 'Choose a target channel and whether to send a new message or edit an existing one.'
       : 'The bot could not find any available text channels.';
   } catch (error) {
     messageComposerOptions = null;
@@ -5678,31 +5677,111 @@ document.getElementById('message-button').addEventListener('click', async () => 
   } finally {
     messageComposerBusy = false;
     channelSelect.disabled = !messageComposerOptions?.channels.length;
-    targetSelect.disabled = false;
+    addChannelButton.disabled = !messageComposerOptions;
     updateMessageSendButton();
   }
 });
 
+document.getElementById('message-add-channel').addEventListener('click', () => {
+  if (messageComposerBusy || !messageComposerOptions) return;
+  document.getElementById('message-channel-name').value = '';
+  document.getElementById('message-channel-id').value = '';
+  document.getElementById('message-add-channel-status').textContent = '';
+  document.getElementById('message-add-channel-dialog').showModal();
+  document.getElementById('message-channel-name').focus();
+});
+document.getElementById('message-add-channel-save').addEventListener('click', async () => {
+  if (messageComposerBusy) return;
+  const nameInput = document.getElementById('message-channel-name');
+  const idInput = document.getElementById('message-channel-id');
+  const statusElement = document.getElementById('message-add-channel-status');
+  const saveButton = document.getElementById('message-add-channel-save');
+  const cancelButton = document.getElementById('message-add-channel-cancel');
+  const name = nameInput.value.trim();
+  const channelId = idInput.value.trim();
+  if (!name || name.length > 100) {
+    statusElement.textContent = 'Enter a channel name of up to 100 characters.';
+    nameInput.focus();
+    return;
+  }
+  if (!/^\d{17,20}$/.test(channelId)) {
+    statusElement.textContent = 'Enter a valid Discord channel ID.';
+    idInput.focus();
+    return;
+  }
+
+  messageComposerBusy = true;
+  saveButton.disabled = true;
+  cancelButton.disabled = true;
+  document.getElementById('message-channel').disabled = true;
+  document.getElementById('message-action').disabled = true;
+  statusElement.textContent = 'Validating and saving the channel…';
+  try {
+    const result = await window.hoedown.addMessageChannel({ name, channelId });
+    if (!result.ok) throw new Error(result.error || 'Could not add the target channel.');
+    if (!result.channel || result.channel.id !== channelId ||
+        typeof result.channel.name !== 'string') {
+      throw new Error('The service returned invalid channel data.');
+    }
+    const channelsById = new Map(
+      messageComposerOptions.channels.map((channel) => [channel.id, channel])
+    );
+    channelsById.set(result.channel.id, result.channel);
+    const channels = [...channelsById.values()]
+      .sort((left, right) => left.name.localeCompare(right.name));
+    messageComposerOptions = { ...messageComposerOptions, channels };
+    renderMessageChannels(channels, result.channel.id);
+    document.getElementById('message-compose-status').textContent =
+      `${result.channel.name} was saved to the Admin database and selected.`;
+    document.getElementById('message-add-channel-dialog').close();
+    updateMessageSendButton();
+  } catch (error) {
+    statusElement.textContent = error.message || 'Could not add the target channel.';
+  } finally {
+    messageComposerBusy = false;
+    saveButton.disabled = false;
+    cancelButton.disabled = false;
+    document.getElementById('message-channel').disabled =
+      !messageComposerOptions?.channels.length;
+    document.getElementById('message-action').disabled = false;
+    document.getElementById('message-add-channel').disabled = !messageComposerOptions;
+    updateMessageSendButton();
+  }
+});
+document.getElementById('message-add-channel-cancel').addEventListener('click', () => {
+  document.getElementById('message-add-channel-dialog').close();
+});
+document.getElementById('message-add-channel-dialog').addEventListener('cancel', (event) => {
+  if (messageComposerBusy) event.preventDefault();
+});
+
 document.getElementById('message-channel').addEventListener('change', () => {
-  document.getElementById('message-manual-id').value = '';
-  document.getElementById('message-compose-status').textContent =
-    'Loading recent bot messages for this channel…';
-  void loadBotMessageOptions();
   updateMessageSendButton();
 });
-document.getElementById('message-target').addEventListener('change', (event) => {
-  document.getElementById('message-manual-id').value = '';
-  document.getElementById('message-send').textContent =
-    event.currentTarget.value ? 'Update message' : 'Send message';
+document.getElementById('message-action').addEventListener('change', (event) => {
+  selectedMessageId = '';
+  updateMessageSendButton();
+  if (event.currentTarget.value === 'edit') openMessageIdDialog();
 });
-document.getElementById('message-manual-id').addEventListener('input', (event) => {
-  if (event.currentTarget.value.trim()) {
-    document.getElementById('message-target').value = '';
+document.getElementById('message-change-id').addEventListener('click', openMessageIdDialog);
+document.getElementById('message-id-apply').addEventListener('click', () => {
+  const idInput = document.getElementById('message-id-input');
+  const messageId = idInput.value.trim();
+  if (!/^\d{17,20}$/.test(messageId)) {
+    document.getElementById('message-id-status').textContent = 'Enter a valid Discord message ID.';
+    idInput.focus();
+    return;
   }
-  document.getElementById('message-send').textContent =
-    event.currentTarget.value.trim() ? 'Update message' : 'Send message';
+  selectedMessageId = messageId;
+  messageIdBeforeDialog = messageId;
+  document.getElementById('message-id-dialog').close();
+  updateMessageSendButton();
 });
-document.getElementById('message-confirmation').addEventListener('input', updateMessageSendButton);
+document.getElementById('message-id-cancel').addEventListener('click', cancelMessageIdDialog);
+document.getElementById('message-id-dialog').addEventListener('cancel', (event) => {
+  event.preventDefault();
+  cancelMessageIdDialog();
+});
 document.getElementById('message-role-search').addEventListener('input', (event) => {
   const query = event.currentTarget.value.trim().toLowerCase();
   document.querySelectorAll('#message-role-options label').forEach((label) => {
@@ -5717,8 +5796,7 @@ document.getElementById('message-send').addEventListener('click', async () => {
   const sendButton = document.getElementById('message-send');
   const closeButton = document.getElementById('message-close');
   const channelSelect = document.getElementById('message-channel');
-  const targetSelect = document.getElementById('message-target');
-  const manualIdInput = document.getElementById('message-manual-id');
+  const actionSelect = document.getElementById('message-action');
   const imageInput = document.getElementById('message-images');
   const textInput = document.getElementById('message-text-file');
   const images = [...imageInput.files];
@@ -5735,15 +5813,14 @@ document.getElementById('message-send').addEventListener('click', async () => {
     statusElement.textContent = 'Choose a .txt file up to 1 MB.';
     return;
   }
-  if (!channelSelect.value ||
-      document.getElementById('message-confirmation').value.trim().toUpperCase() !== 'SEND') {
-    statusElement.textContent = 'Choose a channel and type SEND to confirm.';
+  if (!channelSelect.value) {
+    statusElement.textContent = 'Choose a target channel.';
     return;
   }
-  const manualMessageId = manualIdInput.value.trim();
-  if (manualMessageId && !/^\d{17,20}$/.test(manualMessageId)) {
-    statusElement.textContent = 'Enter a valid Discord message ID.';
-    manualIdInput.focus();
+  const isEditing = actionSelect.value === 'edit';
+  if (isEditing && !/^\d{17,20}$/.test(selectedMessageId)) {
+    statusElement.textContent = 'Enter a message ID to edit.';
+    openMessageIdDialog();
     return;
   }
 
@@ -5751,8 +5828,8 @@ document.getElementById('message-send').addEventListener('click', async () => {
   sendButton.disabled = true;
   closeButton.disabled = true;
   channelSelect.disabled = true;
-  targetSelect.disabled = true;
-  statusElement.textContent = targetSelect.value
+  actionSelect.disabled = true;
+  statusElement.textContent = isEditing
     ? 'Updating the bot message…'
     : 'Sending the bot message…';
   try {
@@ -5762,31 +5839,24 @@ document.getElementById('message-send').addEventListener('click', async () => {
     })));
     const result = await window.hoedown.sendBotMessage({
       channelId: channelSelect.value,
-      messageId: manualMessageId || targetSelect.value,
+      messageId: isEditing ? selectedMessageId : '',
       title: document.getElementById('message-title').value,
       description: document.getElementById('message-description').value,
       color: document.getElementById('message-color').value,
       roleIds: [...document.querySelectorAll('#message-role-options input:checked')]
         .map((checkbox) => checkbox.value),
       imageFiles,
-      txtFileContent: textFile ? await textFile.text() : '',
-      confirmation: document.getElementById('message-confirmation').value
+      txtFileContent: textFile ? await textFile.text() : ''
     });
     if (!result.ok) throw new Error(result.error || 'Could not process the bot message.');
     const operationMessage =
       `Message ${result.edited ? 'updated' : 'sent'} successfully. Message ID: ${result.messageId}`;
     imageInput.value = '';
     textInput.value = '';
-    document.getElementById('message-confirmation').value = '';
-    await loadBotMessageOptions();
     if (result.edited) {
-      if ([...targetSelect.options].some((option) => option.value === result.messageId)) {
-        targetSelect.value = result.messageId;
-      } else {
-        manualIdInput.value = result.messageId;
-      }
-      sendButton.textContent = 'Update message';
+      selectedMessageId = result.messageId;
     }
+    updateMessageSendButton();
     statusElement.textContent = operationMessage;
   } catch (error) {
     statusElement.textContent = error.message || 'Could not process the bot message.';
@@ -5794,7 +5864,7 @@ document.getElementById('message-send').addEventListener('click', async () => {
     messageComposerBusy = false;
     closeButton.disabled = false;
     channelSelect.disabled = !messageComposerOptions?.channels.length;
-    targetSelect.disabled = false;
+    actionSelect.disabled = false;
     updateMessageSendButton();
     if (!dialog.open) dialog.close();
   }

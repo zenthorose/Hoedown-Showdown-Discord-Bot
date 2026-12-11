@@ -919,7 +919,8 @@ function createApp({
   createInvite: createInviteAction,
   deleteInvite: deleteInviteAction,
   getMessageComposerOptions,
-  getBotMessages,
+  messageChannels,
+  validateMessageChannel,
   sendBotMessage,
   invites,
   memberJoinHistory,
@@ -8410,35 +8411,56 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
             typeof role.name !== 'string')) {
         throw new Error('The message composer returned invalid channel or role options.');
       }
+      const savedChannels = messageChannels
+        ? await messageChannels.find({}).toArray()
+        : [];
+      if (savedChannels.some((channel) =>
+        !channel || !MEMBER_ID_PATTERN.test(channel._id || '') ||
+        typeof channel.name !== 'string' || !channel.name.trim())) {
+        throw new Error('The saved message channel list contains invalid data.');
+      }
+      const channelsById = new Map(options.channels.map((channel) => [channel.id, channel]));
+      for (const channel of savedChannels) {
+        channelsById.set(channel._id, { id: channel._id, name: channel.name });
+      }
       res.set('Cache-Control', 'private, no-store');
-      return res.status(200).json(options);
+      return res.status(200).json({
+        ...options,
+        channels: [...channelsById.values()]
+          .sort((left, right) => left.name.localeCompare(right.name))
+      });
     } catch (error) {
       return sendError(res, error, 'Message composer options lookup failed:');
     }
   });
 
-  app.get('/api/messages/channels/:channelId/bot-messages', limited(60), async (req, res) => {
+  app.post('/api/messages/channels', limited(20), async (req, res) => {
     try {
       const session = await readMessageStaffSession(req, res);
       if (!session) return;
-      const { channelId } = req.params;
-      if (!MEMBER_ID_PATTERN.test(channelId || '')) {
-        return res.status(400).json({ error: 'Choose a valid text channel.' });
+      if (!messageChannels || typeof validateMessageChannel !== 'function') {
+        return res.status(503).json({ error: 'Adding message channels is not configured.' });
       }
-      if (typeof getBotMessages !== 'function') {
-        return res.status(503).json({ error: 'Message selection is not configured.' });
+      const { name, channelId } = req.body || {};
+      if (typeof name !== 'string' || !name.trim() || name.trim().length > 100 ||
+          /[\u0000-\u001f\u007f]/.test(name) ||
+          typeof channelId !== 'string' || !MEMBER_ID_PATTERN.test(channelId)) {
+        return res.status(400).json({ error: 'Enter a channel name and valid Discord channel ID.' });
       }
-      const messages = await getBotMessages(channelId);
-      if (!Array.isArray(messages) || messages.length > 100 ||
-          messages.some((message) =>
-            !message || !MEMBER_ID_PATTERN.test(message.id || '') ||
-            typeof message.label !== 'string')) {
-        throw new Error('The message selector returned invalid messages.');
-      }
+      await validateMessageChannel(channelId);
+      const normalizedName = name.trim();
+      await messageChannels.updateOne(
+        { _id: channelId },
+        { $set: { name: normalizedName } },
+        { upsert: true }
+      );
       res.set('Cache-Control', 'private, no-store');
-      return res.status(200).json({ messages });
+      return res.status(200).json({ channel: { id: channelId, name: normalizedName } });
     } catch (error) {
-      return sendError(res, error, 'Bot message lookup failed:');
+      if ([400, 404].includes(error.statusCode)) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      return sendError(res, error, 'Adding a message target channel failed:');
     }
   });
 
@@ -8467,12 +8489,8 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         color = 'Gray',
         roleIds = [],
         imageFiles = [],
-        txtFileContent = '',
-        confirmation = ''
+        txtFileContent = ''
       } = body;
-      if (typeof confirmation !== 'string' || confirmation.trim().toUpperCase() !== 'SEND') {
-        return res.status(400).json({ error: 'Type SEND to confirm this message.' });
-      }
       if (!MEMBER_ID_PATTERN.test(channelId || '') ||
           (messageId !== '' && !MEMBER_ID_PATTERN.test(messageId)) ||
           typeof title !== 'string' || title.length > 256 ||
@@ -9756,6 +9774,7 @@ async function createRuntime({
     const bingoCardDelays = gamesDatabase.collection('BingoCardDelays');
     const devices = database.collection('userDevices');
     const audit = database.collection('adminAudit');
+    const messageChannels = database.collection('messageChannels');
     const adminPasskeyCredentials = database.collection('adminPasskeyCredentials');
     const adminPasskeyChallenges = database.collection('adminPasskeyChallenges');
     const adminPasskeyTickets = database.collection('adminPasskeyTickets');
@@ -10593,24 +10612,6 @@ async function createRuntime({
         };
       }
       : null;
-    const getBotMessages = discordClient && discordGuildId
-      ? async (channelId) => {
-        const { channel } = await fetchMessageTextChannel(channelId, 'load bot messages');
-        const messages = await channel.messages.fetch({ limit: 100 });
-        return [...messages.values()]
-          .filter((message) => message.author.id === discordClient.user.id)
-          .map((message) => {
-            const preview = message.embeds[0]?.title ||
-              message.content.replace(/<@&\d{17,20}>/g, '@role') ||
-              message.embeds[0]?.description ||
-              '(no text)';
-            return {
-              id: message.id,
-              label: `${preview.replace(/\s+/g, ' ').trim().slice(0, 100)} · ${message.id}`
-            };
-          });
-      }
-      : null;
     const sendBotMessage = discordClient && discordGuildId
       ? async ({
         channelId,
@@ -11084,7 +11085,10 @@ async function createRuntime({
       createInvite: createInviteAction,
       deleteInvite: deleteInviteAction,
       getMessageComposerOptions,
-      getBotMessages,
+      messageChannels,
+      validateMessageChannel: discordClient && discordGuildId
+        ? async (channelId) => fetchMessageTextChannel(channelId, 'validate a message target channel')
+        : null,
       sendBotMessage,
       invites: hoedownDatabase?.collection('Invites'),
       memberJoinHistory,

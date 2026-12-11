@@ -201,15 +201,29 @@ test('renderer DOM references and member message, invite, and password reset UI 
   assert.ok(html.indexOf('id="invite-button"') < html.indexOf('id="refresh-members"'));
   assert.ok(html.includes('id="message-compose-dialog"'));
   assert.ok(html.includes('id="message-channel"'));
-  assert.ok(html.includes('id="message-target"'));
-  assert.ok(html.includes('id="message-manual-id"'));
+  assert.ok(html.includes('id="message-add-channel"'));
+  assert.ok(html.includes('id="message-add-channel-dialog"'));
+  assert.ok(html.includes('id="message-channel-name"'));
+  assert.ok(html.includes('id="message-channel-id"'));
+  assert.ok(html.includes('id="message-add-channel-save"'));
+  assert.ok(html.includes('id="message-action"'));
+  assert.match(html, /option value="send" selected>Send a new message<\/option>/);
+  assert.match(html, /option value="edit">Edit a message<\/option>/);
+  assert.ok(html.includes('id="message-id-dialog"'));
+  assert.ok(html.includes('id="message-id-input"'));
+  assert.ok(html.includes('id="message-id-apply"'));
+  assert.ok(html.includes('id="message-id-cancel"'));
   assert.ok(html.includes('id="message-role-options"'));
   assert.ok(html.includes('id="message-images"'));
   assert.ok(html.includes('id="message-text-file"'));
-  assert.ok(html.includes('id="message-confirmation"'));
+  assert.doesNotMatch(html, /id="message-confirmation"/);
+  assert.doesNotMatch(renderer, /message-confirmation|confirmation: 'SEND'/);
   assert.match(renderer, /window\.hoedown\.sendBotMessage/);
+  assert.match(renderer, /window\.hoedown\.addMessageChannel/);
   assert.match(preload, /sendBotMessage:/);
+  assert.match(preload, /addMessageChannel:/);
   assert.match(main, /messages:send/);
+  assert.match(main, /messages:add-channel/);
   assert.match(renderer, /row\.dataset\.search = \[\s*username,\s*nickname,\s*discordId,\s*region,\s*steamId,\s*streamLink\s*\]\.join\(' '\)\.toLowerCase\(\)/);
   for (const id of [
     'bingo-history-dialog',

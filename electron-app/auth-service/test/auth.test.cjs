@@ -421,6 +421,7 @@ async function withServer(run, options = {}) {
   const invites = new MemoryCollection(options.inviteDocuments || []);
   const memberJoinHistory = new MemoryCollection(options.memberJoinRecords || []);
   const botSettings = new MemoryCollection(options.botSettingsDocuments || []);
+  const messageChannels = new MemoryCollection(options.messageChannelDocuments || []);
   const members = new MemoryCollection(options.memberRecords || [{
     _id: '123456789012345678',
     discordId: '123456789012345678',
@@ -492,6 +493,7 @@ async function withServer(run, options = {}) {
     deleteInvite: options.deleteInvite,
     invites,
     memberJoinHistory,
+    messageChannels,
     discordGuildId: options.discordGuildId,
     jwtSecret,
     adminApiKey: 'test-admin-key-that-is-at-least-thirty-two-characters',
@@ -521,7 +523,7 @@ async function withServer(run, options = {}) {
     listTempVcChannels: options.listTempVcChannels,
     grantTempVcAccess: options.grantTempVcAccess,
     getMessageComposerOptions: options.getMessageComposerOptions,
-    getBotMessages: options.getBotMessages,
+    validateMessageChannel: options.validateMessageChannel,
     sendBotMessage: options.sendBotMessage,
     getHoedownResetImpact: options.getHoedownResetImpact,
     performHoedownReset: options.performHoedownReset,
@@ -556,6 +558,7 @@ async function withServer(run, options = {}) {
       audit,
       invites,
       botSettings,
+      messageChannels,
       members,
       pastHoedownTeams,
       badges,
@@ -5051,16 +5054,17 @@ test('Rounds opt-in removal requires staff and removes reactions for a selected 
   });
 });
 
-test('Team App message tool requires staff and validates bot-message requests', async () => {
+test('Team App message tool requires staff and validates bot-message requests without typed confirmation', async () => {
   let allowed = false;
   const operations = [];
+  const validatedChannels = [];
   const png = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/nZcAAAAASUVORK5CYII=',
     'base64'
   );
   const channelId = '234567890123456789';
   const roleId = '345678901234567890';
-  await withServer(async ({ baseUrl, password }) => {
+  await withServer(async ({ baseUrl, password, messageChannels }) => {
     const unauthenticated = await fetch(`${baseUrl}/api/messages/options`);
     assert.equal(unauthenticated.status, 401);
 
@@ -5079,6 +5083,13 @@ test('Team App message tool requires staff and validates bot-message requests', 
     const denied = await fetch(`${baseUrl}/api/messages/options`, { headers });
     assert.equal(denied.status, 403);
     assert.deepEqual(operations, []);
+    const deniedAdd = await fetch(`${baseUrl}/api/messages/channels`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'extra', channelId: '678901234567890123' })
+    });
+    assert.equal(deniedAdd.status, 403);
+    assert.deepEqual(validatedChannels, []);
 
     allowed = true;
     const options = await fetch(`${baseUrl}/api/messages/options`, { headers });
@@ -5089,14 +5100,31 @@ test('Team App message tool requires staff and validates bot-message requests', 
       roles: [{ id: roleId, name: 'Hoedown Staff' }]
     });
 
-    const recent = await fetch(
-      `${baseUrl}/api/messages/channels/${channelId}/bot-messages`,
-      { headers }
-    );
-    assert.equal(recent.status, 200);
-    assert.deepEqual(await recent.json(), {
-      messages: [{ id: '456789012345678901', label: 'Announcement · 456789012345678901' }]
+    const invalidAdd = await fetch(`${baseUrl}/api/messages/channels`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'extra', channelId: 'invalid' })
     });
+    assert.equal(invalidAdd.status, 400);
+    assert.deepEqual(validatedChannels, []);
+
+    const addedChannelId = '678901234567890123';
+    const added = await fetch(`${baseUrl}/api/messages/channels`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'extra', channelId: addedChannelId })
+    });
+    assert.equal(added.status, 200);
+    assert.deepEqual(await added.json(), {
+      channel: { id: addedChannelId, name: 'extra' }
+    });
+    assert.deepEqual(validatedChannels, [addedChannelId]);
+    assert.deepEqual(messageChannels.items, [{ _id: addedChannelId, name: 'extra' }]);
+    const refreshedOptions = await fetch(`${baseUrl}/api/messages/options`, { headers });
+    assert.deepEqual((await refreshedOptions.json()).channels, [
+      { id: channelId, name: 'announcements' },
+      { id: addedChannelId, name: 'extra' }
+    ]);
 
     const send = async (body) => fetch(`${baseUrl}/api/messages`, {
       method: 'POST',
@@ -5106,16 +5134,8 @@ test('Team App message tool requires staff and validates bot-message requests', 
       },
       body: JSON.stringify(body)
     });
-    const invalidConfirmation = await send({
-      channelId,
-      confirmation: 'NO'
-    });
-    assert.equal(invalidConfirmation.status, 400);
-    assert.deepEqual(operations, []);
-
     const invalidRole = await send({
       channelId,
-      confirmation: 'SEND',
       roleIds: ['not-a-role']
     });
     assert.equal(invalidRole.status, 400);
@@ -5123,7 +5143,6 @@ test('Team App message tool requires staff and validates bot-message requests', 
 
     const invalidImage = await send({
       channelId,
-      confirmation: 'SEND',
       imageFiles: [{
         name: 'not-an-image.png',
         contentType: 'image/png',
@@ -5144,8 +5163,7 @@ test('Team App message tool requires staff and validates bot-message requests', 
         contentType: 'image/png',
         base64: png.toString('base64')
       }],
-      txtFileContent: 'Extra details',
-      confirmation: 'send'
+      txtFileContent: 'Extra details'
     });
     assert.equal(created.status, 200);
     assert.deepEqual(await created.json(), {
@@ -5163,8 +5181,7 @@ test('Team App message tool requires staff and validates bot-message requests', 
       color: 'Gray',
       roleIds: [],
       imageFiles: [],
-      txtFileContent: '',
-      confirmation: 'SEND'
+      txtFileContent: ''
     });
     assert.equal(edited.status, 200);
     assert.deepEqual(await edited.json(), {
@@ -5175,14 +5192,13 @@ test('Team App message tool requires staff and validates bot-message requests', 
   }, {
     discordId: '123456789012345678',
     canGrabRoundReactions: async () => allowed,
+    validateMessageChannel: async (id) => {
+      validatedChannels.push(id);
+    },
     getMessageComposerOptions: async () => ({
       channels: [{ id: channelId, name: 'announcements' }],
       roles: [{ id: roleId, name: 'Hoedown Staff' }]
     }),
-    getBotMessages: async () => [{
-      id: '456789012345678901',
-      label: 'Announcement · 456789012345678901'
-    }],
     sendBotMessage: async (input) => {
       operations.push(input);
       return {
