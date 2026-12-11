@@ -5667,9 +5667,12 @@ document.getElementById('message-button').addEventListener('click', async () => 
     messageComposerOptions = result;
     renderMessageChannels(result.channels);
     renderMessageRoleOptions(result.roles);
-    statusElement.textContent = result.channels.length
+    const defaultStatus = result.channels.length
       ? 'Choose a target channel and whether to send a new message or edit an existing one.'
       : 'The bot could not find any available text channels.';
+    statusElement.textContent = result.warning
+      ? `${result.warning}${result.channels.length ? '' : ' Use Add Channel to add a saved target.'}`
+      : defaultStatus;
   } catch (error) {
     messageComposerOptions = null;
     channelSelect.replaceChildren(new Option('Channels unavailable', ''));

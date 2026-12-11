@@ -8405,26 +8405,37 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     try {
       const session = await readMessageStaffSession(req, res);
       if (!session) return;
-      if (typeof getMessageComposerOptions !== 'function') {
-        return res.status(503).json({ error: 'The message tool is not configured.' });
+      if (!messageChannels) {
+        return res.status(503).json({ error: 'Saved message channels are not configured.' });
       }
-      const options = await getMessageComposerOptions();
-      if (!options || !Array.isArray(options.channels) || !Array.isArray(options.roles) ||
-          options.channels.some((channel) =>
-            !channel || !MEMBER_ID_PATTERN.test(channel.id || '') ||
-            typeof channel.name !== 'string') ||
-          options.roles.some((role) =>
-            !role || !MEMBER_ID_PATTERN.test(role.id || '') ||
-            typeof role.name !== 'string')) {
-        throw new Error('The message composer returned invalid channel or role options.');
-      }
-      const savedChannels = messageChannels
-        ? await messageChannels.find({}).toArray()
-        : [];
+      const savedChannels = await messageChannels.find({}).toArray();
       if (savedChannels.some((channel) =>
         !channel || !MEMBER_ID_PATTERN.test(channel._id || '') ||
         typeof channel.name !== 'string' || !channel.name.trim())) {
         throw new Error('The saved message channel list contains invalid data.');
+      }
+      let options = { channels: [], roles: [] };
+      let warning = '';
+      if (typeof getMessageComposerOptions === 'function') {
+        try {
+          const liveOptions = await getMessageComposerOptions();
+          if (!liveOptions || !Array.isArray(liveOptions.channels) ||
+              !Array.isArray(liveOptions.roles) ||
+              liveOptions.channels.some((channel) =>
+                !channel || !MEMBER_ID_PATTERN.test(channel.id || '') ||
+                typeof channel.name !== 'string') ||
+              liveOptions.roles.some((role) =>
+                !role || !MEMBER_ID_PATTERN.test(role.id || '') ||
+                typeof role.name !== 'string')) {
+            throw new Error('The message composer returned invalid channel or role options.');
+          }
+          options = liveOptions;
+        } catch (error) {
+          console.error('Message composer live options lookup failed:', error);
+          warning = 'Live Discord channels and roles could not be loaded. Saved channels are shown; role mentions may be unavailable.';
+        }
+      } else {
+        warning = 'Live Discord channels and roles are not configured. Saved channels are shown.';
       }
       const channelsById = new Map(options.channels.map((channel) => [channel.id, channel]));
       for (const channel of savedChannels) {
@@ -8434,12 +8445,10 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       return res.status(200).json({
         ...options,
         channels: [...channelsById.values()]
-          .sort((left, right) => left.name.localeCompare(right.name))
+          .sort((left, right) => left.name.localeCompare(right.name)),
+        warning
       });
     } catch (error) {
-      if (error.statusCode === 503 && typeof error.message === 'string') {
-        return res.status(503).json({ error: error.message });
-      }
       return sendError(res, error, 'Message composer options lookup failed:');
     }
   });

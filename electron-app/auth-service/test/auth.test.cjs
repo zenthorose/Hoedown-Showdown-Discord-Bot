@@ -5102,8 +5102,11 @@ test('Team App message tool requires staff and validates bot-message requests wi
     allowed = true;
     optionsUnavailable = true;
     const unavailableOptions = await fetch(`${baseUrl}/api/messages/options`, { headers });
-    assert.equal(unavailableOptions.status, 503);
-    assert.match((await unavailableOptions.json()).error, /bot is not ready to load message options/);
+    assert.equal(unavailableOptions.status, 200);
+    const unavailableResult = await unavailableOptions.json();
+    assert.deepEqual(unavailableResult.channels, []);
+    assert.deepEqual(unavailableResult.roles, []);
+    assert.match(unavailableResult.warning, /Live Discord channels and roles could not be loaded/);
     optionsUnavailable = false;
 
     const options = await fetch(`${baseUrl}/api/messages/options`, { headers });
@@ -5111,7 +5114,8 @@ test('Team App message tool requires staff and validates bot-message requests wi
     assert.equal(options.headers.get('cache-control'), 'private, no-store');
     assert.deepEqual(await options.json(), {
       channels: [{ id: channelId, name: 'announcements' }],
-      roles: [{ id: roleId, name: 'Hoedown Staff' }]
+      roles: [{ id: roleId, name: 'Hoedown Staff' }],
+      warning: ''
     });
 
     const invalidLookup = await fetch(`${baseUrl}/api/messages/channels/not-a-channel`, { headers });
@@ -5154,6 +5158,16 @@ test('Team App message tool requires staff and validates bot-message requests wi
       { id: channelId, name: 'announcements' },
       { id: addedChannelId, name: 'Needed Bot Updates' }
     ]);
+    optionsUnavailable = true;
+    const savedOptions = await fetch(`${baseUrl}/api/messages/options`, { headers });
+    assert.equal(savedOptions.status, 200);
+    const savedOptionsResult = await savedOptions.json();
+    assert.deepEqual(savedOptionsResult.channels, [
+      { id: addedChannelId, name: 'Needed Bot Updates' }
+    ]);
+    assert.deepEqual(savedOptionsResult.roles, []);
+    assert.match(savedOptionsResult.warning, /Saved channels are shown/);
+    optionsUnavailable = false;
 
     const send = async (body) => fetch(`${baseUrl}/api/messages`, {
       method: 'POST',
