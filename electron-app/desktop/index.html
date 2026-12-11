@@ -215,15 +215,13 @@
                     Badge name
                     <input id="badge-create-name" maxlength="64" required>
                   </label>
-                  <label>
-                    Badge emoji
+                  <label class="badge-emoji-field">
+                    <span class="badge-emoji-label">
+                      <span>Badge emoji</span>
+                      <a id="badge-emojipedia-link" href="https://emojipedia.org/" target="_blank" rel="noopener noreferrer">Browse Emojipedia for an emoji</a>
+                    </span>
                     <input id="badge-create-emoji" maxlength="16" placeholder="Optional, e.g. ⭐">
                   </label>
-                  <p class="badge-emoji-help muted">
-                    The first emoji badge awarded is temporarily shown before the member’s Discord nickname.
-                    If the combined nickname exceeds 32 characters, it is left unchanged. Members will be able to
-                    choose a badge to display later.
-                  </p>
                   <label>
                     Description
                     <textarea id="badge-create-description" maxlength="500" rows="3"></textarea>

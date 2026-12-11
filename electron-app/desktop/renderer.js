@@ -5682,6 +5682,13 @@ document.getElementById('message-button').addEventListener('click', async () => 
   }
 });
 
+document.getElementById('badge-emojipedia-link').addEventListener('click', (event) => {
+  event.preventDefault();
+  void window.hoedown.openExternalUrl(event.currentTarget.href).catch((error) => {
+    showStatus(error.message || 'Could not open Emojipedia.');
+  });
+});
+
 document.getElementById('message-add-channel').addEventListener('click', () => {
   if (messageComposerBusy) return;
   document.getElementById('message-channel-name').value = '';

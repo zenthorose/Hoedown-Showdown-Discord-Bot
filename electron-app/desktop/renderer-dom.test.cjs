@@ -146,6 +146,10 @@ test('renderer DOM references and member message, invite, and password reset UI 
   assert.match(styles, /\.badge-card-actions \.badge-delete-button \{ background: #a63f3b; \}/);
   assert.match(renderer, /document\.getElementById\('badge-catalog-count'\)\.textContent =\s*`\$\{badgeRecords\.length\}/);
   assert.ok(html.includes('id="badge-create-emoji"'));
+  assert.ok(html.includes('id="badge-emojipedia-link"'));
+  assert.match(html, /class="badge-emoji-label"[\s\S]*?Badge emoji[\s\S]*?Browse Emojipedia for an emoji/);
+  assert.match(html, /href="https:\/\/emojipedia\.org\/" target="_blank" rel="noopener noreferrer">Browse Emojipedia for an emoji<\/a>/);
+  assert.match(renderer, /badge-emojipedia-link'\)\.addEventListener\('click'[\s\S]*?event\.preventDefault\(\)[\s\S]*?window\.hoedown\.openExternalUrl/);
   assert.match(renderer, /emojiInput\.name = 'emoji'/);
   assert.match(renderer, /badge\.emoji \? `\$\{badge\.emoji\} ` : ''/);
   assert.match(main, /ipcMain\.handle\('badges:create'[\s\S]*?emoji: input\.emoji\.trim\(\)/);

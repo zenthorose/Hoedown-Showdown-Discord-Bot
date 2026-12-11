@@ -8485,11 +8485,19 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         throw new Error('The Discord bot returned invalid channel data.');
       }
       const name = formatMessageChannelName(channel.name);
-      await messageChannels.updateOne(
+      const writeResult = await messageChannels.updateOne(
         { _id: channelId },
         { $set: { name } },
         { upsert: true }
       );
+      if (!writeResult || writeResult.acknowledged === false ||
+          (!writeResult.matchedCount && !writeResult.upsertedCount)) {
+        throw new Error('MongoDB did not confirm saving the message channel.');
+      }
+      const savedChannel = await messageChannels.findOne({ _id: channelId });
+      if (!savedChannel || savedChannel.name !== name) {
+        throw new Error('The saved message channel could not be verified.');
+      }
       res.set('Cache-Control', 'private, no-store');
       return res.status(200).json({ channel: { id: channelId, name } });
     } catch (error) {
