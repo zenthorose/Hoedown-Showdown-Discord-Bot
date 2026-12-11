@@ -11,9 +11,29 @@ Mark an item complete only after verifying it and recording the evidence.
 
 - [ ] Inventory app data and data flows: identify sensitive data, where it is
   stored or transmitted, who can access it, and how long it is retained.
+  Initial evidence (2026-12-11): `README.md` and `electron-app/README.md`
+  describe Discord identity, roster/profile, ticket transcripts, auth/session
+  data, game records, Admin audit/device history, and local encrypted sessions.
+  They also document permanent retention for some invite/join/audit/device
+  records and unencrypted full exports containing Admin/auth data. Verify these
+  flows and retention against every live configuration and API before marking
+  this inventory complete.
 - [ ] Enable and run automated secret, dependency, and code security scans
   early; fix or document findings, keep dependencies updated, and run scans
   before releases.
+  Evidence (2026-12-11): Initial audits found critical MongoDB driver
+  advisories in the bot and auth service. Upgraded both to MongoDB 7.10.0,
+  upgraded Mongoose to 9.13.4, and removed the unused `monk` dependency that
+  brought in MongoDB 3.7.4. Root and auth-service audits now report zero
+  vulnerabilities. Root and Electron package test commands passed under Node
+  20.19. Electron build tooling still has one high `tar` advisory and 11
+  moderate transitive findings. Its patched `tar` release requires Node 22,
+  while the current builder dependency ranges select tar 7.x, so those findings
+  need a compatible build-tool/runtime update and remain open. Added pinned
+  Gitleaks and CodeQL workflows, and added Member App to the dependency audit
+  workflow. Workflow YAML parses successfully, but the GitHub-hosted scans have
+  not run yet. A limited local credential-pattern search found no tracked
+  `.env` files or matches; it is not a substitute for the full history scan.
 - [ ] Review secrets and service credentials: confirm none are committed,
   logged, or shipped in app builds; restrict and rotate credentials, including
   MongoDB and object-storage tokens.

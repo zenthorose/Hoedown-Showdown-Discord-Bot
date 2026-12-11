@@ -5,7 +5,7 @@
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/*.test.cjs",
+    "test": "node --test test/uninstall.test.cjs test/ui-shell.test.cjs test/styles.test.cjs test/profile-store.test.cjs test/build-config.test.cjs",
     "build:win": "electron-builder --win nsis --publish never"
   },
   "dependencies": {
