@@ -26,6 +26,7 @@
       "main.cjs",
       "preload.cjs",
       "renderer.js",
+      "backup-archive.cjs",
       "styles.css",
       "build-timing.cjs",
       "release-manager.cjs",

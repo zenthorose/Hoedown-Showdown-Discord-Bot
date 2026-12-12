@@ -537,6 +537,13 @@ async function startWebService() {
     const { createRuntime } = require('./electron-app/auth-service/server.cjs');
     const authRuntime = await createRuntime({
       discordClient: client,
+      sendSecurityAlert: async (message) => {
+        const channel = await client.channels.fetch(config.LOG_CHANNEL_ID);
+        if (!channel || !channel.isTextBased() || typeof channel.send !== 'function') {
+          throw new Error('Configured security alert channel is unavailable.');
+        }
+        await channel.send({ content: message, allowedMentions: { parse: [] } });
+      },
       onDatabaseRestoreChange: setDatabaseRestoreInProgress
     });
     app.use(authRuntime.app);

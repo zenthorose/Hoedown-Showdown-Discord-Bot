@@ -1,14 +1,79 @@
 const crypto = require('node:crypto');
 const { StringDecoder } = require('node:string_decoder');
-const { Writable } = require('node:stream');
+const { Transform, Writable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { createGunzip } = require('node:zlib');
 const { BSON } = require('mongodb');
 
 const MAX_RECORD_BYTES = 20 * 1024 * 1024;
+const MAX_BSON_DOCUMENT_BYTES = 16 * 1024 * 1024;
 const BATCH_SIZE = 500;
+const MAX_BATCH_BYTES = 32 * 1024 * 1024;
+const DEFAULT_MAX_COMPRESSED_BYTES = 1024 * 1024 * 1024;
+const DEFAULT_MAX_DECOMPRESSED_BYTES = 5 * 1024 * 1024 * 1024;
 
 class DatabaseExportValidationError extends Error {}
+class DatabaseExportSizeLimitError extends Error {}
+
+function safeErrorSummary(error) {
+  const summary = {
+    name: typeof error?.name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(error.name)
+      ? error.name
+      : 'Error'
+  };
+  if (Number.isSafeInteger(error?.code) ||
+      (typeof error?.code === 'string' && /^[A-Za-z0-9_.-]{1,40}$/.test(error.code))) {
+    summary.code = error.code;
+  }
+  if (typeof error?.codeName === 'string' &&
+      /^[A-Za-z0-9_.-]{1,60}$/.test(error.codeName)) {
+    summary.codeName = error.codeName;
+  }
+  return summary;
+}
+
+function parseByteLimit(value, environmentName, defaultValue) {
+  if (value === undefined || value === '') return defaultValue;
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) {
+    throw new TypeError(`${environmentName} must be a positive integer number of bytes.`);
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed)) {
+    throw new TypeError(`${environmentName} must be a safe integer number of bytes.`);
+  }
+  return parsed;
+}
+
+function getDatabaseRestoreLimits(environment = process.env) {
+  return {
+    maxCompressedBytes: parseByteLimit(
+      environment.DATABASE_RESTORE_MAX_COMPRESSED_BYTES,
+      'DATABASE_RESTORE_MAX_COMPRESSED_BYTES',
+      DEFAULT_MAX_COMPRESSED_BYTES
+    ),
+    maxDecompressedBytes: parseByteLimit(
+      environment.DATABASE_RESTORE_MAX_DECOMPRESSED_BYTES,
+      'DATABASE_RESTORE_MAX_DECOMPRESSED_BYTES',
+      DEFAULT_MAX_DECOMPRESSED_BYTES
+    )
+  };
+}
+
+function createByteLimitTransform(maxBytes, description) {
+  let totalBytes = 0;
+  return new Transform({
+    transform(chunk, encoding, callback) {
+      totalBytes += chunk.length;
+      if (totalBytes > maxBytes) {
+        callback(new DatabaseExportSizeLimitError(
+          `${description} exceeds the configured restore size limit.`
+        ));
+        return;
+      }
+      callback(null, chunk);
+    }
+  });
+}
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -117,8 +182,14 @@ function orderedViews(views, collections) {
   return ordered;
 }
 
-async function restoreDatabaseExport(input, databaseEntries) {
+async function restoreDatabaseExport(input, databaseEntries, limits = getDatabaseRestoreLimits()) {
   const targets = validateDatabaseTargets(databaseEntries);
+  if (!limits || !Number.isSafeInteger(limits.maxCompressedBytes) ||
+      limits.maxCompressedBytes < 1 ||
+      !Number.isSafeInteger(limits.maxDecompressedBytes) ||
+      limits.maxDecompressedBytes < 1) {
+    throw new TypeError('Database restore size limits must be positive safe integers.');
+  }
   const targetNames = [...targets.keys()].sort();
   const restoreId = crypto.randomBytes(6).toString('hex');
   let nameSequence = 0;
@@ -144,6 +215,7 @@ async function restoreDatabaseExport(input, databaseEntries) {
     if (!entry.batch.length) return;
     const batch = entry.batch;
     entry.batch = [];
+    entry.batchBytes = 0;
     await entry.database.collection(entry.stagingName).insertMany(batch);
     entry.documentCount += batch.length;
     documentCount += batch.length;
@@ -200,6 +272,7 @@ async function restoreDatabaseExport(input, databaseEntries) {
         stagingName,
         indexes,
         batch: [],
+        batchBytes: 0,
         documentCount: 0
       };
       collections.set(key, entry);
@@ -236,8 +309,20 @@ async function restoreDatabaseExport(input, databaseEntries) {
           !isRecord(document) || document._id === undefined) {
         throw new DatabaseExportValidationError('The export contains a document without matching collection metadata.');
       }
+      let documentBytes;
+      try {
+        documentBytes = BSON.calculateObjectSize(document);
+      } catch {
+        throw new DatabaseExportValidationError('The export contains a document that cannot be encoded as BSON.');
+      }
+      if (documentBytes > MAX_BSON_DOCUMENT_BYTES) {
+        throw new DatabaseExportValidationError('The export contains a document larger than MongoDB supports.');
+      }
       entry.batch.push(document);
-      if (entry.batch.length >= BATCH_SIZE) await flushCollectionBatch(entry);
+      entry.batchBytes += documentBytes;
+      if (entry.batch.length >= BATCH_SIZE || entry.batchBytes >= MAX_BATCH_BYTES) {
+        await flushCollectionBatch(entry);
+      }
       return;
     }
 
@@ -252,7 +337,10 @@ async function restoreDatabaseExport(input, databaseEntries) {
           await database.collection(name).drop();
         } catch (error) {
           if (error.code !== 26 && error.codeName !== 'NamespaceNotFound') {
-            console.error(`Could not remove database restore staging collection ${databaseName}.${name}:`, error);
+            console.error(
+              `Could not remove database restore staging collection ${databaseName}.${name}:`,
+              safeErrorSummary(error)
+            );
           }
         }
       }
@@ -260,7 +348,13 @@ async function restoreDatabaseExport(input, databaseEntries) {
   };
 
   try {
-    await pipeline(input, createGunzip(), createRecordParser(onRecord));
+    await pipeline(
+      input,
+      createByteLimitTransform(limits.maxCompressedBytes, 'Compressed database export'),
+      createGunzip(),
+      createByteLimitTransform(limits.maxDecompressedBytes, 'Decompressed database export'),
+      createRecordParser(onRecord)
+    );
     if (!manifest || recordSequence === 0) {
       throw new DatabaseExportValidationError('The export is empty or missing its manifest.');
     }
@@ -347,7 +441,10 @@ async function restoreDatabaseExport(input, databaseEntries) {
         }
       }
       if (rollbackErrors.length) {
-        console.error('Database restore rollback encountered errors:', rollbackErrors);
+        console.error(
+          'Database restore rollback encountered errors:',
+          rollbackErrors.map(safeErrorSummary)
+        );
         const rollbackFailure = new Error(
           'Database restore failed and automatic rollback was incomplete.'
         );
@@ -365,7 +462,7 @@ async function restoreDatabaseExport(input, databaseEntries) {
         cleanupWarningCount += 1;
         console.error(
           `Could not remove replaced collection ${backup.databaseName}.${backup.backupName}:`,
-          error
+          safeErrorSummary(error)
         );
       }
     }
@@ -388,6 +485,8 @@ async function restoreDatabaseExport(input, databaseEntries) {
 }
 
 module.exports = {
+  DatabaseExportSizeLimitError,
   DatabaseExportValidationError,
+  getDatabaseRestoreLimits,
   restoreDatabaseExport
 };

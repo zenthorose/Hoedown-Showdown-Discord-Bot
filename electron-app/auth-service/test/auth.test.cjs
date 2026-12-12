@@ -495,9 +495,11 @@ async function withServer(run, options = {}) {
     memberJoinHistory,
     messageChannels,
     discordGuildId: options.discordGuildId,
+    databaseRestoreLimits: options.databaseRestoreLimits,
     jwtSecret,
     adminApiKey: 'test-admin-key-that-is-at-least-thirty-two-characters',
     adminPublicOrigin: 'https://admin.example.test',
+    sendSecurityAlert: options.sendSecurityAlert,
     adminPasskeyCredentials,
     adminPasskeyChallenges,
     adminPasskeyTickets,
@@ -577,6 +579,45 @@ async function withServer(run, options = {}) {
     await new Promise((resolve) => server.close(resolve));
   }
 }
+
+test('JSON body parser returns sanitized errors for malformed and oversized input', async () => {
+  await withServer(async ({ baseUrl }) => {
+    const malformedBody = '{"username":"must-not-be-reflected",';
+    const malformed = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: malformedBody
+    });
+    assert.equal(malformed.status, 400);
+    const malformedResult = await malformed.json();
+    assert.deepEqual(malformedResult, { error: 'Request body must be valid JSON.' });
+    assert.equal(JSON.stringify(malformedResult).includes('must-not-be-reflected'), false);
+
+    const oversizedBody = `{"padding":"${'x'.repeat(128 * 1024)}"}`;
+    const oversized = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: oversizedBody
+    });
+    assert.equal(oversized.status, 413);
+    assert.deepEqual(await oversized.json(), { error: 'Request body exceeds the allowed size.' });
+  });
+});
+
+test('team session and live-update endpoints enforce request rate limits', async () => {
+  await withServer(async ({ baseUrl }) => {
+    let response;
+    for (let request = 0; request < 61; request += 1) {
+      response = await fetch(`${baseUrl}/api/auth/session`);
+    }
+    assert.equal(response.status, 429);
+
+    for (let request = 0; request < 121; request += 1) {
+      response = await fetch(`${baseUrl}/api/members/stream`);
+    }
+    assert.equal(response.status, 429);
+  });
+});
 
 test('Beta Tester welcome waits five seconds and mentions only the applicant in the configured channel', async () => {
   const waits = [];
@@ -809,8 +850,48 @@ test('database restore validates the full export before replacing configured col
   });
 });
 
-test('admin bot settings require authorization and return the built-in defaults', async () => {
+test('database restore rejects compressed and expanded streams above configured limits', async () => {
+  const headers = {
+    Authorization: 'Bearer test-admin-session-token-with-sufficient-randomness',
+    'Content-Type': 'application/gzip',
+    'X-Admin-Database-Restore-Confirmation': 'replace-all-configured-databases'
+  };
+  const compressedLimit = 100;
+  const expandedLimit = 50;
+
   await withServer(async ({ baseUrl }) => {
+    const compressedTooLarge = await fetch(`${baseUrl}/api/admin/database-restore`, {
+      method: 'POST',
+      headers,
+      body: Buffer.alloc(compressedLimit + 1)
+    });
+    assert.equal(compressedTooLarge.status, 413);
+    assert.deepEqual(await compressedTooLarge.json(), {
+      error: 'Compressed database export exceeds the configured size limit.'
+    });
+
+    const expandedTooLarge = await fetch(`${baseUrl}/api/admin/database-restore`, {
+      method: 'POST',
+      headers,
+      body: gzipSync(Buffer.from('x'.repeat(expandedLimit + 1)))
+    });
+    assert.equal(expandedTooLarge.status, 413);
+    assert.deepEqual(await expandedTooLarge.json(), {
+      error: 'Decompressed database export exceeds the configured restore size limit.'
+    });
+  }, {
+    databaseRestoreLimits: {
+      maxCompressedBytes: compressedLimit,
+      maxDecompressedBytes: expandedLimit
+    },
+    exportDatabases: [
+      { databaseName: 'HoedownInfo', database: new MemoryTicketDatabase() }
+    ]
+  });
+});
+
+test('admin bot settings require authorization and return the built-in defaults', async () => {
+  await withServer(async ({ baseUrl, audit }) => {
     const unauthorized = await fetch(`${baseUrl}/api/admin/bot-settings`);
     assert.equal(unauthorized.status, 401);
 
@@ -6947,6 +7028,98 @@ test('admin account creation returns a temporary password and disable revokes se
   });
 });
 
+test('admin audit write failures log only sanitized error metadata', async () => {
+  await withServer(async ({ baseUrl, audit }) => {
+    const originalInsertOne = audit.insertOne;
+    const originalConsoleError = console.error;
+    const logs = [];
+    audit.insertOne = async () => {
+      const error = new Error('sensitive audit payload must not appear in logs');
+      error.code = 'AUDIT_WRITE_FAILED';
+      throw error;
+    };
+    console.error = (...values) => logs.push(values);
+    let response;
+    try {
+      response = await fetch(`${baseUrl}/api/admin/users`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer test-admin-session-token-with-sufficient-randomness',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ username: 'audit.test' })
+      });
+    } finally {
+      console.error = originalConsoleError;
+      audit.insertOne = originalInsertOne;
+    }
+
+    const result = await response.json();
+    assert.equal(response.status, 201);
+    assert.equal(result.auditLogged, false);
+    assert.match(JSON.stringify(logs), /AUDIT_WRITE_FAILED/);
+    assert.doesNotMatch(JSON.stringify(logs), /sensitive audit payload/);
+  });
+});
+
+test('failed sign-ins are permanently audited and alert once at the configured threshold', async () => {
+  const memberPassword = 'MemberPassword!234';
+  const memberPasswordHash = await bcrypt.hash(memberPassword, 4);
+  const alerts = [];
+  await withServer(async ({ baseUrl, audit }) => {
+    const device = deviceInfo(
+      '01234567-89ab-42cd-8abc-0123456789ab',
+      '11234567-89ab-42cd-8abc-0123456789ab'
+    );
+    const teamLogin = () => fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'cowboy', password: 'WrongPassword!123', ...device })
+    });
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      assert.equal((await teamLogin()).status, 401);
+    }
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0], /5 failed Team App sign-in attempts/);
+    assert.doesNotMatch(alerts[0], /cowboy|WrongPassword|127\.0\.0\.1/);
+
+    assert.equal((await teamLogin()).status, 401);
+    const memberResponse = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'member.rider', password: 'WrongMemberPassword!123' })
+    });
+    assert.equal(memberResponse.status, 401);
+    const adminResponse = await fetch(`${baseUrl}/api/admin/passkeys/login/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challengeId: 'invalid-challenge', response: {} })
+    });
+    assert.equal(adminResponse.status, 400);
+
+    const failures = audit.items.filter((event) => event.action === 'sign-in-failed');
+    assert.equal(failures.length, 8);
+    assert.ok(failures.every((event) => event.actor === 'system' && event.expiresAt === undefined));
+    assert.ok(failures.some((event) =>
+      event.username === 'cowboy' && event.details.accountType === 'team-app'));
+    assert.ok(failures.some((event) =>
+      event.username === 'member.rider' && event.details.accountType === 'member-app'));
+    assert.ok(failures.some((event) =>
+      event.username === 'admin' && event.details.accountType === 'admin-passkey'));
+    assert.doesNotMatch(JSON.stringify(failures), /WrongPassword|MemberPassword|127\.0\.0\.1/);
+    assert.equal(audit.items.filter((event) => event.action === 'sign-in-failure-alert').length, 1);
+  }, {
+    memberAccountDocuments: [{
+      _id: new ObjectId(),
+      username: 'member.rider',
+      passwordHash: memberPasswordHash,
+      active: true,
+      tokenVersion: 0
+    }],
+    sendSecurityAlert: async (message) => alerts.push(message)
+  });
+});
+
 test('admin can delete a Team App login and its device history while retaining audit records', async () => {
   await withServer(async ({ baseUrl, users, devices, user, audit }) => {
     const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
@@ -7283,8 +7456,20 @@ test('admin can delete a Member App login while preserving member game records a
 test('admin can update a Member App Discord link only to another roster member', async () => {
   const account = await memberAccount();
   const discordId = '234567890123456789';
-  await withServer(async ({ baseUrl }) => {
+  await withServer(async ({ baseUrl, audit }) => {
     const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
+    const memberLogin = await fetch(`${baseUrl}/api/member/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: account.username, password: memberTemporaryPassword })
+    });
+    const memberSession = await memberLogin.json();
+    assert.equal(memberLogin.status, 200);
+    const beforeLink = await fetch(`${baseUrl}/api/member/auth/profile`, {
+      headers: { authorization: `Bearer ${memberSession.token}` }
+    });
+    assert.equal(beforeLink.status, 200);
+
     const response = await fetch(`${baseUrl}/api/admin/member-accounts/link-discord`, {
       method: 'POST',
       headers: { authorization, 'content-type': 'application/json' },
@@ -7295,6 +7480,13 @@ test('admin can update a Member App Discord link only to another roster member',
     assert.equal(result.discordId, discordId);
     assert.equal(account.discordId, discordId);
     assert.equal(account.discordUsername, 'Verified.Member');
+    assert.equal(account.tokenVersion, 2);
+    assert.equal(audit.items[0].details.sessionsRevoked, true);
+
+    const afterLink = await fetch(`${baseUrl}/api/member/auth/profile`, {
+      headers: { authorization: `Bearer ${memberSession.token}` }
+    });
+    assert.equal(afterLink.status, 401);
   }, {
     memberAccountDocuments: [account],
     memberRecords: [{ _id: discordId }],
@@ -7307,7 +7499,33 @@ test('admin can update a Member App Discord link only to another roster member',
 
 test('admin can link and unlink a verified Discord profile', async () => {
   const authorization = 'Bearer test-admin-session-token-with-sufficient-randomness';
-  await withServer(async ({ baseUrl, user }) => {
+  await withServer(async ({ baseUrl, user, password }) => {
+    const device = deviceInfo(
+      '01234567-89ab-42cd-8abc-0123456789ab',
+      '11234567-89ab-42cd-8abc-0123456789ab'
+    );
+    const login = async (launchId) => fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cowboy',
+        password,
+        ...deviceInfo(device.deviceId, launchId)
+      })
+    });
+    const firstLogin = await (await login(device.launchId)).json();
+    const sessionHeaders = (token, launchId) => ({
+      authorization: `Bearer ${token}`,
+      'x-app-device-id': device.deviceId,
+      'x-app-launch-id': launchId,
+      'x-app-device-name': device.deviceName,
+      'x-app-platform': device.platform
+    });
+    const firstSession = await fetch(`${baseUrl}/api/auth/session`, {
+      headers: sessionHeaders(firstLogin.token, device.launchId)
+    });
+    assert.equal(firstSession.status, 200);
+
     const linked = await fetch(`${baseUrl}/api/admin/users/link-discord`, {
       method: 'POST',
       headers: { authorization, 'content-type': 'application/json' },
@@ -7317,12 +7535,22 @@ test('admin can link and unlink a verified Discord profile', async () => {
     assert.equal(user.discordId, '123456789012345678');
     assert.equal(user.discordUsername, 'verified-discord-user');
     assert.equal(user.discordAvatarUrl, 'https://cdn.discordapp.com/avatars/123456789012345678/avatar.png');
+    assert.equal(user.tokenVersion, 2);
+    assert.equal(user.activeDeviceId, undefined);
+    assert.equal(user.activeSessionExpiresAt, undefined);
+    assert.equal((await linked.json()).auditLogged, true);
 
+    const oldSession = await fetch(`${baseUrl}/api/auth/session`, {
+      headers: sessionHeaders(firstLogin.token, device.launchId)
+    });
+    assert.equal(oldSession.status, 401);
     const listed = await fetch(`${baseUrl}/api/admin/users`, { headers: { authorization } });
     const { accounts } = await listed.json();
     assert.equal(accounts[0].discordId, '123456789012345678');
     assert.equal(accounts[0].discordAvatarUrl, user.discordAvatarUrl);
 
+    const secondLaunchId = '21234567-89ab-42cd-8abc-0123456789ab';
+    const secondLogin = await (await login(secondLaunchId)).json();
     const unlinked = await fetch(`${baseUrl}/api/admin/users/link-discord`, {
       method: 'POST',
       headers: { authorization, 'content-type': 'application/json' },
@@ -7330,6 +7558,12 @@ test('admin can link and unlink a verified Discord profile', async () => {
     });
     assert.equal(unlinked.status, 200);
     assert.equal(user.discordId, undefined);
+    assert.equal(user.tokenVersion, 4);
+    assert.equal((await unlinked.json()).auditLogged, true);
+    const sessionAfterUnlink = await fetch(`${baseUrl}/api/auth/session`, {
+      headers: sessionHeaders(secondLogin.token, secondLaunchId)
+    });
+    assert.equal(sessionAfterUnlink.status, 401);
   }, {
     getDiscordProfile: async (discordId) => ({
       username: 'verified-discord-user',

@@ -15,9 +15,9 @@ Mark an item complete only after verifying it and recording the evidence.
   describe Discord identity, roster/profile, ticket transcripts, auth/session
   data, game records, Admin audit/device history, and local encrypted sessions.
   They also document permanent retention for some invite/join/audit/device
-  records and unencrypted full exports containing Admin/auth data. Verify these
-  flows and retention against every live configuration and API before marking
-  this inventory complete.
+  records and the earlier unencrypted full-export flow (now changed to encrypted
+  archives in the Account Manager). Verify these flows and retention against
+  every live configuration and API before marking this inventory complete.
 - [ ] Enable and run automated secret, dependency, and code security scans
   early; fix or document findings, keep dependencies updated, and run scans
   before releases.
@@ -46,29 +46,166 @@ Mark an item complete only after verifying it and recording the evidence.
 - [ ] Review secrets and service credentials: confirm none are committed,
   logged, or shipped in app builds; restrict and rotate credentials, including
   MongoDB and object-storage tokens.
+  Evidence (2026-12-11, local source review): targeted searches found no common
+  hard-coded cloud/GitHub/Discord token patterns, credential-bearing MongoDB
+  URIs, private-key blocks, or tracked `.env`/credential/key files. Root and
+  Electron `.gitignore` files exclude `.env` files. Electron Builder uses
+  explicit app file lists; the service environment credentials are not listed
+  as app resources. The Account Manager encrypts saved Admin and R2 credentials
+  with Electron `safeStorage`; the account-creation command now hides password
+  input and logs only the username. The current Render `R2_READ_*` credential
+  is also used for badge image writes, copies, and deletes. The user chose to
+  keep this combined credential for now, so it must remain write-capable; this
+  is a least-privilege exception. Not complete: no full repository-history scan,
+  live Render/Cloudflare permission inspection, or credential-rotation evidence
+  was performed.
 - [ ] Review sign-in, password recovery, account linking, and sessions for
   Admin, Team App, and Member App; verify separation, expiry, revocation, and
   identity checks for recovery.
+  Evidence (2026-12-11, source review): Team and Member accounts use separate
+  collections and token purposes, with seven-day JWT expiry and token-version
+  invalidation. Admin uses passkeys and opaque, hashed 12-hour sessions with
+  revocation; adding a recovery passkey requires an existing Admin session.
+  Password changes/resets force a new password and invalidate prior sessions.
+  Discord link changes were updated to revoke the affected Team or Member
+  sessions; the full auth-service API suite passed (98 tests), including
+  regression checks for link-change revocation. Member provisioning validates
+  the Discord interaction, eligibility, and Hoedown roster; Admin link updates
+  verify the Discord profile and roster where applicable. Open issue: the
+  Member App reset endpoint requires a Team App session but does not enforce
+  that a support ticket's author matches the target Discord ID or require a
+  staff role. The documented ticket identity check is procedural, not enforced
+  by the endpoint. The user chose to keep the current recovery behavior for
+  now; this remains an accepted residual risk, and the checklist item stays
+  open until the server-side policy is revisited or verified.
 - [ ] Review every sensitive API route for server-side authentication,
   least-privilege authorization, and account/record-level access checks; test
   both allowed and denied access.
+  Evidence (2026-12-11, first route pass): inventoried the auth-service
+  Express routes and cross-checked API handlers against their server-side
+  guards. Admin data routes use `authorizeAdmin`; passkey bootstrap/sign-in
+  exceptions use the enrollment key, WebAuthn challenges, one-time tickets, or
+  one-time handoff codes. Team routes use `readSession` or staff/role-gated
+  helpers; Member routes use `readMemberSession` or member-game session
+  helpers. Public health, sign-in, Member update-manifest, badge-image, and
+  one-time installer-download routes were identified as intentional; download
+  tokens are random, hashed at rest, expire after 15 minutes, and are consumed
+  atomically. The auth-service API suite passed (98 tests), including
+  authentication-denial, role, account-scope, and session-revocation cases.
+  Open issue: the Member App password-reset endpoint remains session-only with
+  manual ticket identity verification and no staff-role enforcement, per the
+  user's decision; keep this item open while that residual authorization risk
+  remains accepted.
 - [ ] Protect database exports and backups: encrypt exported data before it is
   stored or transferred, keep encryption keys separate, restrict access, set
   retention, and test restoration.
+  Evidence (2026-12-11, local implementation and tests): new full exports are
+  encrypted client-side as versioned AES-256-GCM `.hdsbackup` files before
+  reaching disk, using a fresh random 256-bit recovery key shown once and not
+  stored with the archive or sent to Render. Restore verifies and decrypts
+  locally before uploading the gzip stream over HTTPS; legacy `.jsonl.gz`
+  files require a separate explicit warning. Focused tests cover key format,
+  encryption/decryption, wrong-key and tamper rejection, and archive detection.
+  Collection snapshots remain raw operational documents in the same
+  `MONGODB_BACKUPS` cluster; the user chose manual cleanup, so there is no
+  automatic retention. Atlas encryption-at-rest and access settings, key
+  custody/restore recovery, and a live restore test remain unverified; keep
+  this checklist item open.
 - [ ] Review API and data handling: validate input shape and size, apply
   appropriate rate limits, use HTTPS, and ensure errors and logs do not expose
   passwords, tokens, or unnecessary personal data.
+  Evidence (2026-12-11, source review and local tests): Express disables
+  `x-powered-by`, uses Helmet, trusts one Render proxy, and caps JSON bodies at
+  128 KiB; malformed JSON now returns a generic JSON 400 and oversized JSON a
+  generic JSON 413 without echoing the submitted payload. CSV, badge image, and
+  message attachment routes have 10 MB, 3 MB, and 30 MB limits. Full database
+  restore now caps streamed input at 1 GiB compressed and 5 GiB decompressed,
+  limits individual BSON documents and batches, and returns 413 on size-limit
+  errors; the defaults are configurable with positive byte values in Render.
+  The Team session and live-update endpoints now have 60 and 120 requests per
+  15 minutes per IP, and their rejection behavior is tested; other costly
+  endpoints already use route-specific limits. Generic API failures return a
+  safe message and log only error type/code; explicit Discord IDs were removed
+  from Beta Tester operational error logs. The user reports the current
+  database is 5.3 MB and chose the provisional 1 GiB/5 GiB limits. Render HTTPS
+  and desktop HTTPS URL validation are documented. Still open: verify live
+  Render TLS/proxy and instance count; confirm a real export fits the selected
+  limits; check the default in-memory rate-limit store against Render scaling;
+  and finish reviewing remaining route-specific logs and public image/health
+  traffic before marking this item complete.
 - [ ] Review database and local storage protections: enforce least-privilege
   database access, network restrictions and encryption at rest; verify local
   sessions and sensitive files are protected.
+  Evidence (2026-12-11, source and documentation review): bot, auth-service,
+  and recovery-tool MongoDB connections use the configured `MONGO_URI`; the
+  auth service accesses the configured Admin, Games, HoedownInfo, Rounds,
+  Tickets, and Backups databases. The auth-service README instructs deployment
+  with a dedicated database user limited to `readWrite` on only the databases
+  required by the bot and apps, and recommends restricting network access to
+  Render. These are configuration instructions, not verified live settings.
+  The source does not force or verify MongoDB TLS; the production URI and
+  cluster transport settings were not inspected. Atlas encryption-at-rest and
+  actual database-user roles/network rules remain unverified.
+  Desktop and Member App auth tokens, plus Account Manager Admin/R2 credentials,
+  are encrypted with Electron `safeStorage`; writes fail if its encryption is
+  unavailable. Session files live under each app's `userData` profile
+  directory. Profile metadata (usernames/avatar URLs) and non-secret settings
+  are stored as ordinary JSON. No explicit file ACL hardening is present in
+  these stores. Verify the deployed Windows account ACL/device-disk protection
+  and confirm how local app data is backed up; do not mark complete until the
+  live database and local-device settings are checked.
 - [ ] Review Electron boundaries: verify restrictive Content Security Policy,
   safe navigation and external-link handling, and validation of every IPC
   request; preserve context isolation, disabled Node integration, and sandbox.
+  Evidence (2026-12-11, source review and focused tests): all three BrowserWindows
+  set `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true`;
+  new-window requests are denied, and navigation is restricted to the local
+  app page (or fully prevented in the Member App). Added a restrictive CSP to
+  all three renderer pages: same-origin scripts/styles/connections, Discord CDN
+  images only, and no objects, frames, base URLs, or form submissions. Focused
+  tests cover the policy and BrowserWindow settings for each app, and the full
+  Electron test command passed. Preloads expose named app operations through
+  `contextBridge` rather than the raw `ipcRenderer`. The initial source scan
+  found main-window `webContents` checks on IPC paths, but did not verify every
+  handler's guard or input validation. Still open: perform a handler-by-handler
+  review of IPC input types, bounds, and authorization, verify frame identity
+  at the IPC boundary, and exercise denied navigation/IPC cases in the
+  packaged apps.
 - [ ] Verify audit logging, alerts, and incident response for sign-in failures,
   account changes, session revocation, exports, and suspected data exposure.
-- [ ] Complete the final pre-release security test pass, including
+  Evidence (2026-12-11, source review and tests): `MONGODB_ADMIN.adminAudit`
+  retains events permanently, and the admin-only audit API is rate-limited.
+  Recorded actions include account creation/status/password reset/deletion/link
+  changes, session/device revocation, backups, exports, successful restores,
+  collection wipes, bot settings, badge changes, and Team App invite/password
+  operations. Failed Team/Member password and Admin passkey sign-ins now create
+  permanent `sign-in-failed` entries with normalized attempted username,
+  account type, and coarse reason; passwords, tokens, and IP addresses are
+  excluded. Five failures for one account type/name in a rolling 15-minute
+  window produce one generic alert to `config.LOG_CHANNEL_ID`; a database
+  marker and unique index prevent repeat alerts in the same window. Audit-write
+  failures also trigger a generic alert, throttled once per process per
+  15 minutes. Export attempts are recorded before streaming; restore events are
+  written only after success. Audit failures still return `auditLogged: false`
+  where supported. Sanitized audit/passkey error logs and regression tests
+  ensure raw error messages and credentials are not exposed; auth-service tests
+  passed (141). Incident-response steps are documented in the auth-service
+  README. Still open: verify the deployed bot can send to the user-confirmed
+  staff-only channel, verify live alert delivery and Render log retention, and
+  monitor the storage growth from permanent attacker-triggered sign-in events.
+  The audit-write alert cooldown is process-local, and other route-specific
+  logging still needs its separate API/data-handling review.
+- [x] (2026-12-11) Complete the final pre-release security test pass, including
   authorization-denial cases, input-validation boundaries, session revocation,
   and backup recovery.
+  Evidence (local test run): root `npm test` passed all 346 tests.
+  `npm --prefix electron-app test` passed all four suites: 17 desktop tests,
+  141 auth-service tests, 21 Account Manager tests, and 16 Member App tests.
+  Coverage includes authorization denials, input-boundary rejection, session
+  revocation, encrypted archive wrong-key/tamper rejection, and restore
+  validation/cutover behavior. This verifies local tests only; live restore,
+  deployed alert delivery, and other outstanding checklist items remain
+  unverified under their respective entries.
 
 IN PROGRESS
 
@@ -120,8 +257,8 @@ COMPLETED
   and Admin database collections as a compressed Extended JSON export while
   preserving indexes and metadata.
 - [x] Add the desktop backup download flow: let an Account Manager user save an
-  export to a chosen local file and warn that the export is unencrypted and
-  contains sensitive data.
+  export to a chosen local file, encrypt it with a separately stored recovery
+  key, and warn about sensitive contents and legacy unencrypted restores.
 - [x] Test and document database exports: cover authorization and configured
   database selection, update export instructions, and run related test suites.
 - [x] Plan and implement Member App Tic-Tac-Toe.

@@ -20,8 +20,14 @@ contextBridge.exposeInMainWorld('admin', {
     ipcRenderer.invoke('admin:review-beta-tester', { discordId, action }),
   listBackups: () => ipcRenderer.invoke('admin:list-backups'),
   createBackups: (collections) => ipcRenderer.invoke('admin:create-backups', collections),
-  downloadDatabaseExport: () => ipcRenderer.invoke('admin:download-database-export'),
-  restoreDatabaseExport: () => ipcRenderer.invoke('admin:restore-database-export'),
+  generateDatabaseExportKey: () => ipcRenderer.invoke('admin:generate-database-export-key'),
+  downloadDatabaseExport: (recoveryKey) =>
+    ipcRenderer.invoke('admin:download-database-export', recoveryKey),
+  selectDatabaseExport: () => ipcRenderer.invoke('admin:select-database-export'),
+  cancelDatabaseRestoreSelection: () =>
+    ipcRenderer.invoke('admin:cancel-database-restore-selection'),
+  restoreDatabaseExport: (options) =>
+    ipcRenderer.invoke('admin:restore-database-export', options),
   wipeCollections: (collections) => ipcRenderer.invoke('admin:wipe-collections', collections),
   getReplacementOptions: (target) => ipcRenderer.invoke('admin:get-replacement-options', target),
   chooseReplacementCsv: () => ipcRenderer.invoke('admin:choose-replacement-csv'),

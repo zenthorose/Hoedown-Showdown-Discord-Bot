@@ -47,7 +47,9 @@ const {
   readOneTimeDownloadLink
 } = require('./one-time-downloads.cjs');
 const {
+  DatabaseExportSizeLimitError,
   DatabaseExportValidationError,
+  getDatabaseRestoreLimits,
   restoreDatabaseExport
 } = require('./database-export-restore.cjs');
 const { parseMemberListCsv } = require('../../database/memberListImport');
@@ -901,6 +903,7 @@ function createApp({
   appDownloadLinks,
   dummyPasswordHash,
   updateFeed,
+  sendSecurityAlert: sendSecurityAlertCallback,
   updateDiscordNickname,
   getDiscordProfile,
   sendTicketReply: sendTicketReplyCallback,
@@ -934,6 +937,7 @@ function createApp({
   discordGuildId = process.env.GUILD_ID,
   approveCurrentRound,
   onDatabaseRestoreChange = async () => {},
+  databaseRestoreLimits = getDatabaseRestoreLimits(),
   removeAvoidRelationship = removeAvoidRelationshipFromDatabase
 }) {
   const app = express();
@@ -941,6 +945,16 @@ function createApp({
   app.set('trust proxy', 1);
   app.use(helmet());
   app.use(express.json({ limit: '128kb' }));
+  app.use((error, _req, res, next) => {
+    if (res.headersSent) return next(error);
+    if (error && error.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'Request body exceeds the allowed size.' });
+    }
+    if (error && error.type === 'entity.parse.failed') {
+      return res.status(400).json({ error: 'Request body must be valid JSON.' });
+    }
+    return next(error);
+  });
   let databaseRestoreInProgress = false;
   let activeMutationRequests = 0;
   const mutationDrainWaiters = [];
@@ -987,9 +1001,111 @@ function createApp({
     standardHeaders: 'draft-7',
     legacyHeaders: false
   });
+  const safeErrorSummary = (error) => {
+    const summary = {
+      name: typeof error?.name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(error.name)
+        ? error.name
+        : 'Error'
+    };
+    if (Number.isSafeInteger(error?.code) ||
+        (typeof error?.code === 'string' && /^[A-Za-z0-9_.-]{1,40}$/.test(error.code))) {
+      summary.code = error.code;
+    }
+    if (typeof error?.codeName === 'string' &&
+        /^[A-Za-z0-9_.-]{1,60}$/.test(error.codeName)) {
+      summary.codeName = error.codeName;
+    }
+    return summary;
+  };
   const sendError = (res, error, message) => {
-    console.error(message, error);
+    console.error(message, safeErrorSummary(error));
     return res.status(503).json({ error: 'The service is temporarily unavailable. Please try again.' });
+  };
+  const SIGN_IN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
+  const SIGN_IN_FAILURE_ALERT_THRESHOLD = 5;
+  let auditFailureAlertCooldownUntil = 0;
+  const sendSecurityAlert = async (message) => {
+    if (typeof sendSecurityAlertCallback !== 'function') return false;
+    try {
+      await sendSecurityAlertCallback(message);
+      return true;
+    } catch (error) {
+      console.error('Security alert delivery failed:', safeErrorSummary(error));
+      return false;
+    }
+  };
+  const alertAuditWriteFailure = (action) => {
+    const now = Date.now();
+    if (typeof sendSecurityAlertCallback !== 'function' || now < auditFailureAlertCooldownUntil) return;
+    auditFailureAlertCooldownUntil = now + SIGN_IN_FAILURE_WINDOW_MS;
+    void sendSecurityAlert(
+      `Security alert: Admin audit logging failed for ${action}. Review service logs and database access.`
+    );
+  };
+  const recordSignInFailure = async (accountType, username, reason) => {
+    const at = new Date();
+    try {
+      await audit.insertOne(withPermanentAuditTimestamp({
+        actor: 'system',
+        action: 'sign-in-failed',
+        username,
+        at,
+        details: { accountType, reason }
+      }));
+    } catch (error) {
+      console.error('Sign-in failure audit write failed:', safeErrorSummary(error));
+      alertAuditWriteFailure('sign-in failure');
+      return;
+    }
+
+    if (typeof sendSecurityAlertCallback !== 'function') return;
+    try {
+      const failures = await audit.countDocuments({
+        action: 'sign-in-failed',
+        username,
+        'details.accountType': accountType,
+        at: { $gt: new Date(at.getTime() - SIGN_IN_FAILURE_WINDOW_MS) }
+      });
+      if (failures < SIGN_IN_FAILURE_ALERT_THRESHOLD) return;
+      const recentAlert = await audit.findOne({
+        action: 'sign-in-failure-alert',
+        username,
+        'details.accountType': accountType,
+        at: { $gt: new Date(at.getTime() - SIGN_IN_FAILURE_WINDOW_MS) }
+      });
+      if (recentAlert) return;
+
+      const alertBucket = String(Math.floor(at.getTime() / SIGN_IN_FAILURE_WINDOW_MS));
+      try {
+        await audit.insertOne(withPermanentAuditTimestamp({
+          actor: 'system',
+          action: 'sign-in-failure-alert',
+          username,
+          at,
+          details: {
+            accountType,
+            alertBucket,
+            threshold: SIGN_IN_FAILURE_ALERT_THRESHOLD,
+            windowMinutes: 15
+          }
+        }));
+      } catch (error) {
+        if (error?.code === 11000) return;
+        throw error;
+      }
+
+      const accountLabel = {
+        'admin-passkey': 'Admin passkey',
+        'member-app': 'Member App',
+        'team-app': 'Team App'
+      }[accountType] || 'app';
+      void sendSecurityAlert(
+        `Security alert: At least ${SIGN_IN_FAILURE_ALERT_THRESHOLD} failed ${accountLabel} sign-in attempts for one account within 15 minutes. Review the Admin audit log.`
+      );
+    } catch (error) {
+      console.error('Sign-in failure alert evaluation failed:', safeErrorSummary(error));
+      alertAuditWriteFailure('sign-in alert evaluation');
+    }
   };
   const recordAdminAction = async (action, username, details) => {
     try {
@@ -1002,7 +1118,8 @@ function createApp({
       }));
       return true;
     } catch (error) {
-      console.error(`Admin audit write failed for ${action}:`, error);
+      console.error(`Admin audit write failed for ${action}:`, safeErrorSummary(error));
+      alertAuditWriteFailure(action);
       return false;
     }
   };
@@ -1019,7 +1136,8 @@ function createApp({
       }));
       return true;
     } catch (error) {
-      console.error(`Team App badge audit write failed for ${action}:`, error);
+      console.error(`Team App badge audit write failed for ${action}:`, safeErrorSummary(error));
+      alertAuditWriteFailure(action);
       return false;
     }
   };
@@ -1591,10 +1709,16 @@ function createApp({
         flow: 'authentication',
         expiresAt: { $gt: new Date() }
       });
-      if (!challenge) return res.status(400).json({ error: 'The sign-in challenge is invalid or expired.' });
+      if (!challenge) {
+        await recordSignInFailure('admin-passkey', 'admin', 'invalid-challenge');
+        return res.status(400).json({ error: 'The sign-in challenge is invalid or expired.' });
+      }
       const credentialId = req.body?.response?.id || req.body?.response?.rawId;
       const credential = await passkeyCredentials.findOne({ owner: 'owner', credentialId });
-      if (!credential) return res.status(401).json({ error: 'Passkey sign-in failed.' });
+      if (!credential) {
+        await recordSignInFailure('admin-passkey', 'admin', 'credential-not-found');
+        return res.status(401).json({ error: 'Passkey sign-in failed.' });
+      }
       let verification;
       try {
         verification = await verifyAuthenticationResponse({
@@ -1611,10 +1735,14 @@ function createApp({
           requireUserVerification: true
         });
       } catch (error) {
-        console.warn('Admin passkey authentication verification failed:', error.message);
+        console.warn('Admin passkey authentication verification failed:', safeErrorSummary(error));
+        await recordSignInFailure('admin-passkey', 'admin', 'verification-failed');
         return res.status(401).json({ error: 'Passkey sign-in failed.' });
       }
-      if (!verification.verified) return res.status(401).json({ error: 'Passkey sign-in failed.' });
+      if (!verification.verified) {
+        await recordSignInFailure('admin-passkey', 'admin', 'verification-failed');
+        return res.status(401).json({ error: 'Passkey sign-in failed.' });
+      }
       await passkeyCredentials.updateOne(
         { owner: 'owner', credentialId },
         { $set: { counter: verification.authenticationInfo.newCounter, lastUsedAt: new Date() } }
@@ -2125,7 +2253,10 @@ function createApp({
             ...(await createCollectionBackup(databaseName, collectionName))
           });
         } catch (error) {
-          console.error(`Admin backup failed for ${databaseName}.${collectionName}:`, error);
+          console.error(
+            `Admin backup failed for ${databaseName}.${collectionName}:`,
+            safeErrorSummary(error)
+          );
           results.push({
             success: false,
             database: databaseName,
@@ -2176,7 +2307,7 @@ function createApp({
         res
       );
     } catch (error) {
-      console.error('Admin database export failed:', error);
+      console.error('Admin database export failed:', safeErrorSummary(error));
       if (!res.headersSent) return sendError(res, error, 'Admin database export failed:');
       if (!res.destroyed) res.destroy(error);
     }
@@ -2188,6 +2319,16 @@ function createApp({
     }
     if (!req.is('application/gzip')) {
       return res.status(415).json({ error: 'Upload a gzip-compressed database export.' });
+    }
+    const contentLength = req.get('content-length');
+    if (contentLength !== undefined) {
+      const compressedBytes = Number(contentLength);
+      if (!Number.isSafeInteger(compressedBytes) || compressedBytes < 0) {
+        return res.status(400).json({ error: 'Compressed database export has an invalid Content-Length.' });
+      }
+      if (compressedBytes > databaseRestoreLimits.maxCompressedBytes) {
+        return res.status(413).json({ error: 'Compressed database export exceeds the configured size limit.' });
+      }
     }
     if (req.get('x-admin-database-restore-confirmation') !== 'replace-all-configured-databases') {
       return res.status(400).json({ error: 'Confirm that all configured databases may be replaced.' });
@@ -2204,7 +2345,7 @@ function createApp({
     try {
       await onDatabaseRestoreChange(true);
       await waitForMutationDrain();
-      const result = await restoreDatabaseExport(req, databases);
+      const result = await restoreDatabaseExport(req, databases, databaseRestoreLimits);
       const auditLogged = await recordAdminAction('restore-database-export', 'all-configured-databases', {
         databases: result.databases,
         collectionCount: result.collectionCount,
@@ -2214,11 +2355,14 @@ function createApp({
       res.set('Cache-Control', 'private, no-store');
       return res.status(200).json({ ...result, auditLogged });
     } catch (error) {
+      if (error instanceof DatabaseExportSizeLimitError) {
+        return res.status(413).json({ error: error.message });
+      }
       if (error instanceof DatabaseExportValidationError) {
         return res.status(400).json({ error: error.message });
       }
       if (error.rollbackIncomplete) {
-        console.error('Admin database restore rollback failed:', error);
+        console.error('Admin database restore rollback failed:', safeErrorSummary(error));
         return res.status(503).json({
           error: 'The restore failed and automatic rollback was incomplete. Check service logs and the target databases before using them.'
         });
@@ -2229,7 +2373,7 @@ function createApp({
       try {
         await onDatabaseRestoreChange(false);
       } catch (error) {
-        console.error('Could not resume bot activity after database restore:', error);
+        console.error('Could not resume bot activity after database restore:', safeErrorSummary(error));
       }
     }
   });
@@ -2271,7 +2415,10 @@ function createApp({
             deletedCount: result.deletedCount
           });
         } catch (error) {
-          console.error(`Admin wipe failed for ${databaseName}.${collectionName}:`, error);
+          console.error(
+            `Admin wipe failed for ${databaseName}.${collectionName}:`,
+            safeErrorSummary(error)
+          );
           results.push({
             success: false,
             database: databaseName,
@@ -3448,7 +3595,7 @@ function createApp({
     bingoCardChangeStreams.clear();
   };
 
-  app.get('/api/members/stream', async (req, res) => {
+  app.get('/api/members/stream', limited(120), async (req, res) => {
     try {
       const session = await readSession(req, res);
       if (!session) return;
@@ -3844,6 +3991,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         account && typeof account.passwordHash === 'string' ? account.passwordHash : dummyPasswordHash
       );
       if (!account || account.active === false || !passwordMatches) {
+        await recordSignInFailure('member-app', username, 'invalid-credentials');
         return res.status(401).json({ error: 'Username or password is incorrect.' });
       }
 
@@ -5243,6 +5391,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         user && typeof user.passwordHash === 'string' ? user.passwordHash : dummyPasswordHash
       );
       if (!user || user.active === false || !passwordMatches) {
+        await recordSignInFailure('team-app', username, 'invalid-credentials');
         return res.status(401).json({ error: 'Username or password is incorrect.' });
       }
 
@@ -5378,7 +5527,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
     }
   });
 
-  app.get('/api/auth/session', async (req, res) => {
+  app.get('/api/auth/session', limited(60), async (req, res) => {
     try {
       const session = await readSession(req, res);
       if (!session) return;
@@ -5594,7 +5743,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           roleId: invite.roleId
         });
       } catch (saveError) {
-        console.error('Team App Alert Me! invite attribution save failed:', saveError);
+        console.error('Team App Alert Me! invite attribution save failed:', safeErrorSummary(saveError));
         if (typeof deleteInviteAction === 'function') {
           try {
             await deleteInviteAction({
@@ -5602,7 +5751,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
               reason: 'Invite attribution could not be saved'
             });
           } catch (deleteError) {
-            console.error('Team App Alert Me! invite cleanup failed:', deleteError);
+            console.error('Team App Alert Me! invite cleanup failed:', safeErrorSummary(deleteError));
           }
         }
         return res.status(503).json({ error: 'Invite tracking could not be saved, so no invite link was issued.' });
@@ -5622,7 +5771,8 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         });
       } catch (auditError) {
         auditLogged = false;
-        console.error('Team App Alert Me! invite audit write failed:', auditError);
+        console.error('Team App Alert Me! invite audit write failed:', safeErrorSummary(auditError));
+        alertAuditWriteFailure('invite audit');
       }
 
       res.set('Cache-Control', 'private, no-store');
@@ -8947,7 +9097,8 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
         }));
         auditLogged = true;
       } catch (error) {
-        console.error('Team App member password reset audit write failed:', error);
+        console.error('Team App member password reset audit write failed:', safeErrorSummary(error));
+        alertAuditWriteFailure('Member App password reset audit');
       }
 
       res.set('Cache-Control', 'private, no-store');
@@ -9231,7 +9382,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           await sendBetaTesterWelcomeCallback({ discordId });
           welcomeMessageSent = true;
         } catch (welcomeError) {
-          console.error(`Could not send Beta Tester welcome message to ${discordId}:`, welcomeError);
+          console.error('Could not send Beta Tester welcome message:', safeErrorSummary(welcomeError));
           welcomeMessageSent = false;
         }
       }
@@ -9252,7 +9403,7 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
               : previousStatus === 'approved'
           });
         } catch (syncError) {
-          console.error(`Could not restore Beta Tester role state for ${discordId}:`, syncError);
+          console.error('Could not restore Beta Tester role state:', safeErrorSummary(syncError));
         }
       }
       return sendError(res, error, 'Beta Tester review failed:');
@@ -9459,12 +9610,14 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
           discordId,
           discordUsername: discordProfile.username,
           discordAvatarUrl: discordProfile.avatarUrl
-        }
+        },
+        $inc: { tokenVersion: 1 }
       });
       if (!result.matchedCount) return res.status(404).json({ error: 'Member App account was not found.' });
       const auditLogged = await recordAdminAction('link-discord-account', username, {
         discordId,
-        accountType: 'member'
+        accountType: 'member',
+        sessionsRevoked: true
       });
       return res.status(200).json({
         username,
@@ -9620,12 +9773,19 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
       } else {
         update = { $unset: { discordId: '', discordUsername: '', discordAvatarUrl: '' } };
       }
+      update.$inc = { tokenVersion: 1 };
+      update.$unset = {
+        ...(update.$unset || {}),
+        activeDeviceId: '',
+        activeSessionExpiresAt: ''
+      };
 
       const result = await teamAccounts.updateOne({ username }, update);
       if (!result.matchedCount) return res.status(404).json({ error: 'Account was not found.' });
       const auditLogged = await recordAdminAction(
         discordId ? 'link-discord-account' : 'unlink-discord-account',
-        username
+        username,
+        { sessionsRevoked: true }
       );
       return res.status(200).json({
         username,
@@ -9811,7 +9971,8 @@ button{padding:10px 14px;border:0;border-radius:6px;background:#a8863b;color:whi
 async function createRuntime({
   discordClient,
   discordGuildId = process.env.GUILD_ID,
-  onDatabaseRestoreChange
+  onDatabaseRestoreChange,
+  sendSecurityAlert
 } = {}) {
   const {
     MONGO_URI,
@@ -10972,6 +11133,18 @@ async function createRuntime({
     await bingoCardDelays.createIndex({ reviewedAt: -1 });
     await devices.createIndex({ userId: 1, deviceId: 1 }, { unique: true });
     await devices.createIndex({ userId: 1, lastSeenAt: -1 });
+    await audit.createIndex(
+      { action: 1, 'details.accountType': 1, username: 1, at: -1 },
+      { name: 'sign_in_failure_alert_lookup' }
+    );
+    await audit.createIndex(
+      { username: 1, 'details.accountType': 1, 'details.alertBucket': 1 },
+      {
+        name: 'sign_in_failure_alert_window_unique',
+        unique: true,
+        partialFilterExpression: { action: 'sign-in-failure-alert' }
+      }
+    );
     await ensureAuditPermanence(audit);
     await adminPasskeyCredentials.createIndex({ credentialId: 1 }, { unique: true });
     await adminPasskeyChallenges.createIndex({ challengeId: 1 }, { unique: true });
@@ -11137,6 +11310,7 @@ async function createRuntime({
       adminDatabaseName,
       hoedownInfoDatabaseName: hoedownDatabaseName,
       adminPublicOrigin: ADMIN_PUBLIC_ORIGIN,
+      sendSecurityAlert,
       adminPasskeyCredentials,
       adminPasskeyChallenges,
       adminPasskeyTickets,

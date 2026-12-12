@@ -6,8 +6,16 @@ const http = require('node:http');
 const os = require('node:os');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { Readable } = require('node:stream');
+const { PassThrough, Readable, Writable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
+const {
+  ARCHIVE_CONTENT_OVERHEAD,
+  createArchiveDecryptionTransform,
+  createArchiveEncryptionTransform,
+  detectDatabaseArchiveFormat,
+  generateRecoveryKey,
+  isValidRecoveryKey
+} = require('./backup-archive.cjs');
 const {
   getPublishTarget,
   inspectWorkspace,
@@ -34,6 +42,7 @@ let adminUpdateDownloaded = false;
 let adminUpdateCheckPromise = null;
 let pendingPasskeyFlow = null;
 let replacementCsvSelection = null;
+let pendingDatabaseRestorePath = null;
 const pendingPublishConfirmations = new Map();
 const PUBLISH_CONFIRMATION_TTL_MS = 2 * 60 * 1000;
 const MAX_REPLACEMENT_CSV_BYTES = 10 * 1024 * 1024;
@@ -137,7 +146,10 @@ async function requestAdmin(settings, route, { method = 'GET', body, rawBody, ti
   }
 }
 
-async function downloadDatabaseExport(settings, filePath) {
+async function downloadDatabaseExport(settings, filePath, recoveryKey) {
+  if (!isValidRecoveryKey(recoveryKey)) {
+    throw new TypeError('Generate and save a valid recovery key before exporting.');
+  }
   if (!settings) throw new Error('Configure the Render service URL first.');
   if (!settings.adminSessionToken) throw new Error('Sign in with your passkey before using Admin.');
   if (settings.adminSessionExpiresAt &&
@@ -170,6 +182,7 @@ async function downloadDatabaseExport(settings, filePath) {
 
     await pipeline(
       Readable.fromWeb(response.body),
+      createArchiveEncryptionTransform(recoveryKey),
       createWriteStream(temporaryFilePath, { flags: 'wx', mode: 0o600 })
     );
     await fs.rename(temporaryFilePath, filePath);
@@ -184,7 +197,10 @@ async function downloadDatabaseExport(settings, filePath) {
   }
 }
 
-async function restoreDatabaseExport(settings, filePath) {
+async function restoreDatabaseExport(settings, filePath, {
+  recoveryKey,
+  allowLegacyUnencrypted = false
+} = {}) {
   if (!settings) throw new Error('Configure the Render service URL first.');
   if (!settings.adminSessionToken) throw new Error('Sign in with your passkey before using Admin.');
   if (settings.adminSessionExpiresAt &&
@@ -196,16 +212,41 @@ async function restoreDatabaseExport(settings, filePath) {
   if (!fileStats.isFile() || fileStats.size === 0) {
     throw new Error('Choose a non-empty database export file.');
   }
+  const archiveFormat = await detectDatabaseArchiveFormat(filePath);
+  let contentLength = fileStats.size;
+  let uploadStream = createReadStream(filePath);
+  if (archiveFormat === 'encrypted') {
+    if (!isValidRecoveryKey(recoveryKey)) {
+      throw new TypeError('Enter the recovery key for this encrypted database export.');
+    }
+    if (fileStats.size <= ARCHIVE_CONTENT_OVERHEAD) {
+      throw new Error('The encrypted database export is incomplete or invalid.');
+    }
+    await pipeline(
+      createReadStream(filePath),
+      createArchiveDecryptionTransform(recoveryKey),
+      new Writable({ write(_chunk, _encoding, callback) { callback(); } })
+    );
+    contentLength -= ARCHIVE_CONTENT_OVERHEAD;
+    uploadStream = new PassThrough();
+    pipeline(
+      createReadStream(filePath),
+      createArchiveDecryptionTransform(recoveryKey),
+      uploadStream
+    ).catch((error) => uploadStream.destroy(error));
+  } else if (allowLegacyUnencrypted !== true) {
+    throw new Error('Legacy unencrypted exports require an explicit confirmation before restore.');
+  }
   const response = await fetch(new URL('/api/admin/database-restore', `${settings.serviceUrl}/`), {
     method: 'POST',
     headers: {
       Accept: 'application/json',
       Authorization: `Bearer ${settings.adminSessionToken}`,
-      'Content-Length': String(fileStats.size),
+      'Content-Length': String(contentLength),
       'Content-Type': 'application/gzip',
       'X-Admin-Database-Restore-Confirmation': 'replace-all-configured-databases'
     },
-    body: createReadStream(filePath),
+    body: uploadStream,
     duplex: 'half'
   });
   let data;
@@ -977,8 +1018,24 @@ app.whenReady().then(() => {
     return data;
   });
 
-  ipcMain.handle('admin:download-database-export', async (event) => {
+  ipcMain.handle('admin:generate-database-export-key', async (event) => {
     requireTrusted(event);
+    const settings = await loadSettings();
+    if (!settings || !settings.adminSessionToken) {
+      throw new Error('Sign in with your passkey before using Admin.');
+    }
+    if (settings.adminSessionExpiresAt &&
+        new Date(settings.adminSessionExpiresAt).getTime() <= Date.now()) {
+      throw new Error('Your Admin session expired. Sign in with your passkey again.');
+    }
+    return generateRecoveryKey();
+  });
+
+  ipcMain.handle('admin:download-database-export', async (event, recoveryKey) => {
+    requireTrusted(event);
+    if (!isValidRecoveryKey(recoveryKey)) {
+      throw new TypeError('Generate and save a valid recovery key before exporting.');
+    }
     const settings = await loadSettings();
     if (!settings || !settings.adminSessionToken) {
       throw new Error('Sign in with your passkey before using Admin.');
@@ -990,24 +1047,63 @@ app.whenReady().then(() => {
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const choice = await dialog.showSaveDialog(mainWindow, {
-      title: 'Download full database export',
-      defaultPath: `hoedown-database-export-${timestamp}.jsonl.gz`,
-      filters: [{ name: 'Gzip-compressed database export', extensions: ['gz'] }]
+      title: 'Save encrypted full database export',
+      defaultPath: `hoedown-database-export-${timestamp}.hdsbackup`,
+      filters: [{ name: 'Encrypted Hoedown database export', extensions: ['hdsbackup'] }]
     });
     if (choice.canceled) return { canceled: true };
     if (typeof choice.filePath !== 'string' || !choice.filePath) {
       throw new Error('Choose a destination for the database export.');
     }
-    if (!choice.filePath.toLowerCase().endsWith('.gz')) {
-      throw new TypeError('Save the database export with the .gz extension.');
+    if (!choice.filePath.toLowerCase().endsWith('.hdsbackup')) {
+      throw new TypeError('Save the encrypted database export with the .hdsbackup extension.');
     }
 
-    const fileName = await downloadDatabaseExport(settings, choice.filePath);
+    const fileName = await downloadDatabaseExport(settings, choice.filePath, recoveryKey);
     return { canceled: false, fileName };
   });
 
-  ipcMain.handle('admin:restore-database-export', async (event) => {
+  ipcMain.handle('admin:select-database-export', async (event) => {
     requireTrusted(event);
+    pendingDatabaseRestorePath = null;
+    const choice = await dialog.showOpenDialog(mainWindow, {
+      title: 'Select a full database export to restore',
+      properties: ['openFile'],
+      filters: [{ name: 'Hoedown database exports', extensions: ['hdsbackup', 'gz'] }]
+    });
+    if (choice.canceled || !choice.filePaths[0]) return { canceled: true };
+    const filePath = choice.filePaths[0];
+    const fileStats = await fs.stat(filePath);
+    if (!fileStats.isFile() || fileStats.size === 0) {
+      throw new Error('Choose a non-empty database export file.');
+    }
+    const format = await detectDatabaseArchiveFormat(filePath);
+    if (format === 'encrypted' && !filePath.toLowerCase().endsWith('.hdsbackup')) {
+      throw new TypeError('Choose an encrypted export with the .hdsbackup extension.');
+    }
+    if (format === 'legacy' && !filePath.toLowerCase().endsWith('.jsonl.gz')) {
+      throw new TypeError('Choose a legacy .jsonl.gz database export file.');
+    }
+    pendingDatabaseRestorePath = filePath;
+    return { canceled: false, fileName: path.basename(filePath), format };
+  });
+
+  ipcMain.handle('admin:cancel-database-restore-selection', (event) => {
+    requireTrusted(event);
+    pendingDatabaseRestorePath = null;
+  });
+
+  ipcMain.handle('admin:restore-database-export', async (event, options) => {
+    requireTrusted(event);
+    if (!options || typeof options !== 'object' || Array.isArray(options) ||
+        (options.recoveryKey !== undefined && typeof options.recoveryKey !== 'string') ||
+        (options.allowLegacyUnencrypted !== undefined &&
+          typeof options.allowLegacyUnencrypted !== 'boolean')) {
+      throw new TypeError('Provide valid database restore options.');
+    }
+    const filePath = pendingDatabaseRestorePath;
+    if (!filePath) throw new Error('Select a database export file before restoring.');
+    pendingDatabaseRestorePath = null;
     const settings = await loadSettings();
     if (!settings || !settings.adminSessionToken) {
       throw new Error('Sign in with your passkey before using Admin.');
@@ -1017,18 +1113,7 @@ app.whenReady().then(() => {
       throw new Error('Your Admin session expired. Sign in with your passkey again.');
     }
 
-    const choice = await dialog.showOpenDialog(mainWindow, {
-      title: 'Select a full database export to restore',
-      properties: ['openFile'],
-      filters: [{ name: 'Hoedown database export', extensions: ['gz'] }]
-    });
-    if (choice.canceled || !choice.filePaths[0]) return { canceled: true };
-    const filePath = choice.filePaths[0];
-    if (!filePath.toLowerCase().endsWith('.jsonl.gz')) {
-      throw new TypeError('Choose a .jsonl.gz database export file.');
-    }
-
-    const result = await restoreDatabaseExport(settings, filePath);
+    const result = await restoreDatabaseExport(settings, filePath, options);
     return {
       ...result,
       canceled: false,

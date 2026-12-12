@@ -21,6 +21,20 @@ test('Account Manager confirmation prompts use the app-styled dialog', () => {
   assert.doesNotMatch(renderer, /window\.confirm\s*\(/);
 });
 
+test('full database exports use a separate recovery key and gate legacy plaintext restores', () => {
+  const packageJson = JSON.parse(fs.readFileSync(path.join(appDirectory, 'package.json'), 'utf8'));
+  assert.match(html, /id="database-export-key-dialog"/);
+  assert.match(html, /I have saved this key separately from the export file/);
+  assert.match(html, /id="database-restore-key-dialog"/);
+  assert.match(renderer, /window\.admin\.generateDatabaseExportKey\(\)/);
+  assert.match(renderer, /window\.admin\.downloadDatabaseExport\(recoveryKey\)/);
+  assert.match(renderer, /Legacy unencrypted \.jsonl\.gz files require a second warning/);
+  assert.match(renderer, /allowLegacyUnencrypted: true/);
+  assert.match(main, /createArchiveEncryptionTransform\(recoveryKey\)/);
+  assert.match(main, /createArchiveDecryptionTransform\(recoveryKey\)/);
+  assert.ok(packageJson.build.files.includes('backup-archive.cjs'));
+});
+
 test('Beta Tester applications expose review controls and explain role removal', () => {
   assert.match(html, /id="beta-tester-rows"/);
   assert.match(html, /denied applications remain available for later approval/i);

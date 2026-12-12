@@ -648,6 +648,83 @@ function confirmCollectionAction({ title, message, confirmLabel, collections, da
   });
 }
 
+function showDatabaseExportRecoveryKey(key) {
+  const dialog = byId('database-export-key-dialog');
+  const keyInput = byId('database-export-recovery-key');
+  const savedCheckbox = byId('database-export-key-saved');
+  const continueButton = byId('database-export-key-continue');
+  const copyButton = byId('copy-database-export-recovery-key');
+  keyInput.value = key;
+  savedCheckbox.checked = false;
+  continueButton.disabled = true;
+  dialog.returnValue = '';
+
+  return new Promise((resolve, reject) => {
+    const onSavedChange = () => {
+      continueButton.disabled = !savedCheckbox.checked;
+    };
+    const onCopy = async () => {
+      try {
+        await window.admin.copyText(keyInput.value);
+        showStatus('backup-status', 'Recovery key copied. Save it in a password manager or another secure location.');
+      } catch (error) {
+        showStatus('backup-status', error.message || 'Could not copy the recovery key.');
+      }
+    };
+    const cleanup = () => {
+      savedCheckbox.removeEventListener('change', onSavedChange);
+      copyButton.removeEventListener('click', onCopy);
+      keyInput.value = '';
+      savedCheckbox.checked = false;
+      continueButton.disabled = true;
+    };
+    const onClose = () => {
+      const saved = dialog.returnValue === 'confirm';
+      cleanup();
+      resolve(saved);
+    };
+    savedCheckbox.addEventListener('change', onSavedChange);
+    copyButton.addEventListener('click', onCopy);
+    dialog.addEventListener('close', onClose, { once: true });
+    try {
+      dialog.showModal();
+      keyInput.select();
+    } catch (error) {
+      dialog.removeEventListener('close', onClose);
+      cleanup();
+      reject(error);
+    }
+  });
+}
+
+function promptForDatabaseRecoveryKey() {
+  const dialog = byId('database-restore-key-dialog');
+  const keyInput = byId('database-restore-recovery-key');
+  const cancelButton = byId('cancel-database-restore-key');
+  keyInput.value = '';
+  dialog.returnValue = '';
+
+  return new Promise((resolve, reject) => {
+    const onCancel = () => dialog.close('cancel');
+    const onClose = () => {
+      const key = dialog.returnValue === 'confirm' ? keyInput.value : '';
+      keyInput.value = '';
+      cancelButton.removeEventListener('click', onCancel);
+      resolve(key);
+    };
+    cancelButton.addEventListener('click', onCancel);
+    dialog.addEventListener('close', onClose, { once: true });
+    try {
+      dialog.showModal();
+      keyInput.focus();
+    } catch (error) {
+      dialog.removeEventListener('close', onClose);
+      cancelButton.removeEventListener('click', onCancel);
+      reject(error);
+    }
+  });
+}
+
 function updateReplacementSourceFields(target, options) {
   const kind = byId('replacement-source-kind').value;
   const isCsv = kind === 'csv';
@@ -836,7 +913,7 @@ byId('download-full-export').addEventListener('click', async () => {
   if (backupLoading || backupRunning || databaseExportRunning) return;
   const confirmed = await confirmCollectionAction({
     title: 'Download full database export?',
-    message: 'This export includes all non-system collections from the operational, backup, and Admin/auth databases. It includes account password hashes and passkey/session metadata. The file is compressed but not encrypted; anyone with the file could inspect its contents. Continue only if you can store it securely.',
+    message: 'This export includes all non-system collections from the operational, backup, and Admin/auth databases, including account password hashes and passkey/session metadata. A random recovery key will be shown once and must be saved separately before the export is downloaded.',
     confirmLabel: 'Choose save location',
     collections: []
   });
@@ -845,8 +922,14 @@ byId('download-full-export').addEventListener('click', async () => {
   databaseExportRunning = true;
   updateBackupControls();
   showStatus('backup-status', 'Preparing the full database export. This may take several minutes.');
+  let recoveryKey = '';
   try {
-    const result = await window.admin.downloadDatabaseExport();
+    recoveryKey = await window.admin.generateDatabaseExportKey();
+    if (!(await showDatabaseExportRecoveryKey(recoveryKey))) {
+      showStatus('backup-status', 'Export canceled. No database file was created.');
+      return;
+    }
+    const result = await window.admin.downloadDatabaseExport(recoveryKey);
     showStatus(
       'backup-status',
       result.canceled ? 'Export canceled.' : `Full database export saved to ${result.fileName}.`
@@ -854,6 +937,7 @@ byId('download-full-export').addEventListener('click', async () => {
   } catch (error) {
     showStatus('backup-status', error.message || 'Could not download the full database export.');
   } finally {
+    recoveryKey = '';
     databaseExportRunning = false;
     updateBackupControls();
   }
@@ -863,7 +947,7 @@ byId('restore-full-export').addEventListener('click', async () => {
   if (backupLoading || backupRunning || databaseExportRunning || databaseRestoreRunning) return;
   const confirmed = await confirmCollectionAction({
     title: 'Replace all configured databases?',
-    message: 'This will upload a .jsonl.gz export to Render over HTTPS and replace every configured database, including Admin/auth. Current account/passkey data and all current collections will be replaced; the current Admin session may stop working. Make sure the export is trusted, you have a separate recovery passkey, and database writes are quiet. Selecting a file starts the restore.',
+    message: 'This will replace every configured database, including Admin/auth. Current account/passkey data and all current collections will be replaced; the current Admin session may stop working. Select a trusted encrypted .hdsbackup export and keep a separate recovery passkey available. Legacy unencrypted .jsonl.gz files require a second warning. Run the restore only when database writes are quiet.',
     confirmLabel: 'Choose export file',
     collections: [],
     danger: true
@@ -872,9 +956,41 @@ byId('restore-full-export').addEventListener('click', async () => {
 
   databaseRestoreRunning = true;
   updateBackupControls();
-  showStatus('backup-status', 'Choose the export file to upload and restore. This may take several minutes.');
+  showStatus('backup-status', 'Choose the export file to verify and restore. This may take several minutes.');
+  let recoveryKey = '';
   try {
-    const result = await window.admin.restoreDatabaseExport();
+    const selected = await window.admin.selectDatabaseExport();
+    if (selected.canceled) {
+      showStatus('backup-status', 'Database restore canceled.');
+      return;
+    }
+    let options;
+    if (selected.format === 'encrypted') {
+      recoveryKey = await promptForDatabaseRecoveryKey();
+      if (!recoveryKey) {
+        await window.admin.cancelDatabaseRestoreSelection();
+        showStatus('backup-status', 'Database restore canceled.');
+        return;
+      }
+      options = { recoveryKey };
+    } else if (selected.format === 'legacy') {
+      const allowLegacyUnencrypted = await confirmCollectionAction({
+        title: 'Restore an unencrypted legacy export?',
+        message: 'This .jsonl.gz file is not encrypted and may expose every included database record to anyone who can access it. Continue only if you trust the file and have stored it securely.',
+        confirmLabel: 'Confirm legacy restore',
+        collections: [],
+        danger: true
+      });
+      if (!allowLegacyUnencrypted) {
+        await window.admin.cancelDatabaseRestoreSelection();
+        showStatus('backup-status', 'Database restore canceled.');
+        return;
+      }
+      options = { allowLegacyUnencrypted: true };
+    } else {
+      throw new Error('Render returned an unsupported database export format.');
+    }
+    const result = await window.admin.restoreDatabaseExport(options);
     if (result.canceled) {
       showStatus('backup-status', 'Database restore canceled.');
     } else {
@@ -890,6 +1006,7 @@ byId('restore-full-export').addEventListener('click', async () => {
     showStatus('backup-status', error.message || 'Could not restore the full database export.');
   } finally {
     databaseRestoreRunning = false;
+    recoveryKey = '';
     updateBackupControls();
   }
 });

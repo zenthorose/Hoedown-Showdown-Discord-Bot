@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://cdn.discordapp.com; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
     <title>Hoedown Showdown Account Manager</title>
     <link rel="stylesheet" href="styles.css">
   </head>
@@ -159,16 +160,17 @@
             Select collections in HoedownInfo, Rounds, or Tickets for a manual snapshot. Each snapshot copies
             documents and custom indexes into a timestamped collection in the Backups database. Admin/auth data is excluded.
             Each snapshot adds a collection and uses additional Atlas storage. Backups remain in the same cluster,
-            so they are not disaster-recovery copies; remove old snapshots manually in Atlas when needed.
+            so they are not disaster-recovery copies; old snapshots are not automatically deleted and must be removed manually in Atlas.
           </p>
           <p class="backup-warning">
-            A full export includes all non-system collections, including Admin/auth data and password hashes. The downloaded
-            file is compressed but not encrypted. Store it securely before uploading it to cloud storage.
+            A full export includes all non-system collections, including Admin/auth data and password hashes. New downloads
+            are encrypted before being saved. Keep the separately generated recovery key in a password manager or another
+            secure location; losing it makes the export unrecoverable.
           </p>
           <p class="backup-warning">
-            Restoring a full export uploads the selected file to Render over HTTPS and replaces every configured database,
-            including Admin/auth. This can restore older accounts and passkeys and invalidate your current Admin session.
-            Run the restore only when database writes are quiet and you have a separate recovery passkey.
+            Restoring an encrypted export asks for its recovery key and uploads the decrypted gzip stream to Render over HTTPS.
+            Legacy .jsonl.gz files are still supported only after a separate unencrypted-file warning. Restore replaces every
+            configured database, including Admin/auth, and can invalidate your current Admin session.
           </p>
           <p class="backup-warning">
             Wipe selected permanently deletes every document in those collections but keeps the collections and indexes.
@@ -499,6 +501,39 @@
         <div class="actions">
           <button id="replacement-source-continue" type="button">Continue</button>
           <button class="secondary" value="cancel">Cancel</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="database-export-key-dialog" class="collection-confirm-dialog">
+      <form method="dialog">
+        <h2>Save the recovery key separately</h2>
+        <p class="backup-warning">This random key is shown only once. Store it in a password manager or another secure location separate from the export file. Anyone with both the key and export can decrypt all included database records.</p>
+        <label>Recovery key
+          <input id="database-export-recovery-key" type="text" readonly autocomplete="off" spellcheck="false">
+        </label>
+        <div class="actions">
+          <button id="copy-database-export-recovery-key" class="secondary" type="button">Copy key</button>
+        </div>
+        <label class="recovery-key-confirmation">
+          <input id="database-export-key-saved" type="checkbox">
+          I have saved this key separately from the export file.
+        </label>
+        <div class="actions">
+          <button type="submit" value="cancel" class="secondary" autofocus>Cancel export</button>
+          <button id="database-export-key-continue" type="submit" value="confirm" disabled>Continue to export</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="database-restore-key-dialog" class="collection-confirm-dialog">
+      <form method="dialog">
+        <h2>Enter the recovery key</h2>
+        <p class="muted">The key is used only in memory to verify and decrypt this export. It is not saved or sent to Render.</p>
+        <label>Recovery key
+          <input id="database-restore-recovery-key" type="password" minlength="43" maxlength="43" pattern="[A-Za-z0-9_-]{43}" required autocomplete="off" spellcheck="false">
+        </label>
+        <div class="actions">
+          <button id="cancel-database-restore-key" type="button" class="secondary">Cancel</button>
+          <button type="submit" value="confirm">Verify key and restore</button>
         </div>
       </form>
     </dialog>

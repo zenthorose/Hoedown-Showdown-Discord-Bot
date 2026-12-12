@@ -140,6 +140,9 @@ input, select {
 .collection-confirm-dialog form { display: grid; gap: 12px; }
 .collection-confirm-dialog h2, .collection-confirm-dialog p { margin: 0; }
 .collection-confirm-dialog .actions { justify-content: flex-end; }
+.collection-confirm-dialog input#database-export-recovery-key { font-family: ui-monospace, Consolas, monospace; }
+.recovery-key-confirmation { display: flex; align-items: flex-start; gap: 8px; }
+.recovery-key-confirmation input { width: auto; margin-top: 3px; }
 .action-confirm-dialog { width: min(480px, calc(100vw - 32px)); }
 .publish-confirm-dialog { width: min(560px, calc(100vw - 32px)); }
 .publish-confirm-dialog .eyebrow { color: #d3b86e; }
