@@ -27,9 +27,10 @@ Mark an item complete only after verifying it and recording the evidence.
   brought in MongoDB 3.7.4. Root and auth-service audits now report zero
   vulnerabilities. Root and Electron package test commands passed under Node
   20.19. Electron build tooling still has one high `tar` advisory and 11
-  moderate transitive findings. Its patched `tar` release requires Node 22,
-  while the current builder dependency ranges select tar 7.x, so those findings
-  need a compatible build-tool/runtime update and remain open. Added pinned
+  moderate transitive findings. Its patched `tar` release requires Node 22;
+  the project runtime is now Node 24, but the builder dependency range still
+  selects tar 7.x, so those findings remain open pending compatible build-tool
+  dependency resolution. Added pinned
   Gitleaks and CodeQL workflows, and added Member App to the dependency audit
   workflow. Workflow YAML parses successfully. Follow-up evidence from the
   CodeQL results shared by the user: four database-query alerts in team-draft
@@ -43,6 +44,14 @@ Mark an item complete only after verifying it and recording the evidence.
   alerts are resolved. Gitleaks and dependency-workflow results also remain to
   be reviewed. A limited local credential-pattern search found no tracked
   `.env` files or matches; it is not a substitute for the full history scan.
+  Node runtime update (2026-12-11): pinned Render to Node 24.22.1 with the
+  repository-root `.node-version`, aligned the root and auth-service engine
+  requirements, and switched the dependency-audit workflow to that pin. Root
+  and auth-service `npm ci` succeeded on Node 24 with zero reported
+  vulnerabilities; all test suites passed on Node 24 (346 root, 17 desktop,
+  141 auth-service, 21 Account Manager, 16 Member App). Verify any Render
+  `NODE_VERSION` dashboard override during deployment; the live service runtime
+  has not yet been verified.
 - [ ] Review secrets and service credentials: confirm none are committed,
   logged, or shipped in app builds; restrict and rotate credentials, including
   MongoDB and object-storage tokens.

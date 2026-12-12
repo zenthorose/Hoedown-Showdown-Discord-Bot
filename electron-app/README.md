@@ -44,6 +44,9 @@ The desktop app supports multiple local profiles. Each profile has its own encry
 The desktop app and Discord bot use the same Render Web Service and base URL. The service runs from the repository root; the bot's existing Express server also mounts the authentication API routes. Keep the existing bot service and its environment variables.
 
 - Root Directory: repository root (leave blank in Render).
+- Node.js version: `24.22.1`, pinned by the repository-root `.node-version` file. If
+  the Render service has a `NODE_VERSION` environment override, update it to
+  `24.22.1` or remove it so the repository pin takes effect.
 - Build command: `npm run render:build`
 - Start command: `npm start`
 - Keep the existing bot environment variables, including `BOT_TOKEN` and `CLIENT_ID`.
