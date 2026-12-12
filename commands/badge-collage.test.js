@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const sharp = require('sharp');
-const { createBadgeCollage } = require('./badge-collage');
+const { createBadgeCollage } = require('../utils/badgeCollage');
 
 async function createPng(width, height, color) {
   return sharp({

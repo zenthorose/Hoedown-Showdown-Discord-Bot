@@ -17,7 +17,7 @@ const {
 const {
   BADGE_COLLAGE_FILENAME,
   createBadgeCollage
-} = require('./badge-collage');
+} = require('../utils/badgeCollage');
 
 const BADGES_PER_PAGE = 8;
 const BADGES_PER_SELECTION_PAGE = 24;

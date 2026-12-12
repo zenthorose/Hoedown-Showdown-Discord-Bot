@@ -20,6 +20,7 @@ const {
 const { createInviteUsageTracker } = require('./utils/inviteUsageTracker');
 const { announceMatchedInvite } = require('./utils/inviteJoin');
 const { generateWelcomeCardForMember } = require('./utils/welcome');
+const { getCommandFiles } = require('./utils/commandFiles');
 const { migrateLegacyInviteCollection } = require('./database/invites');
 const config = require('./config.json');
 
@@ -252,7 +253,7 @@ const { Hoedown_New_banner, STATUS_CHANNEL_ID } = config;
 const { ALERT_ME_WHO_INVITED_CHANNEL_ID } = config;
 
 // --- Load slash commands ---
-const commandFiles = fs.readdirSync('./commands/').filter(file => file.endsWith('.js'));
+const commandFiles = getCommandFiles('./commands/');
 for (const file of commandFiles) {
   try {
     const command = require(`./commands/${file}`);

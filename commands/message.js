@@ -1,6 +1,5 @@
 const { SlashCommandBuilder } = require('discord.js');
 const { checkPermissions } = require('../permissions'); 
-const fetch = require('node-fetch'); // Make sure node-fetch is installed
 const { buildMessageEmbeds } = require('../utils/messageEmbeds');
 
 module.exports = {
@@ -93,7 +92,7 @@ module.exports = {
     const txtAttachment = interaction.options.getAttachment('txtfile');
     if (txtAttachment && txtAttachment.name.toLowerCase().endsWith('.txt')) {
       try {
-        const res = await fetch(txtAttachment.url);
+        const res = await globalThis.fetch(txtAttachment.url);
         const txtContent = await res.text();
         description = description ? `${description}\n\n${txtContent}` : txtContent;
       } catch (err) {
